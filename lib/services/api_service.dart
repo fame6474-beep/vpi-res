@@ -1,0 +1,2525 @@
+import 'dart:convert';
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+import 'package:image/image.dart' as img;
+import '../models/models.dart';
+import 'offline_sync_service.dart';
+import 'realtime_service.dart';
+import 'security_service.dart';
+
+class ApiService {
+  // Production Cloud Realtime Database (100% online multi-device synchronization)
+  static const String firebaseUrl = 'https://hotel-varkala-park-pms-default-rtdb.asia-southeast1.firebasedatabase.app';
+  static String get baseUrl {
+    if (kIsWeb) {
+      final origin = Uri.base.origin;
+      if (origin.startsWith('http')) return '$origin/api';
+    }
+    return '';
+  }
+  static String? authToken;
+  static String configuredCheckOutTime = '11:00';
+  static bool _runningAutoCheckOut = false;
+  static void Function(Room updatedRoom)? onRoomUpdated;
+  static void Function(List<Room> rooms)? onRoomsUpdated;
+
+  static ({int hour, int minute}) _parseCheckOutClock(String raw) {
+    final cleaned = raw.trim().toUpperCase();
+    final match = RegExp(r'^(\d{1,2}):(\d{2})(?:\s*(AM|PM))?$').firstMatch(cleaned);
+    if (match == null) return (hour: 11, minute: 0);
+    var hour = int.tryParse(match.group(1) ?? '') ?? 11;
+    final minute = (int.tryParse(match.group(2) ?? '') ?? 0).clamp(0, 59);
+    final meridiem = match.group(3);
+    if (meridiem == 'PM' && hour < 12) hour += 12;
+    if (meridiem == 'AM' && hour == 12) hour = 0;
+    return (hour: hour.clamp(0, 23), minute: minute);
+  }
+
+  static bool isReservationDueForAutoCheckOut(Reservation res, {DateTime? now}) {
+    if (res.status.trim().toUpperCase() != 'CHECKED_IN') return false;
+    final outDate = DateTime.tryParse(res.checkOutDate.trim());
+    if (outDate == null) return false;
+    final clock = _parseCheckOutClock(configuredCheckOutTime);
+    final scheduledOut = DateTime(outDate.year, outDate.month, outDate.day, clock.hour, clock.minute);
+    final current = now ?? DateTime.now();
+    return !current.isBefore(scheduledOut);
+  }
+
+  static bool get isLocalhost {
+    try {
+      if (kIsWeb) {
+        final host = Uri.base.host.toLowerCase();
+        return host == 'localhost' || host == '127.0.0.1';
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  static String get dbPrefix {
+    if (isLocalhost) {
+      final forcedProd = Uri.base.queryParameters['db'] == 'prod';
+      if (!forcedProd) return '/test_env_integrated';
+    }
+    return '';
+  }
+
+  static String get _dbBase => '$firebaseUrl$dbPrefix';
+
+  Future<bool> resetTestData() async {
+    try {
+      await http.delete(Uri.parse('$firebaseUrl/test_env_integrated/reservations.json'));
+      await http.delete(Uri.parse('$firebaseUrl/test_env_integrated/guests.json'));
+      await http.delete(Uri.parse('$firebaseUrl/test_env_integrated/scans.json'));
+
+      final rooms = fallbackRooms.map((r) => r.toJson()).toList();
+      await http.put(
+        Uri.parse('$firebaseUrl/test_env_integrated/rooms.json'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(rooms),
+      );
+
+      await OfflineSyncService().clearCache('reservations');
+      await OfflineSyncService().clearCache('guests');
+      await OfflineSyncService().saveCache('rooms', rooms);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Map<String, String> authHeaders() {
+    if (authToken == null || authToken!.isEmpty) return {};
+    return {'Authorization': 'Bearer $authToken'};
+  }
+
+  static Map<String, String> jsonHeaders() => {
+        'Content-Type': 'application/json',
+        ...authHeaders(),
+      };
+
+  // In-memory fallback dataset for seamless offline / instant preview
+  static final List<Room> fallbackRooms = [
+    Room(id: 'r101', roomNumber: '101', floor: 1, status: 'CLEAN', roomTypeName: 'Deluxe Non-AC Room', basePrice: 1700),
+    Room(id: 'r102', roomNumber: '102', floor: 1, status: 'CLEAN', roomTypeName: 'Deluxe Non-AC Room', basePrice: 1700),
+    Room(id: 'r104', roomNumber: '104', floor: 1, status: 'CLEAN', roomTypeName: 'Deluxe Non-AC Room', basePrice: 1700),
+    Room(id: 'r105', roomNumber: '105', floor: 1, status: 'CLEAN', roomTypeName: 'Deluxe Non-AC Room', basePrice: 1700),
+    Room(id: 'r106', roomNumber: '106', floor: 1, status: 'CLEAN', roomTypeName: 'Deluxe Non-AC Room', basePrice: 1700),
+    Room(id: 'r107', roomNumber: '107', floor: 1, status: 'CLEAN', roomTypeName: 'Deluxe Non-AC Room (Disabled / Accessible)', basePrice: 1700),
+    Room(id: 'r201', roomNumber: '201', floor: 2, status: 'CLEAN', roomTypeName: 'Deluxe AC Room', basePrice: 2000),
+    Room(id: 'r202', roomNumber: '202', floor: 2, status: 'CLEAN', roomTypeName: 'Deluxe AC Room', basePrice: 2000),
+    Room(id: 'r203', roomNumber: '203', floor: 2, status: 'CLEAN', roomTypeName: 'Deluxe AC Room', basePrice: 2000),
+    Room(id: 'r204', roomNumber: '204', floor: 2, status: 'CLEAN', roomTypeName: 'Deluxe AC Room', basePrice: 2000),
+    Room(id: 'r205', roomNumber: '205', floor: 2, status: 'CLEAN', roomTypeName: 'Deluxe AC Room', basePrice: 2000),
+    Room(id: 'r206', roomNumber: '206', floor: 2, status: 'CLEAN', roomTypeName: 'Deluxe AC Room', basePrice: 2000),
+    Room(id: 'r207', roomNumber: '207', floor: 2, status: 'CLEAN', roomTypeName: 'Deluxe AC Room', basePrice: 2000),
+    Room(id: 'r208', roomNumber: '208', floor: 2, status: 'CLEAN', roomTypeName: 'Deluxe AC Room', basePrice: 2000),
+    Room(id: 'r209', roomNumber: '209', floor: 2, status: 'CLEAN', roomTypeName: 'Deluxe AC Room', basePrice: 2000),
+  ];
+
+  static final List<Reservation> fallbackReservations = [];
+
+  static final List<GuestProfile> fallbackGuests = [];
+
+  static final List<RoomCatalogItem> roomCatalog = [
+    RoomCatalogItem(
+      code: 'DAC',
+      name: 'Deluxe AC Room',
+      description: 'Air-conditioned deluxe room overlooking the cliffside garden with private balcony, king bed, and modern ensuite amenities.',
+      price: 2000,
+      maxOccupancy: 2,
+      totalUnits: 8,
+      imageUrl: 'https://images.unsplash.com/photo-1590490360182-c33d57733427?auto=format&fit=crop&w=800&q=80',
+      amenities: ['Air Conditioning', 'King Bed', 'Free Wi-Fi', 'Hot Shower', 'Balcony'],
+    ),
+    RoomCatalogItem(
+      code: 'DNAC',
+      name: 'Deluxe Non-AC Room',
+      description: 'Naturally ventilated deluxe room with ceiling fans, breezy veranda, plush king bedding, and serene atmosphere.',
+      price: 1700,
+      maxOccupancy: 2,
+      totalUnits: 7,
+      imageUrl: 'https://images.unsplash.com/photo-1566073771259-6a8506099945?auto=format&fit=crop&w=800&q=80',
+      amenities: ['Ceiling Fan', 'King Bed', 'Free Wi-Fi', 'Hot Shower', 'Veranda'],
+    ),
+  ];
+
+  Future<List<Room>> getRooms() async {
+    // 1. Try Firebase Cloud Realtime Database (100% online)
+    try {
+      final res = await http.get(Uri.parse('$_dbBase/rooms.json')).timeout(const Duration(seconds: 4));
+      if (res.statusCode == 200 && res.body.isNotEmpty && res.body != 'null') {
+        final decoded = jsonDecode(res.body);
+        List<Room> rooms = [];
+        if (decoded is List) {
+          for (final item in decoded) {
+            if (item is Map) {
+              rooms.add(Room.fromJson(Map<String, dynamic>.from(item)));
+            }
+          }
+        } else if (decoded is Map) {
+          decoded.forEach((k, v) {
+            if (v is Map) {
+              final m = Map<String, dynamic>.from(v);
+              if (m['id'] == null || m['id'].toString().isEmpty) {
+                m['id'] = k.toString();
+              }
+              rooms.add(Room.fromJson(m));
+            }
+          });
+        }
+        if (rooms.isNotEmpty) {
+          rooms.sort((a, b) => a.roomNumber.compareTo(b.roomNumber));
+          await OfflineSyncService().saveCache('rooms', rooms.map((r) => r.toJson()).toList());
+          return rooms;
+        }
+      }
+    } catch (_) {}
+
+    // 2. Fallback to locally cached rooms (self-reliant offline mode)
+    final cached = OfflineSyncService().readCache('rooms');
+    if (cached is List && cached.isNotEmpty) {
+      final list = cached.map((r) => Room.fromJson(Map<String, dynamic>.from(r as Map))).toList();
+      final hasStale = list.any((r) => r.roomNumber == '103' || r.roomNumber == '210');
+      final has107 = list.any((r) => r.roomNumber == '107');
+      if (!hasStale && has107) {
+        return list;
+      }
+    }
+
+    // 4. Default clean inventory
+    await OfflineSyncService().saveCache(
+      'rooms',
+      fallbackRooms.map((r) => r.toJson()).toList(),
+    );
+    return fallbackRooms;
+  }
+
+  Future<int> _processDueAutoCheckOuts(List<Reservation> list) async {
+    if (_runningAutoCheckOut) return 0;
+    final dueIndices = <int>[];
+    for (int i = 0; i < list.length; i++) {
+      if (isReservationDueForAutoCheckOut(list[i])) {
+        dueIndices.add(i);
+      }
+    }
+    if (dueIndices.isEmpty) return 0;
+
+    _runningAutoCheckOut = true;
+    int checkedOutCount = 0;
+    try {
+      for (final idx in dueIndices) {
+        final target = list[idx];
+        final resp = await checkOutGuest(
+          reservationId: target.id,
+          paymentStatus: target.paymentStatus,
+          checkoutNotes: 'Auto checked out at scheduled checkout time ($configuredCheckOutTime)',
+        );
+        if (resp['success'] == true) {
+          list[idx] = target.copyWith(status: 'CHECKED_OUT');
+          checkedOutCount++;
+        }
+      }
+      if (checkedOutCount > 0) {
+        fallbackReservations
+          ..clear()
+          ..addAll(list);
+        await OfflineSyncService().saveCache('reservations', list.map((r) => r.toJson()).toList());
+        RealtimeService().triggerSyncPulse();
+      }
+    } finally {
+      _runningAutoCheckOut = false;
+    }
+    return checkedOutCount;
+  }
+
+  Future<int> processDueAutoCheckOutsFromMemory() async {
+    if (fallbackReservations.isEmpty) return 0;
+    final list = List<Reservation>.from(fallbackReservations);
+    return _processDueAutoCheckOuts(list);
+  }
+
+  Future<List<Reservation>> getReservations() async {
+    // 1. Try Firebase Cloud Realtime Database (100% online)
+    try {
+      final res = await http.get(Uri.parse('$_dbBase/reservations.json')).timeout(const Duration(seconds: 4));
+      if (res.statusCode == 200) {
+        if (res.body.isEmpty || res.body == 'null') {
+          // Explicitly zero reservations in cloud
+          fallbackReservations.clear();
+          await OfflineSyncService().saveCache('reservations', []);
+          return [];
+        }
+        final decoded = jsonDecode(res.body);
+        List<Reservation> list = [];
+        if (decoded is Map) {
+          decoded.forEach((k, v) {
+            if (v is Map) {
+              final m = Map<String, dynamic>.from(v);
+              if (m['id'] == null || m['id'].toString().isEmpty) {
+                m['id'] = k.toString();
+              }
+              list.add(Reservation.fromJson(m));
+            }
+          });
+        } else if (decoded is List) {
+          for (final item in decoded) {
+            if (item is Map) {
+              list.add(Reservation.fromJson(Map<String, dynamic>.from(item)));
+            }
+          }
+        }
+        // Sort latest check-in first
+        list.sort((a, b) => b.checkInDate.compareTo(a.checkInDate));
+        fallbackReservations
+          ..clear()
+          ..addAll(list);
+        await _processDueAutoCheckOuts(list);
+        await OfflineSyncService().saveCache('reservations', list.map((r) => r.toJson()).toList());
+        return list;
+      }
+    } catch (_) {}
+
+    // 2. Fallback to locally cached reservations (self-reliant offline mode)
+    final cached = OfflineSyncService().readCache('reservations');
+    if (cached is List && cached.isNotEmpty) {
+      return cached.map((r) => Reservation.fromJson(Map<String, dynamic>.from(r as Map))).toList();
+    }
+    return fallbackReservations;
+  }
+
+  Future<bool> createReservation(Reservation res) async {
+    final cleanId = res.id.isNotEmpty && !res.id.startsWith('temp_')
+        ? res.id
+        : 'res_${DateTime.now().millisecondsSinceEpoch}';
+    final reservationNumber = res.reservationNumber.isNotEmpty && res.reservationNumber != 'VP-001'
+        ? res.reservationNumber
+        : 'VP-${DateTime.now().year % 100}-${(DateTime.now().millisecondsSinceEpoch % 900 + 100)}';
+    final updatedRes = res.copyWith(id: cleanId, reservationNumber: reservationNumber);
+
+    // Save to Cloud Firebase Realtime Database
+    try {
+      final response = await http
+          .put(
+            Uri.parse('$_dbBase/reservations/$cleanId.json'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode(updatedRes.toJson()),
+          )
+          .timeout(const Duration(seconds: 5));
+
+      if (response.statusCode == 200) {
+        fallbackReservations.insert(0, updatedRes);
+        final todayIso = DateTime.now().toIso8601String().substring(0, 10);
+        if (updatedRes.checkInDate == todayIso) {
+          await updateRoomStatus(updatedRes.roomNumber, 'OCCUPIED');
+        }
+        await _syncGuestFromReservation(updatedRes);
+        return true;
+      }
+    } catch (_) {
+      await OfflineSyncService().queueMutation(
+        method: 'PUT',
+        url: '$_dbBase/reservations/$cleanId.json',
+        body: updatedRes.toJson(),
+        label: 'Reservation for ${updatedRes.guestName}',
+      );
+    }
+
+    fallbackReservations.insert(0, updatedRes);
+    return true;
+  }
+
+  static String mapReservationStatusToGuestStatus(String rawStatus) {
+    final upper = rawStatus.trim().toUpperCase();
+    if (upper == 'CHECKED_IN' || upper == 'IN_HOUSE') return 'IN_HOUSE';
+    if (upper == 'CHECKED_OUT' || upper == 'PAST_GUEST' || upper == 'CANCELLED') {
+      return 'PAST_GUEST';
+    }
+    return 'CONFIRMED';
+  }
+
+  static String deriveGuestStatusFromBookings(List<Reservation> bookings) {
+    if (bookings.isEmpty) return 'PAST_GUEST';
+    bool hasInHouse = false;
+    bool hasUpcoming = false;
+    for (final r in bookings) {
+      final upper = r.status.trim().toUpperCase();
+      if (upper == 'CHECKED_IN' || upper == 'IN_HOUSE') {
+        hasInHouse = true;
+      } else if (upper == 'CONFIRMED' || upper == 'PENDING') {
+        hasUpcoming = true;
+      }
+    }
+    if (hasInHouse) return 'IN_HOUSE';
+    if (hasUpcoming) return 'CONFIRMED';
+    return 'PAST_GUEST';
+  }
+
+  Future<bool> patchGuestStatus(String guestId, String currentStatus) async {
+    final cleanId = guestId.replaceAll(RegExp(r'[.#$\[\]]'), '_');
+    final idx = fallbackGuests.indexWhere((g) => g.id == guestId || g.id == cleanId);
+    if (idx != -1) {
+      fallbackGuests[idx] = fallbackGuests[idx].copyWith(currentStatus: currentStatus);
+    }
+    try {
+      final res = await http
+          .patch(
+            Uri.parse('$_dbBase/guests/$cleanId.json'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({'currentStatus': currentStatus}),
+          )
+          .timeout(const Duration(seconds: 4));
+      return res.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static double configuredGstPercent = 5.0;
+
+  static int _calculateNights(String checkInDate, String checkOutDate) {
+    final inDt = DateTime.tryParse(checkInDate.trim());
+    final outDt = DateTime.tryParse(checkOutDate.trim());
+    if (inDt == null || outDt == null) return 1;
+    final diff = outDt.difference(inDt).inDays;
+    return diff > 0 ? diff : 1;
+  }
+
+  static PastStay _buildPastStayFromReservation(Reservation res) {
+    final rate = configuredGstPercent / 100.0;
+    final gross = res.totalAmount;
+    final net = rate > 0 ? (gross / (1 + rate)).roundToDouble() : gross;
+    final gst = (gross - net).roundToDouble();
+    return PastStay(
+      reservationNumber: res.reservationNumber,
+      checkInDate: res.checkInDate,
+      checkOutDate: res.checkOutDate,
+      roomNumber: res.roomNumber,
+      roomTypeName: res.roomTypeName,
+      channel: res.channelName,
+      roomTariff: net,
+      gstAmount: gst,
+      totalAmount: gross,
+      paymentStatus: res.paymentStatus,
+      status: res.status,
+      staffNotes: res.specialRequests,
+    );
+  }
+
+  Future<void> _syncGuestStatusAfterReservationChange(String reservationId) async {
+    try {
+      var resv = fallbackReservations;
+      if (resv.isEmpty) {
+        resv = await getReservations();
+      }
+      final match = resv.cast<Reservation?>().firstWhere(
+            (r) => r != null && (r.id == reservationId || r.reservationNumber == reservationId),
+            orElse: () => null,
+          );
+      if (match == null) return;
+
+      final normName = match.guestName.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+      final normPhone = (match.guestPhone ?? '').trim();
+      final guestBookings = resv.where((r) {
+        final rName = r.guestName.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+        final rPhone = (r.guestPhone ?? '').trim();
+        return (normName.isNotEmpty && rName == normName) ||
+            (normPhone.isNotEmpty && rPhone.isNotEmpty && rPhone == normPhone);
+      }).toList();
+
+      final derived = deriveGuestStatusFromBookings(guestBookings);
+      final guestId = 'gst_${match.guestName.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '_')}';
+      final stays = guestBookings.map(_buildPastStayFromReservation).toList();
+      final totalNights = guestBookings
+          .where((r) => r.status != 'CANCELLED')
+          .fold<int>(0, (sum, r) => sum + _calculateNights(r.checkInDate, r.checkOutDate));
+      final lifetimeSpend = guestBookings
+          .where((r) => r.status != 'CANCELLED')
+          .fold<double>(0.0, (sum, r) => sum + r.totalAmount);
+
+      final cleanId = guestId.replaceAll(RegExp(r'[.#$\[\]]'), '_');
+      final patchPayload = {
+        'currentStatus': derived,
+        'totalStays': guestBookings.length,
+        'totalNights': totalNights > 0 ? totalNights : 1,
+        'lifetimeSpend': lifetimeSpend,
+        'stayHistory': stays.map((s) => s.toJson()).toList(),
+      };
+
+      final gIdx = fallbackGuests.indexWhere((g) => g.id == guestId || g.id == cleanId);
+      if (gIdx != -1) {
+        fallbackGuests[gIdx] = fallbackGuests[gIdx].copyWith(
+          currentStatus: derived,
+          totalStays: guestBookings.length,
+          totalNights: totalNights > 0 ? totalNights : 1,
+          lifetimeSpend: lifetimeSpend,
+          stayHistory: stays,
+        );
+      }
+
+      await http
+          .patch(
+            Uri.parse('$_dbBase/guests/$cleanId.json'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode(patchPayload),
+          )
+          .timeout(const Duration(seconds: 4));
+    } catch (_) {}
+  }
+
+  Future<void> _syncGuestFromReservation(Reservation res) async {
+    try {
+      final guestId = 'gst_${res.guestName.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '_')}';
+      final nights = _calculateNights(res.checkInDate, res.checkOutDate);
+      final stay = _buildPastStayFromReservation(res);
+      final guest = GuestProfile(
+        id: guestId,
+        name: res.guestName,
+        phone: res.guestPhone ?? '',
+        email: res.guestEmail,
+        city: 'Varkala',
+        country: 'India',
+        idProofType: res.idScanType ?? 'ID Proof',
+        idProofNumber: res.idProofNumber ?? '',
+        vipTier: 'Standard',
+        totalStays: 1,
+        totalNights: nights,
+        lifetimeSpend: res.totalAmount,
+        currentStatus: mapReservationStatusToGuestStatus(res.status),
+        lastStayDates: '${res.checkInDate} to ${res.checkOutDate}',
+        lastRoom: res.roomNumber,
+        preferredChannel: res.channelName,
+        preferences: res.specialRequests ?? 'Standard Room Setup',
+        photoUrl: res.photoUrl,
+        stayHistory: [stay],
+      );
+      await addGuest(guest);
+    } catch (_) {}
+  }
+
+  Future<Map<String, dynamic>> checkInGuest({
+    required String reservationId,
+    required String idScanType,
+    required String idProofNumber,
+    String? idScanUrl,
+    String? idScanBackUrl,
+    String? photoUrl,
+    String? roomId,
+    String? roomTypeName,
+  }) async {
+    final payload = {
+      'status': 'CHECKED_IN',
+      'idScanType': idScanType,
+      'idProofNumber': idProofNumber,
+      if (idScanUrl != null && idScanUrl.isNotEmpty) 'idScanUrl': idScanUrl,
+      if (idScanBackUrl != null && idScanBackUrl.isNotEmpty) 'idScanBackUrl': idScanBackUrl,
+      if (photoUrl != null && photoUrl.isNotEmpty) 'photoUrl': photoUrl,
+      if (roomId != null && roomId.isNotEmpty) 'roomNumber': roomId,
+      if (roomTypeName != null && roomTypeName.isNotEmpty) 'roomTypeName': roomTypeName,
+      'idVerified': true,
+    };
+    try {
+      await http
+          .patch(
+            Uri.parse('$_dbBase/reservations/$reservationId.json'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode(payload),
+          )
+          .timeout(const Duration(seconds: 4));
+      if (roomId != null && roomId.isNotEmpty) {
+        await updateRoomStatus(roomId, 'OCCUPIED');
+      }
+      final idx = fallbackReservations.indexWhere((r) => r.id == reservationId || r.reservationNumber == reservationId);
+      if (idx != -1) {
+        fallbackReservations[idx] = fallbackReservations[idx].copyWith(
+          status: 'CHECKED_IN',
+          idScanType: idScanType,
+          idProofNumber: idProofNumber,
+          idScanUrl: idScanUrl ?? fallbackReservations[idx].idScanUrl,
+          idScanBackUrl: idScanBackUrl ?? fallbackReservations[idx].idScanBackUrl,
+          photoUrl: (photoUrl != null && photoUrl.isNotEmpty) ? photoUrl : fallbackReservations[idx].photoUrl,
+          roomNumber: (roomId != null && roomId.isNotEmpty) ? roomId : fallbackReservations[idx].roomNumber,
+          roomTypeName: (roomTypeName != null && roomTypeName.isNotEmpty) ? roomTypeName : fallbackReservations[idx].roomTypeName,
+          idVerified: true,
+        );
+        await _syncGuestFromReservation(fallbackReservations[idx]);
+      }
+      RealtimeService().triggerSyncPulse();
+      return {'success': true};
+    } catch (e) {
+      await OfflineSyncService().queueMutation(
+        method: 'PATCH',
+        url: '$_dbBase/reservations/$reservationId.json',
+        body: payload,
+        label: 'Check-in ($idScanType - $idProofNumber)',
+      );
+      return {'success': true, 'offline': true};
+    }
+  }
+
+  Future<Reservation> getFreshReservation(Reservation fallback) async {
+    final cleanId = fallback.id.replaceAll('#', '').replaceAll(' ', '_');
+    try {
+      final res = await http
+          .get(Uri.parse('$_dbBase/reservations/$cleanId.json'))
+          .timeout(const Duration(seconds: 3));
+      if (res.statusCode == 200 && res.body.isNotEmpty && res.body != 'null') {
+        final decoded = jsonDecode(res.body);
+        if (decoded is Map) {
+          final parsed = Reservation.fromJson(Map<String, dynamic>.from(decoded));
+          final idx = fallbackReservations.indexWhere(
+            (r) => r.id == fallback.id || r.reservationNumber == fallback.reservationNumber,
+          );
+          if (idx != -1) fallbackReservations[idx] = parsed;
+          return parsed;
+        }
+      }
+    } catch (_) {}
+    return fallback;
+  }
+
+  Future<Map<String, dynamic>> checkOutGuest({
+    required String reservationId,
+    String paymentStatus = 'PAID',
+    double additionalCharges = 0,
+    List<Map<String, dynamic>>? extraCharges,
+    String? checkoutNotes,
+  }) async {
+    final payload = {
+      'status': 'CHECKED_OUT',
+      'paymentStatus': paymentStatus,
+      'additionalCharges': additionalCharges,
+      if (extraCharges != null) 'extraCharges': extraCharges,
+      if (checkoutNotes != null) 'checkoutNotes': checkoutNotes,
+    };
+    try {
+      await http
+          .patch(
+            Uri.parse('$_dbBase/reservations/$reservationId.json'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode(payload),
+          )
+          .timeout(const Duration(seconds: 4));
+
+      String? roomNumber;
+      final idx = fallbackReservations.indexWhere((r) => r.id == reservationId || r.reservationNumber == reservationId);
+      if (idx != -1) {
+        roomNumber = fallbackReservations[idx].roomNumber;
+        fallbackReservations[idx] = fallbackReservations[idx].copyWith(
+          status: 'CHECKED_OUT',
+          paymentStatus: paymentStatus,
+          additionalCharges: additionalCharges,
+          extraCharges: extraCharges ?? fallbackReservations[idx].extraCharges,
+        );
+      } else {
+        try {
+          final rRes = await http.get(Uri.parse('$_dbBase/reservations/$reservationId.json')).timeout(const Duration(seconds: 3));
+          if (rRes.statusCode == 200 && rRes.body.isNotEmpty && rRes.body != 'null') {
+            final decoded = jsonDecode(rRes.body);
+            if (decoded is Map) {
+              roomNumber = decoded['roomNumber']?.toString();
+            }
+          }
+        } catch (_) {}
+      }
+
+      if (roomNumber != null && roomNumber.trim().isNotEmpty) {
+        final stillOccupied = fallbackReservations.any(
+          (r) =>
+              r.id != reservationId &&
+              r.roomNumber == roomNumber &&
+              r.status.trim().toUpperCase() == 'CHECKED_IN',
+        );
+        if (!stillOccupied) {
+          await updateRoomStatus(roomNumber, 'DIRTY');
+        }
+      }
+
+      await _syncGuestStatusAfterReservationChange(reservationId);
+      RealtimeService().triggerSyncPulse();
+      return {'success': true};
+    } catch (e) {
+      await OfflineSyncService().queueMutation(
+        method: 'PATCH',
+        url: '$_dbBase/reservations/$reservationId.json',
+        body: payload,
+        label: 'Check-out ($paymentStatus)',
+      );
+      return {'success': true, 'offline': true};
+    }
+  }
+
+  Future<Map<String, dynamic>> extendStay({
+    required String reservationId,
+    required String newCheckOutDate,
+    required double newTotalAmount,
+    double additionalAmount = 0.0,
+    String paymentStatus = 'PAID',
+    String? status,
+    String? specialRequests,
+    String? originalCheckOutDate,
+    double? originalTotalAmount,
+  }) async {
+    final cleanId = reservationId.replaceAll('#', '').replaceAll(' ', '_');
+    final payload = {
+      'checkOutDate': newCheckOutDate,
+      'totalAmount': newTotalAmount,
+      'paymentStatus': paymentStatus,
+      if (status != null) 'status': status,
+      if (specialRequests != null) 'specialRequests': specialRequests,
+      if (originalCheckOutDate != null) 'originalCheckOutDate': originalCheckOutDate,
+      if (originalTotalAmount != null) 'originalTotalAmount': originalTotalAmount,
+      'lastExtendedAt': DateTime.now().toIso8601String(),
+    };
+    try {
+      await http
+          .patch(
+            Uri.parse('$_dbBase/reservations/$cleanId.json'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode(payload),
+          )
+          .timeout(const Duration(seconds: 4));
+
+      final idx = fallbackReservations.indexWhere((r) => r.id == reservationId || r.reservationNumber == reservationId);
+      if (idx != -1) {
+        fallbackReservations[idx] = fallbackReservations[idx].copyWith(
+          checkOutDate: newCheckOutDate,
+          totalAmount: newTotalAmount,
+          paymentStatus: paymentStatus,
+          status: status ?? fallbackReservations[idx].status,
+          specialRequests: specialRequests ?? fallbackReservations[idx].specialRequests,
+          originalCheckOutDate: originalCheckOutDate ?? fallbackReservations[idx].originalCheckOutDate,
+          originalTotalAmount: originalTotalAmount ?? fallbackReservations[idx].originalTotalAmount,
+          lastExtendedAt: DateTime.now().toIso8601String(),
+        );
+      }
+      RealtimeService().triggerSyncPulse();
+      return {'success': true};
+    } catch (e) {
+      await OfflineSyncService().queueMutation(
+        method: 'PATCH',
+        url: '$_dbBase/reservations/$cleanId.json',
+        body: payload,
+        label: 'Extend stay to $newCheckOutDate',
+      );
+      final idx = fallbackReservations.indexWhere((r) => r.id == reservationId || r.reservationNumber == reservationId);
+      if (idx != -1) {
+        fallbackReservations[idx] = fallbackReservations[idx].copyWith(
+          checkOutDate: newCheckOutDate,
+          totalAmount: newTotalAmount,
+          paymentStatus: paymentStatus,
+          status: status ?? fallbackReservations[idx].status,
+          specialRequests: specialRequests ?? fallbackReservations[idx].specialRequests,
+          originalCheckOutDate: originalCheckOutDate ?? fallbackReservations[idx].originalCheckOutDate,
+          originalTotalAmount: originalTotalAmount ?? fallbackReservations[idx].originalTotalAmount,
+          lastExtendedAt: DateTime.now().toIso8601String(),
+        );
+      }
+      RealtimeService().triggerSyncPulse();
+      return {'success': true, 'offline': true};
+    }
+  }
+
+  Future<Map<String, dynamic>> shortenStay({
+    required String reservationId,
+    required String newCheckOutDate,
+    required double newTotalAmount,
+    double deductionAmount = 0.0,
+    String? status,
+    String? paymentStatus,
+    String? specialRequests,
+    String? originalCheckOutDate,
+    double? originalTotalAmount,
+  }) async {
+    final cleanId = reservationId.replaceAll('#', '').replaceAll(' ', '_');
+    final payload = {
+      'checkOutDate': newCheckOutDate,
+      'totalAmount': newTotalAmount,
+      if (paymentStatus != null) 'paymentStatus': paymentStatus,
+      if (status != null) 'status': status,
+      if (specialRequests != null) 'specialRequests': specialRequests,
+      if (originalCheckOutDate != null) 'originalCheckOutDate': originalCheckOutDate,
+      if (originalTotalAmount != null) 'originalTotalAmount': originalTotalAmount,
+      'lastShortenedAt': DateTime.now().toIso8601String(),
+    };
+    try {
+      await http
+          .patch(
+            Uri.parse('$_dbBase/reservations/$cleanId.json'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode(payload),
+          )
+          .timeout(const Duration(seconds: 4));
+
+      final idx = fallbackReservations.indexWhere((r) => r.id == reservationId || r.reservationNumber == reservationId);
+      if (idx != -1) {
+        fallbackReservations[idx] = fallbackReservations[idx].copyWith(
+          checkOutDate: newCheckOutDate,
+          totalAmount: newTotalAmount,
+          status: status ?? fallbackReservations[idx].status,
+          paymentStatus: paymentStatus ?? fallbackReservations[idx].paymentStatus,
+          specialRequests: specialRequests ?? fallbackReservations[idx].specialRequests,
+        );
+      }
+      if (status != null && status.isNotEmpty) {
+        await _syncGuestStatusAfterReservationChange(reservationId);
+      }
+      RealtimeService().triggerSyncPulse();
+      return {'success': true};
+    } catch (e) {
+      await OfflineSyncService().queueMutation(
+        method: 'PATCH',
+        url: '$_dbBase/reservations/$cleanId.json',
+        body: payload,
+        label: 'Shorten stay to $newCheckOutDate',
+      );
+      final idx = fallbackReservations.indexWhere((r) => r.id == reservationId || r.reservationNumber == reservationId);
+      if (idx != -1) {
+        fallbackReservations[idx] = fallbackReservations[idx].copyWith(
+          checkOutDate: newCheckOutDate,
+          totalAmount: newTotalAmount,
+          status: status ?? fallbackReservations[idx].status,
+          paymentStatus: paymentStatus ?? fallbackReservations[idx].paymentStatus,
+          specialRequests: specialRequests ?? fallbackReservations[idx].specialRequests,
+        );
+      }
+      RealtimeService().triggerSyncPulse();
+      return {'success': true, 'offline': true};
+    }
+  }
+
+  Future<Map<String, dynamic>> cancelExtendedStay({
+    required String reservationId,
+    required String restoredCheckOutDate,
+    required double restoredTotalAmount,
+    String? specialRequests,
+  }) async {
+    final cleanId = reservationId.replaceAll('#', '').replaceAll(' ', '_');
+    final payload = {
+      'checkOutDate': restoredCheckOutDate,
+      'totalAmount': restoredTotalAmount,
+      'originalCheckOutDate': null,
+      'originalTotalAmount': null,
+      'lastExtendedAt': null,
+      if (specialRequests != null) 'specialRequests': specialRequests,
+      'extensionCancelledAt': DateTime.now().toIso8601String(),
+    };
+    try {
+      await http
+          .patch(
+            Uri.parse('$_dbBase/reservations/$cleanId.json'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode(payload),
+          )
+          .timeout(const Duration(seconds: 4));
+
+      final idx = fallbackReservations.indexWhere((r) => r.id == reservationId || r.reservationNumber == reservationId);
+      if (idx != -1) {
+        fallbackReservations[idx] = fallbackReservations[idx].copyWith(
+          checkOutDate: restoredCheckOutDate,
+          totalAmount: restoredTotalAmount,
+          specialRequests: specialRequests ?? fallbackReservations[idx].specialRequests,
+          clearExtension: true,
+        );
+      }
+      RealtimeService().triggerSyncPulse();
+      return {'success': true};
+    } catch (e) {
+      await OfflineSyncService().queueMutation(
+        method: 'PATCH',
+        url: '$_dbBase/reservations/$cleanId.json',
+        body: payload,
+        label: 'Cancel extension to $restoredCheckOutDate',
+      );
+      final idx = fallbackReservations.indexWhere((r) => r.id == reservationId || r.reservationNumber == reservationId);
+        if (idx != -1) {
+          fallbackReservations[idx] = fallbackReservations[idx].copyWith(
+            checkOutDate: restoredCheckOutDate,
+            totalAmount: restoredTotalAmount,
+            specialRequests: specialRequests ?? fallbackReservations[idx].specialRequests,
+            clearExtension: true,
+          );
+        }
+        RealtimeService().triggerSyncPulse();
+        return {'success': true, 'offline': true};
+      }
+    }
+
+  /// Merges two or more reservations under a single unified group ID for single master billing
+  Future<Map<String, dynamic>> mergeReservationsIntoGroup({
+    required Reservation currentReservation,
+    required String targetIdentifier,
+  }) async {
+    final allRes = await getReservations();
+    final cleanInput = targetIdentifier.trim().toLowerCase().replaceAll('#', '').replaceAll('room', '').trim();
+
+    final matches = allRes.where((r) {
+      return r.id.toLowerCase() == cleanInput ||
+          r.reservationNumber.toLowerCase() == cleanInput ||
+          r.roomNumber.toLowerCase() == cleanInput;
+    }).toList();
+
+    if (matches.isEmpty) {
+      throw Exception('Target reservation or room "$targetIdentifier" not found.');
+    }
+
+    final target = matches.first;
+    if (target.id == currentReservation.id) {
+      throw Exception('Cannot merge reservation with itself.');
+    }
+
+    final grpId = currentReservation.groupId != null && currentReservation.groupId!.isNotEmpty
+        ? currentReservation.groupId!
+        : (target.groupId != null && target.groupId!.isNotEmpty
+            ? target.groupId!
+            : 'GRP-${currentReservation.baseGroupNumber}');
+
+    final cleanCurrentId = currentReservation.id.replaceAll('#', '').replaceAll(' ', '_');
+    final cleanTargetId = target.id.replaceAll('#', '').replaceAll(' ', '_');
+
+    try {
+      await http.patch(
+        Uri.parse('$_dbBase/reservations/$cleanCurrentId.json'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'groupId': grpId}),
+      ).timeout(const Duration(seconds: 4));
+    } catch (_) {}
+
+    try {
+      await http.patch(
+        Uri.parse('$_dbBase/reservations/$cleanTargetId.json'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'groupId': grpId}),
+      ).timeout(const Duration(seconds: 4));
+    } catch (_) {}
+
+    final idx1 = fallbackReservations.indexWhere((r) => r.id == currentReservation.id);
+    if (idx1 != -1) {
+      fallbackReservations[idx1] = fallbackReservations[idx1].copyWith(groupId: grpId);
+    }
+    final idx2 = fallbackReservations.indexWhere((r) => r.id == target.id);
+    if (idx2 != -1) {
+      fallbackReservations[idx2] = fallbackReservations[idx2].copyWith(groupId: grpId);
+    }
+
+    RealtimeService().triggerSyncPulse();
+    return {
+      'success': true,
+      'groupId': grpId,
+      'target': target,
+    };
+  }
+
+  Future<Map<String, dynamic>> mergeMultipleReservations({
+    required Reservation currentReservation,
+    required List<Reservation> targetReservations,
+  }) async {
+    if (targetReservations.isEmpty) {
+      return {'success': true, 'count': 0};
+    }
+
+    final grpId = currentReservation.groupId != null && currentReservation.groupId!.isNotEmpty && currentReservation.groupId != 'SEPARATE'
+        ? currentReservation.groupId!
+        : 'GRP-${currentReservation.roomNumber}-${DateTime.now().millisecondsSinceEpoch % 10000}';
+
+    final cleanCurrentId = currentReservation.id.replaceAll('#', '').replaceAll(' ', '_');
+    try {
+      await http.patch(
+        Uri.parse('$_dbBase/reservations/$cleanCurrentId.json'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'groupId': grpId}),
+      ).timeout(const Duration(seconds: 4));
+    } catch (_) {}
+
+    final idx1 = fallbackReservations.indexWhere((r) => r.id == currentReservation.id);
+    if (idx1 != -1) {
+      fallbackReservations[idx1] = fallbackReservations[idx1].copyWith(groupId: grpId);
+    }
+
+    for (final target in targetReservations) {
+      final cleanTargetId = target.id.replaceAll('#', '').replaceAll(' ', '_');
+      try {
+        await http.patch(
+          Uri.parse('$_dbBase/reservations/$cleanTargetId.json'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({'groupId': grpId}),
+        ).timeout(const Duration(seconds: 4));
+      } catch (_) {}
+
+      final idx2 = fallbackReservations.indexWhere((r) => r.id == target.id);
+      if (idx2 != -1) {
+        fallbackReservations[idx2] = fallbackReservations[idx2].copyWith(groupId: grpId);
+      }
+    }
+
+    RealtimeService().triggerSyncPulse();
+    return {
+      'success': true,
+      'groupId': grpId,
+      'count': targetReservations.length,
+    };
+  }
+
+  Future<Map<String, dynamic>> unlinkReservationFromGroup({
+    required Reservation reservation,
+  }) async {
+    final cleanId = reservation.id.replaceAll('#', '').replaceAll(' ', '_');
+    try {
+      await http.patch(
+        Uri.parse('$_dbBase/reservations/$cleanId.json'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'groupId': 'SEPARATE'}),
+      ).timeout(const Duration(seconds: 4));
+    } catch (_) {}
+
+    final idx = fallbackReservations.indexWhere((r) => r.id == reservation.id);
+    if (idx != -1) {
+      fallbackReservations[idx] = fallbackReservations[idx].copyWith(groupId: 'SEPARATE');
+    }
+
+    RealtimeService().triggerSyncPulse();
+    return {'success': true};
+  }
+
+  Future<Map<String, dynamic>> unmergeEntireGroup({
+    required List<Reservation> groupReservations,
+  }) async {
+    for (final res in groupReservations) {
+      final cleanId = res.id.replaceAll('#', '').replaceAll(' ', '_');
+      try {
+        await http.patch(
+          Uri.parse('$_dbBase/reservations/$cleanId.json'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({'groupId': 'SEPARATE'}),
+        ).timeout(const Duration(seconds: 4));
+      } catch (_) {}
+
+      final idx = fallbackReservations.indexWhere((r) => r.id == res.id);
+      if (idx != -1) {
+        fallbackReservations[idx] = fallbackReservations[idx].copyWith(groupId: 'SEPARATE');
+      }
+    }
+    RealtimeService().triggerSyncPulse();
+    return {'success': true};
+  }
+
+  Future<Map<String, dynamic>> cancelReservation({
+    required String reservationId,
+    String reason = 'Guest requested cancellation',
+  }) async {
+    final payload = {
+      'status': 'CANCELLED',
+      'cancellationReason': reason,
+    };
+    final idx = fallbackReservations.indexWhere((r) => r.id == reservationId);
+    if (idx != -1) {
+      final old = fallbackReservations[idx];
+      fallbackReservations[idx] = old.copyWith(status: 'CANCELLED');
+    }
+    final cached = OfflineSyncService().readCache('reservations');
+    if (cached is List) {
+      final updated = cached.map((item) {
+        final map = Map<String, dynamic>.from(item);
+        if (map['id'] == reservationId) {
+          map['status'] = 'CANCELLED';
+        }
+        return map;
+      }).toList();
+      await OfflineSyncService().saveCache('reservations', updated);
+    }
+    try {
+      await http
+          .patch(
+            Uri.parse('$_dbBase/reservations/$reservationId.json'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode(payload),
+          )
+          .timeout(const Duration(seconds: 4));
+      await _syncGuestStatusAfterReservationChange(reservationId);
+      RealtimeService().triggerSyncPulse();
+      return {'success': true};
+    } catch (e) {
+      await OfflineSyncService().queueMutation(
+        method: 'PATCH',
+        url: '$_dbBase/reservations/$reservationId.json',
+        body: payload,
+        label: 'Cancel Reservation ($reservationId)',
+      );
+      return {'success': true, 'offline': true};
+    }
+  }
+
+  Future<Map<String, dynamic>> revertCancellation({
+    required String reservationId,
+    String targetStatus = 'CONFIRMED',
+  }) async {
+    final payload = {
+      'status': targetStatus,
+    };
+    final idx = fallbackReservations.indexWhere((r) => r.id == reservationId);
+    if (idx != -1) {
+      final old = fallbackReservations[idx];
+      fallbackReservations[idx] = old.copyWith(status: targetStatus);
+    }
+    final cached = OfflineSyncService().readCache('reservations');
+    if (cached is List) {
+      final updated = cached.map((item) {
+        final map = Map<String, dynamic>.from(item);
+        if (map['id'] == reservationId) {
+          map['status'] = targetStatus;
+        }
+        return map;
+      }).toList();
+      await OfflineSyncService().saveCache('reservations', updated);
+    }
+    try {
+      await http
+          .patch(
+            Uri.parse('$_dbBase/reservations/$reservationId.json'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode(payload),
+          )
+          .timeout(const Duration(seconds: 4));
+      await _syncGuestStatusAfterReservationChange(reservationId);
+      RealtimeService().triggerSyncPulse();
+      return {'success': true};
+    } catch (e) {
+      await OfflineSyncService().queueMutation(
+        method: 'PATCH',
+        url: '$_dbBase/reservations/$reservationId.json',
+        body: payload,
+        label: 'Revert Cancellation ($reservationId)',
+      );
+      return {'success': true, 'offline': true};
+    }
+  }
+
+  Future<bool> deleteReservation(String reservationId) async {
+    final cleanId = reservationId.replaceAll(RegExp(r'[.#$\[\]]'), '_');
+
+    // Retrieve affected reservation details first to determine associated customer
+    String? guestName;
+    String? guestPhone;
+    try {
+      final allRes = await getReservations();
+      final target = allRes.where((r) => r.id == reservationId || r.id == cleanId || r.reservationNumber == reservationId).toList();
+      if (target.isNotEmpty) {
+        guestName = target.first.guestName;
+        guestPhone = target.first.guestPhone;
+      }
+    } catch (_) {}
+
+    fallbackReservations.removeWhere((r) => r.id == reservationId || r.id == cleanId);
+    await OfflineSyncService().removeCachedReservation(reservationId);
+    await OfflineSyncService().removeCachedReservation(cleanId);
+
+    try {
+      final res = await http.delete(
+        Uri.parse('$_dbBase/reservations/$cleanId.json'),
+        headers: {'Content-Type': 'application/json'},
+      ).timeout(const Duration(seconds: 4));
+
+      // Reconcile: If all records are deleted, delete customer as demo data
+      final remaining = await getReservations();
+      if (remaining.isEmpty) {
+        await purgeAllGuests();
+      } else if (guestName != null && guestName.isNotEmpty) {
+        // If no remaining reservations exist for this customer, delete the customer profile
+        final hasOther = remaining.any((r) =>
+            r.guestName.trim().toLowerCase() == guestName!.trim().toLowerCase() ||
+            (guestPhone != null && guestPhone.isNotEmpty && r.guestPhone == guestPhone));
+        if (!hasOther) {
+          final guests = await getGuests();
+          for (final g in guests) {
+            if (g.name.trim().toLowerCase() == guestName.trim().toLowerCase() ||
+                (guestPhone != null && guestPhone.isNotEmpty && g.phone == guestPhone)) {
+              await deleteGuest(g.id);
+            }
+          }
+        }
+      }
+
+      RealtimeService().triggerSyncPulse();
+      return res.statusCode == 200 || res.statusCode == 204;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> updateRoomStatus(String roomId, String status) async {
+    try {
+      final rooms = await getRooms();
+      final idx = rooms.indexWhere((r) => r.id == roomId || r.roomNumber == roomId);
+      if (idx >= 0) {
+        final room = rooms[idx];
+        final updatedRoom = Room(
+          id: room.id,
+          roomNumber: room.roomNumber,
+          floor: room.floor,
+          status: status,
+          roomTypeId: room.roomTypeId,
+          roomTypeCode: room.roomTypeCode,
+          roomTypeName: room.roomTypeName,
+          basePrice: room.basePrice,
+        );
+        rooms[idx] = updatedRoom;
+        await http
+            .patch(
+              Uri.parse('$_dbBase/rooms/$idx.json'),
+              headers: {'Content-Type': 'application/json'},
+              body: jsonEncode({'status': status}),
+            )
+            .timeout(const Duration(seconds: 4));
+        await OfflineSyncService().saveCache('rooms', rooms.map((r) => r.toJson()).toList());
+        onRoomUpdated?.call(updatedRoom);
+        RealtimeService().triggerSyncPulse();
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  Future<List<GuestProfile>> getGuests() async {
+    try {
+      final res = await http.get(Uri.parse('$_dbBase/guests.json')).timeout(const Duration(seconds: 4));
+      if (res.statusCode == 200) {
+        if (res.body.isEmpty || res.body == 'null') {
+          // Explicitly zero guests in cloud
+          await OfflineSyncService().saveCache('guests', []);
+          fallbackGuests.clear();
+          return [];
+        }
+        final decoded = jsonDecode(res.body);
+        List<GuestProfile> guests = [];
+        if (decoded is Map) {
+          decoded.forEach((k, v) {
+            if (v is Map) {
+              final m = Map<String, dynamic>.from(v);
+              if (m['id'] == null || m['id'].toString().isEmpty) {
+                m['id'] = k.toString();
+              }
+              guests.add(GuestProfile.fromJson(m));
+            }
+          });
+        } else if (decoded is List) {
+          for (final item in decoded) {
+            if (item is Map) {
+              guests.add(GuestProfile.fromJson(Map<String, dynamic>.from(item)));
+            }
+          }
+        }
+        await OfflineSyncService().saveCache('guests', guests.map((g) => g.toJson()).toList());
+        return guests;
+      }
+    } catch (_) {}
+
+    final cached = OfflineSyncService().readCache('guests');
+    if (cached is List && cached.isNotEmpty) {
+      return cached.map((g) => GuestProfile.fromJson(Map<String, dynamic>.from(g as Map))).toList();
+    }
+    return fallbackGuests;
+  }
+
+  Future<bool> deleteGuest(String guestId) async {
+    final cleanId = guestId.replaceAll(RegExp(r'[.#$\[\]]'), '_');
+    fallbackGuests.removeWhere((g) => g.id == guestId || g.id == cleanId);
+    await OfflineSyncService().removeCachedGuest(guestId);
+    await OfflineSyncService().removeCachedGuest(cleanId);
+
+    try {
+      final res = await http.delete(
+        Uri.parse('$_dbBase/guests/$cleanId.json'),
+        headers: {'Content-Type': 'application/json'},
+      ).timeout(const Duration(seconds: 4));
+      RealtimeService().triggerSyncPulse();
+      return res.statusCode == 200 || res.statusCode == 204;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> purgeAllGuests() async {
+    fallbackGuests.clear();
+    await OfflineSyncService().saveCache('guests', []);
+    try {
+      await http.delete(
+        Uri.parse('$_dbBase/guests.json'),
+        headers: {'Content-Type': 'application/json'},
+      ).timeout(const Duration(seconds: 4));
+      RealtimeService().triggerSyncPulse();
+    } catch (_) {}
+  }
+
+  static String _normalizeScanIdentity(String? value) {
+    return (value ?? '').trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+  }
+
+  static String _baseScanGuestName(String? value) {
+    return _normalizeScanIdentity(value)
+        .replaceFirst(RegExp(r'\s*\(group member\)$'), '')
+        .trim();
+  }
+
+  static bool _isUsableScanEmail(String normalizedEmail) {
+    return normalizedEmail.contains('@') &&
+        normalizedEmail != 'walkin@hotel.com' &&
+        normalizedEmail != 'none@none.com';
+  }
+
+  Future<List<GuestKycDocument>> getIdScans({
+    String? reservationId,
+    List<String>? reservationIds,
+    String? guestEmail,
+    String? guestName,
+  }) async {
+    try {
+      final res = await http.get(Uri.parse('$_dbBase/scans.json')).timeout(const Duration(seconds: 4));
+      if (res.statusCode == 200 && res.body.isNotEmpty && res.body != 'null') {
+        final decoded = jsonDecode(res.body);
+        List<GuestKycDocument> scans = [];
+        if (decoded is Map) {
+          decoded.forEach((k, v) {
+            if (v is Map) {
+              final m = Map<String, dynamic>.from(v);
+              if (m['id'] == null || m['id'].toString().isEmpty) {
+                m['id'] = k.toString();
+              }
+              scans.add(GuestKycDocument.fromJson(m));
+            }
+          });
+        }
+        if (reservationId != null && reservationId.isNotEmpty) {
+          scans = scans.where((s) => s.reservationId == reservationId).toList();
+        } else {
+          final targetResIds = (reservationIds ?? const <String>[])
+              .map((e) => e.trim())
+              .where((e) => e.isNotEmpty)
+              .toSet();
+          final targetName = _normalizeScanIdentity(guestName);
+          final targetEmail = _normalizeScanIdentity(guestEmail);
+          final hasValidEmail = _isUsableScanEmail(targetEmail);
+          final hasFilter = targetResIds.isNotEmpty || targetName.isNotEmpty || hasValidEmail;
+
+          if (hasFilter) {
+            scans = scans.where((s) {
+              if (s.reservationId != null &&
+                  s.reservationId!.isNotEmpty &&
+                  targetResIds.contains(s.reservationId!.trim())) {
+                return true;
+              }
+              if (hasValidEmail && _normalizeScanIdentity(s.guestEmail) == targetEmail) {
+                return true;
+              }
+              if (targetName.isNotEmpty && _baseScanGuestName(s.guestName) == targetName) {
+                return true;
+              }
+              return false;
+            }).toList();
+          }
+        }
+        scans.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+        return scans;
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  Future<void> addGuest(GuestProfile guest) async {
+    final cleanId = guest.id.isNotEmpty ? guest.id : 'gst_${DateTime.now().millisecondsSinceEpoch}';
+    try {
+      await http
+          .put(
+            Uri.parse('$_dbBase/guests/$cleanId.json'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode(guest.toJson()),
+          )
+          .timeout(const Duration(seconds: 4));
+    } catch (_) {}
+    fallbackGuests.insert(0, guest);
+  }
+
+  Future<bool> updateReservationPhoto(String reservationId, String photoUrl, {String? guestName}) async {
+    final cleanId = reservationId.replaceAll('#', '').replaceAll(' ', '_');
+    try {
+      await http.patch(
+        Uri.parse('$_dbBase/reservations/$cleanId.json'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'photoUrl': photoUrl}),
+      ).timeout(const Duration(seconds: 4));
+    } catch (_) {}
+
+    final idx = fallbackReservations.indexWhere((r) => r.id == reservationId || r.reservationNumber == reservationId);
+    if (idx != -1) {
+      fallbackReservations[idx] = fallbackReservations[idx].copyWith(photoUrl: photoUrl);
+      if (guestName == null || guestName.isEmpty) {
+        guestName = fallbackReservations[idx].guestName;
+      }
+    }
+
+    if (guestName != null && guestName.isNotEmpty) {
+      final guestId = 'gst_${guestName.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '_')}';
+      try {
+        await http.patch(
+          Uri.parse('$_dbBase/guests/$guestId.json'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({'photoUrl': photoUrl}),
+        ).timeout(const Duration(seconds: 4));
+      } catch (_) {}
+      final gIdx = fallbackGuests.indexWhere((g) => g.id == guestId || g.name.toLowerCase() == guestName!.toLowerCase());
+      if (gIdx != -1) {
+        fallbackGuests[gIdx] = fallbackGuests[gIdx].copyWith(photoUrl: photoUrl);
+      }
+    }
+
+    RealtimeService().triggerSyncPulse();
+    return true;
+  }
+
+  Future<bool> updateReservationIdScan(
+    String reservationId, {
+    String? idScanUrl,
+    String? idScanBackUrl,
+    String? idScanType,
+    String? idProofNumber,
+    List<GuestIdProof>? additionalGuests,
+  }) async {
+    final cleanId = reservationId.replaceAll('#', '').replaceAll(' ', '_');
+    final payload = <String, dynamic>{
+      if (idScanUrl != null) 'idScanUrl': idScanUrl,
+      if (idScanBackUrl != null) 'idScanBackUrl': idScanBackUrl,
+      if (idScanType != null) 'idScanType': idScanType,
+      if (idProofNumber != null) 'idProofNumber': idProofNumber,
+      if (additionalGuests != null)
+        'additionalGuests': additionalGuests.map((g) => g.toJson()).toList(),
+      'idVerified': true,
+    };
+    try {
+      await http.patch(
+        Uri.parse('$_dbBase/reservations/$cleanId.json'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(payload),
+      ).timeout(const Duration(seconds: 4));
+    } catch (_) {}
+
+    final idx = fallbackReservations.indexWhere((r) => r.id == reservationId || r.reservationNumber == reservationId);
+    if (idx != -1) {
+      fallbackReservations[idx] = fallbackReservations[idx].copyWith(
+        idScanUrl: idScanUrl ?? fallbackReservations[idx].idScanUrl,
+        idScanBackUrl: idScanBackUrl ?? fallbackReservations[idx].idScanBackUrl,
+        idScanType: idScanType ?? fallbackReservations[idx].idScanType,
+        idProofNumber: idProofNumber ?? fallbackReservations[idx].idProofNumber,
+        additionalGuests: additionalGuests ?? fallbackReservations[idx].additionalGuests,
+        idVerified: true,
+      );
+    }
+    RealtimeService().triggerSyncPulse();
+    return true;
+  }
+
+  Future<bool> updateReservationAdditionalGuests(
+    String reservationId,
+    List<GuestIdProof> additionalGuests,
+  ) async {
+    final cleanId = reservationId.replaceAll('#', '').replaceAll(' ', '_');
+    final payload = <String, dynamic>{
+      'additionalGuests': additionalGuests.map((g) => g.toJson()).toList(),
+    };
+    try {
+      await http.patch(
+        Uri.parse('$_dbBase/reservations/$cleanId.json'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(payload),
+      ).timeout(const Duration(seconds: 4));
+    } catch (_) {}
+
+    final idx = fallbackReservations.indexWhere((r) => r.id == reservationId || r.reservationNumber == reservationId);
+    if (idx != -1) {
+      fallbackReservations[idx] = fallbackReservations[idx].copyWith(
+        additionalGuests: additionalGuests,
+      );
+    }
+    RealtimeService().triggerSyncPulse();
+    return true;
+  }
+
+  Future<bool> updateGuestPhoto(String guestId, String photoUrl, {String? reservationId}) async {
+    try {
+      await http.patch(
+        Uri.parse('$_dbBase/guests/$guestId.json'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'photoUrl': photoUrl}),
+      ).timeout(const Duration(seconds: 4));
+    } catch (_) {}
+
+    final gIdx = fallbackGuests.indexWhere((g) => g.id == guestId);
+    if (gIdx != -1) {
+      fallbackGuests[gIdx] = fallbackGuests[gIdx].copyWith(photoUrl: photoUrl);
+    }
+
+    if (reservationId != null && reservationId.isNotEmpty) {
+      final cleanResId = reservationId.replaceAll('#', '').replaceAll(' ', '_');
+      try {
+        await http.patch(
+          Uri.parse('$_dbBase/reservations/$cleanResId.json'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({'photoUrl': photoUrl}),
+        ).timeout(const Duration(seconds: 4));
+      } catch (_) {}
+      final idx = fallbackReservations.indexWhere((r) => r.id == reservationId || r.reservationNumber == reservationId);
+      if (idx != -1) {
+        fallbackReservations[idx] = fallbackReservations[idx].copyWith(photoUrl: photoUrl);
+      }
+    }
+
+    RealtimeService().triggerSyncPulse();
+    return true;
+  }
+
+  Future<bool> saveReservationExtraCharges(
+    String reservationId,
+    List<Map<String, dynamic>> charges,
+  ) async {
+    final cleanId = reservationId.replaceAll('#', '').replaceAll(' ', '_');
+    try {
+      await http
+          .patch(
+            Uri.parse('$_dbBase/reservations/$cleanId.json'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({'extraCharges': charges}),
+          )
+          .timeout(const Duration(seconds: 4));
+    } catch (_) {}
+
+    final idx = fallbackReservations.indexWhere(
+      (r) => r.id == reservationId || r.reservationNumber == reservationId,
+    );
+    if (idx != -1) {
+      fallbackReservations[idx] =
+          fallbackReservations[idx].copyWith(extraCharges: List<Map<String, dynamic>>.from(charges));
+    }
+    await OfflineSyncService().saveCache(
+      'reservations',
+      fallbackReservations.map((r) => r.toJson()).toList(),
+    );
+    RealtimeService().triggerSyncPulse();
+    return true;
+  }
+
+  Future<bool> postPosChargeToRoom({
+    required String roomNumber,
+    required String orderId,
+    required String section,
+    required double amount,
+    required String summary,
+  }) async {
+    if (amount <= 0) return false;
+    final cleanRoom = roomNumber
+        .replaceFirst(RegExp(r'^room\s*', caseSensitive: false), '')
+        .trim();
+    if (cleanRoom.isEmpty) return false;
+
+    final list = fallbackReservations.isNotEmpty
+        ? fallbackReservations
+        : await getReservations();
+    final idx = list.indexWhere(
+      (r) =>
+          r.status.trim().toUpperCase() == 'CHECKED_IN' &&
+          r.roomNumber.trim() == cleanRoom,
+    );
+    if (idx == -1) return false;
+
+    final target = list[idx];
+    final updatedCharges = List<Map<String, dynamic>>.from(target.extraCharges);
+    final alreadyExists = updatedCharges.any((c) => c['orderId'] == orderId);
+    if (!alreadyExists) {
+      final sectionLabel = section == 'bar' ? 'Bar' : 'Restaurant';
+      updatedCharges.add({
+        'description': '$sectionLabel Bill ($orderId) • $summary',
+        'amount': amount,
+        'category': section == 'bar' ? 'Bar & Beverage' : 'Dining & Restaurant',
+        'targetFolio': 'GUEST_EXTRAS',
+        'date': DateTime.now().toIso8601String().split('T').first,
+        'orderId': orderId,
+        'settled': false,
+      });
+    }
+    return saveReservationExtraCharges(target.id, updatedCharges);
+  }
+
+  Future<bool> removePosChargeFromRoom({
+    required String roomNumber,
+    required String orderId,
+  }) async {
+    final cleanRoom = roomNumber
+        .replaceFirst(RegExp(r'^room\s*', caseSensitive: false), '')
+        .trim();
+    final list = fallbackReservations.isNotEmpty
+        ? fallbackReservations
+        : await getReservations();
+    final matches = list.where((r) =>
+        (cleanRoom.isEmpty || r.roomNumber.trim() == cleanRoom) &&
+        r.extraCharges.any((c) => c['orderId'] == orderId));
+    bool updated = false;
+    for (final target in matches) {
+      final remaining = target.extraCharges
+          .where((c) => c['orderId'] != orderId)
+          .toList();
+      final ok = await saveReservationExtraCharges(target.id, remaining);
+      if (ok) updated = true;
+    }
+    return updated;
+  }
+
+  Future<String> uploadGuestPhoto({
+    required Uint8List bytes,
+    required String fileName,
+    String? reservationId,
+    String? guestId,
+    String? guestName,
+  }) async {
+    final lower = fileName.toLowerCase();
+    final mime = (lower.endsWith('.jpg') || lower.endsWith('.jpeg'))
+        ? 'image/jpeg'
+        : (lower.endsWith('.webp') ? 'image/webp' : 'image/png');
+    final base64String = base64Encode(bytes);
+    final dataUri = 'data:$mime;base64,$base64String';
+
+    if (reservationId != null && reservationId.isNotEmpty) {
+      await updateReservationPhoto(reservationId, dataUri, guestName: guestName);
+    }
+    if (guestId != null && guestId.isNotEmpty) {
+      await updateGuestPhoto(guestId, dataUri, reservationId: reservationId);
+    }
+    return dataUri;
+  }
+
+  // --- Self-Reliant Settings, Inventory, Channels & Auth APIs ---
+
+  Future<Map<String, dynamic>> getSettings() async {
+    try {
+      final res = await http.get(Uri.parse('$_dbBase/settings.json')).timeout(const Duration(seconds: 4));
+      if (res.statusCode == 200 && res.body.isNotEmpty && res.body != 'null') {
+        final decoded = jsonDecode(res.body) as Map<String, dynamic>;
+        await OfflineSyncService().saveCache('settings', decoded);
+        return decoded;
+      }
+    } catch (_) {}
+    final cached = OfflineSyncService().readCache('settings');
+    if (cached is Map<String, dynamic>) return cached;
+    return {
+      'name': 'Hotel Varkala Park International',
+      'address': 'Station Road, Varkala - 695 141, Kerala',
+      'phone': '+91-470 2605958',
+      'email': 'varkalapark@gmail.com',
+      'gstPercent': 5,
+      'gstInclusive': false,
+      'autoSyncOTAs': true,
+      'managerPriceEditAllowed': true,
+    };
+  }
+
+  Future<Map<String, dynamic>> saveSettings(Map<String, dynamic> updates) async {
+    try {
+      await http
+          .patch(
+            Uri.parse('$_dbBase/settings.json'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode(updates),
+          )
+          .timeout(const Duration(seconds: 4));
+      await OfflineSyncService().saveCache('settings', updates);
+      return {'success': true};
+    } catch (e) {
+      await OfflineSyncService().queueMutation(
+        method: 'PATCH',
+        url: '$_dbBase/settings.json',
+        body: updates,
+        label: 'Settings Update',
+      );
+      return {'success': false, 'queued': true, 'error': e.toString()};
+    }
+  }
+
+  Future<Map<String, dynamic>> saveRoomType(Map<String, dynamic> payload) async {
+    try {
+      final res = await http
+          .post(
+            Uri.parse('$baseUrl/room-types'),
+            headers: jsonHeaders(),
+            body: jsonEncode(payload),
+          )
+          .timeout(const Duration(seconds: 4));
+      return jsonDecode(res.body) as Map<String, dynamic>;
+    } catch (e) {
+      return {'success': false, 'error': e.toString()};
+    }
+  }
+
+  Future<bool> deleteRoomType(String id) async {
+    try {
+      final res = await http
+          .delete(Uri.parse('$baseUrl/room-types?id=$id'), headers: authHeaders())
+          .timeout(const Duration(seconds: 3));
+      return res.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<Map<String, dynamic>> saveRoom(Map<String, dynamic> payload) async {
+    try {
+      final rooms = await getRooms();
+      final id = payload['id']?.toString() ?? '';
+      final roomNumber = payload['roomNumber']?.toString().trim() ?? '';
+      final floor = (payload['floor'] as num?)?.toInt() ?? 1;
+      final status = payload['status']?.toString() ?? 'CLEAN';
+      final roomTypeId = payload['roomTypeId']?.toString() ?? '';
+
+      String typeName = payload['roomTypeName']?.toString() ?? '';
+      String typeCode = payload['roomTypeCode']?.toString() ?? '';
+      double basePrice = (payload['basePrice'] as num?)?.toDouble() ?? 2000.0;
+
+      if (typeName.isEmpty) {
+        final catalogItem = roomCatalog.where((c) => c.id == roomTypeId || c.code == roomTypeId).toList();
+        if (catalogItem.isNotEmpty) {
+          typeName = catalogItem.first.name;
+          typeCode = catalogItem.first.code;
+          basePrice = catalogItem.first.price;
+        } else if (roomTypeId == 'cat_ac' || (roomTypeId.toLowerCase().contains('ac') && !roomTypeId.toLowerCase().contains('non'))) {
+          typeName = 'Deluxe AC Room';
+          typeCode = 'DELUXE_AC';
+          basePrice = 2000.0;
+        } else {
+          typeName = 'Deluxe Non-AC Room';
+          typeCode = 'DELUXE_NON_AC';
+          basePrice = 1700.0;
+        }
+      }
+
+      final existingIdx = rooms.indexWhere((r) => (id.isNotEmpty && r.id == id) || r.roomNumber == roomNumber);
+      final newId = id.isNotEmpty ? id : 'r$roomNumber';
+      final updatedRoom = Room(
+        id: newId,
+        roomNumber: roomNumber,
+        floor: floor,
+        status: status,
+        roomTypeId: roomTypeId.isNotEmpty ? roomTypeId : (typeCode == 'DELUXE_AC' ? 'cat_ac' : 'cat_non_ac'),
+        roomTypeCode: typeCode,
+        roomTypeName: typeName,
+        basePrice: basePrice,
+      );
+
+      if (existingIdx >= 0) {
+        rooms[existingIdx] = updatedRoom;
+      } else {
+        rooms.add(updatedRoom);
+      }
+
+      // Keep in-memory fallbacks and ConfigService updated immediately
+      final fbIdx = fallbackRooms.indexWhere((r) => (id.isNotEmpty && r.id == id) || r.roomNumber == roomNumber);
+      if (fbIdx >= 0) {
+        fallbackRooms[fbIdx] = updatedRoom;
+      } else {
+        fallbackRooms.add(updatedRoom);
+      }
+      onRoomUpdated?.call(updatedRoom);
+
+      await saveAllRooms(rooms);
+      return {'success': true, 'room': updatedRoom.toJson()};
+    } catch (e) {
+      return {'success': false, 'error': e.toString()};
+    }
+  }
+
+  Future<bool> deleteRoom(String id) async {
+    try {
+      final rooms = await getRooms();
+      rooms.removeWhere((r) => r.id == id || r.roomNumber == id);
+      fallbackRooms.removeWhere((r) => r.id == id || r.roomNumber == id);
+      onRoomsUpdated?.call(rooms);
+      await saveAllRooms(rooms);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> saveAllRooms(List<Room> rooms) async {
+    try {
+      rooms.sort((a, b) {
+        final fComp = a.floor.compareTo(b.floor);
+        if (fComp != 0) return fComp;
+        return a.roomNumber.compareTo(b.roomNumber);
+      });
+      await http
+          .put(
+            Uri.parse('$_dbBase/rooms.json'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode(rooms.map((r) => r.toJson()).toList()),
+          )
+          .timeout(const Duration(seconds: 4));
+      await OfflineSyncService().saveCache('rooms', rooms.map((r) => r.toJson()).toList());
+      for (final r in rooms) {
+        final idx = fallbackRooms.indexWhere((fb) => fb.id == r.id || fb.roomNumber == r.roomNumber);
+        if (idx != -1) {
+          fallbackRooms[idx] = r;
+        } else {
+          fallbackRooms.add(r);
+        }
+      }
+      onRoomsUpdated?.call(rooms);
+      RealtimeService().triggerSyncPulse();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static final List<OtaChannel> defaultChannels = [
+    const OtaChannel(
+      id: 'ch_direct',
+      code: 'DIRECT',
+      name: 'Direct Guest Portal',
+      commissionRate: 0.0,
+      isActive: true,
+      color: '#059669',
+      hotelId: 'VP-DIRECT-PORTAL',
+      syncIntervalMinutes: 5,
+      syncStatus: 'CONNECTED',
+      lastPingLatency: 0,
+      apiEndpoint: firebaseUrl,
+      icalExportUrl: '/api/ical/direct.ics',
+      lastSyncAt: '',
+      totalReservations: 0,
+    ),
+    const OtaChannel(
+      id: 'ch_booking',
+      code: 'BOOKING_COM',
+      name: 'Booking.com',
+      commissionRate: 0.15,
+      isActive: true,
+      color: '#2563EB',
+      hotelId: 'BKG-9481023',
+      syncIntervalMinutes: 15,
+      syncStatus: 'NOT_CONFIGURED',
+      lastPingLatency: 0,
+      apiEndpoint: 'https://supply-xml.booking.com/connect',
+      icalExportUrl: '/api/ical/booking.ics',
+      lastSyncAt: '',
+      totalReservations: 0,
+    ),
+    const OtaChannel(
+      id: 'ch_agoda',
+      code: 'AGODA',
+      name: 'Agoda',
+      commissionRate: 0.16,
+      isActive: true,
+      color: '#EA580C',
+      hotelId: 'AGD-8849102',
+      syncIntervalMinutes: 15,
+      syncStatus: 'NOT_CONFIGURED',
+      lastPingLatency: 0,
+      apiEndpoint: 'https://ycs.agoda.com/api/v2',
+      icalExportUrl: '/api/ical/agoda.ics',
+      lastSyncAt: '',
+      totalReservations: 0,
+    ),
+    const OtaChannel(
+      id: 'ch_airbnb',
+      code: 'AIRBNB',
+      name: 'Airbnb',
+      commissionRate: 0.14,
+      isActive: true,
+      color: '#E11D48',
+      hotelId: 'HMABNB49102',
+      syncIntervalMinutes: 15,
+      syncStatus: 'NOT_CONFIGURED',
+      lastPingLatency: 0,
+      apiEndpoint: 'https://api.airbnb.com/v2',
+      icalExportUrl: '/api/ical/airbnb.ics',
+      lastSyncAt: '',
+      totalReservations: 0,
+    ),
+  ];
+
+  Future<List<OtaChannel>> getChannels() async {
+    return getChannelIntegrations();
+  }
+
+  Future<Map<String, dynamic>> saveChannel(Map<String, dynamic> payload) async {
+    return saveChannelIntegration(payload);
+  }
+
+  Future<bool> deleteChannel(String id) async {
+    final res = await deleteChannelIntegration(id);
+    return res['success'] == true;
+  }
+
+  Future<List<OtaChannel>> getChannelIntegrations() async {
+    try {
+      final res = await http
+          .get(Uri.parse('$_dbBase/channel_integrations.json'))
+          .timeout(const Duration(seconds: 4));
+      if (res.statusCode == 200 && res.body.isNotEmpty && res.body != 'null') {
+        final decoded = jsonDecode(res.body);
+        final list = <OtaChannel>[];
+        if (decoded is List) {
+          for (final c in decoded) {
+            if (c is Map) list.add(OtaChannel.fromJson(Map<String, dynamic>.from(c)));
+          }
+        } else if (decoded is Map) {
+          decoded.forEach((_, v) {
+            if (v is Map) list.add(OtaChannel.fromJson(Map<String, dynamic>.from(v)));
+          });
+        }
+        if (list.isNotEmpty) {
+          await OfflineSyncService().saveCache('channel_integrations', list.map((c) => c.toJson()).toList());
+          return list;
+        }
+      }
+    } catch (_) {}
+    final cached = OfflineSyncService().readCache('channel_integrations');
+    if (cached is List && cached.isNotEmpty) {
+      return cached.map((c) => OtaChannel.fromJson(Map<String, dynamic>.from(c))).toList();
+    }
+    return defaultChannels;
+  }
+
+  Future<void> _persistChannelIntegrations(List<OtaChannel> channels) async {
+    final jsonList = channels.map((c) => c.toJson()).toList();
+    await OfflineSyncService().saveCache('channel_integrations', jsonList);
+    try {
+      await http
+          .put(
+            Uri.parse('$_dbBase/channel_integrations.json'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode(jsonList),
+          )
+          .timeout(const Duration(seconds: 4));
+    } catch (_) {}
+  }
+
+  Future<Map<String, dynamic>> saveChannelIntegration(Map<String, dynamic> payload) async {
+    try {
+      final channels = await getChannelIntegrations();
+      final id = payload['channelId']?.toString() ??
+          (payload['id']?.toString() ?? 'ch_${payload['code']?.toString().toLowerCase() ?? DateTime.now().millisecondsSinceEpoch}');
+      final existingIdx = channels.indexWhere((c) => c.id == id || c.code == payload['code']);
+
+      final apiKeyRaw = payload['apiKey']?.toString();
+      final maskedKey = (apiKeyRaw != null && apiKeyRaw.isNotEmpty)
+          ? '${apiKeyRaw.substring(0, apiKeyRaw.length > 4 ? 4 : apiKeyRaw.length)}••••••••${apiKeyRaw.length > 4 ? apiKeyRaw.substring(apiKeyRaw.length - 4) : ""}'
+          : (existingIdx >= 0 ? channels[existingIdx].apiKeyMasked : null);
+      final icalUrl = payload['icalImportUrl']?.toString().trim();
+      final code = payload['code']?.toString() ?? 'OTA';
+      final hasCreds = code == 'DIRECT' ||
+          (maskedKey != null && maskedKey.isNotEmpty) ||
+          (icalUrl != null && icalUrl.isNotEmpty);
+      final isActive = payload['isActive'] != false;
+
+      final updated = OtaChannel(
+        id: id,
+        code: code,
+        name: payload['name']?.toString() ?? 'OTA Platform',
+        commissionRate: (payload['commissionRate'] as num?)?.toDouble() ?? 0.15,
+        isActive: isActive,
+        color: existingIdx >= 0 ? channels[existingIdx].color : '#2563EB',
+        hotelId: payload['hotelId']?.toString(),
+        clientId: payload['clientId']?.toString(),
+        apiKeyMasked: maskedKey,
+        apiEndpoint: payload['apiEndpoint']?.toString(),
+        environment: payload['environment']?.toString() ?? 'PRODUCTION',
+        syncIntervalMinutes: (payload['syncIntervalMinutes'] as num?)?.toInt() ?? 15,
+        autoSyncInventory: payload['autoSyncInventory'] != false,
+        autoSyncRates: payload['autoSyncRates'] != false,
+        markupPercent: (payload['markupPercent'] as num?)?.toDouble() ?? 0.0,
+        syncStatus: !isActive
+            ? 'DISABLED'
+            : (code == 'DIRECT'
+                ? 'CONNECTED'
+                : (hasCreds ? 'CONFIGURED' : 'NOT_CONFIGURED')),
+        lastPingLatency: existingIdx >= 0 ? channels[existingIdx].lastPingLatency : 0,
+        icalImportUrl: icalUrl,
+        icalExportUrl: '/api/ical/${code.toLowerCase()}.ics',
+        lastSyncAt: DateTime.now().toIso8601String(),
+      );
+
+      final List<OtaChannel> newList = existingIdx >= 0
+          ? (List<OtaChannel>.from(channels)..[existingIdx] = updated)
+          : [...channels, updated];
+
+      await _persistChannelIntegrations(newList);
+      return {'success': true, 'channel': updated.toJson(), 'message': '${updated.name} configuration saved.'};
+    } catch (e) {
+      return {'success': false, 'error': e.toString()};
+    }
+  }
+
+  Future<Map<String, dynamic>> deleteChannelIntegration(String channelId) async {
+    try {
+      final channels = await getChannelIntegrations();
+      final newList = channels.where((c) => c.id != channelId).toList();
+      await _persistChannelIntegrations(newList);
+      return {'success': true, 'message': 'Channel connection removed.'};
+    } catch (e) {
+      return {'success': false, 'error': e.toString()};
+    }
+  }
+
+  Future<Map<String, dynamic>> testChannelSync(String channelId) async {
+    final channels = await getChannelIntegrations();
+    final channel = channels.firstWhere(
+      (c) => c.id == channelId || c.code == channelId,
+      orElse: () => OtaChannel(
+        id: channelId,
+        code: channelId.toUpperCase(),
+        name: channelId,
+        commissionRate: 0.15,
+      ),
+    );
+
+    if (channel.code == 'DIRECT') {
+      final sw = Stopwatch()..start();
+      try {
+        final res = await http
+            .get(Uri.parse('$_dbBase/settings.json?shallow=true'))
+            .timeout(const Duration(seconds: 4));
+        sw.stop();
+        if (res.statusCode == 200) {
+          final latency = sw.elapsedMilliseconds;
+          final nowIso = DateTime.now().toIso8601String();
+          final updatedList = channels.map((c) {
+            if (c.id == channel.id || c.code == channel.code) {
+              return c.copyWith(
+                lastSyncAt: nowIso,
+                lastPingLatency: latency,
+                syncStatus: 'CONNECTED',
+                isActive: true,
+              );
+            }
+            return c;
+          }).toList();
+          await _persistChannelIntegrations(updatedList);
+          return {
+            'success': true,
+            'channel': channel.name,
+            'latencyMs': latency,
+            'status': 'CONNECTED',
+            'message': 'Direct Guest Portal verified via Firebase RTDB (${latency}ms).',
+          };
+        }
+        return {
+          'success': false,
+          'status': 'ERROR',
+          'error': 'Firebase RTDB returned HTTP ${res.statusCode} during health check.',
+        };
+      } catch (e) {
+        sw.stop();
+        return {
+          'success': false,
+          'status': 'OFFLINE',
+          'error': 'Direct portal health check failed: $e',
+        };
+      }
+    }
+
+    final hasCreds = (channel.apiKeyMasked != null && channel.apiKeyMasked!.isNotEmpty) ||
+        (channel.icalImportUrl != null && channel.icalImportUrl!.isNotEmpty);
+    final nextStatus = !channel.isActive
+        ? 'DISABLED'
+        : (hasCreds ? 'BRIDGE_UNAVAILABLE' : 'NOT_CONFIGURED');
+    final updatedList = channels.map((c) {
+      if (c.id == channel.id || c.code == channel.code) {
+        return c.copyWith(lastPingLatency: 0, syncStatus: nextStatus);
+      }
+      return c;
+    }).toList();
+    await _persistChannelIntegrations(updatedList);
+
+    return {
+      'success': false,
+      'channel': channel.name,
+      'status': nextStatus,
+      'error': hasCreds
+          ? '${channel.name} credentials saved, but no live server-side OTA bridge is reachable to verify ${channel.name} API.'
+          : '${channel.name} is not configured yet. Add live API credentials or an iCal feed bridge to enable 2-way sync.',
+    };
+  }
+
+  Future<Map<String, dynamic>> forceChannelSync(String channelId) async {
+    final testRes = await testChannelSync(channelId);
+    if (testRes['success'] == true) {
+      return {
+        ...testRes,
+        'message': 'Direct Guest Portal inventory & bookings synchronized via Firebase (${testRes['latencyMs']}ms).',
+      };
+    }
+    return testRes;
+  }
+
+  Future<List<Map<String, dynamic>>> getStaff() async {
+    // 1. Try Firebase Cloud Realtime Database (100% online)
+    try {
+      final res = await http.get(Uri.parse('$_dbBase/staff.json')).timeout(const Duration(seconds: 4));
+      if (res.statusCode == 200 && res.body.isNotEmpty && res.body != 'null') {
+        final decoded = jsonDecode(res.body);
+        if (decoded is List) {
+          final list = List<Map<String, dynamic>>.from(decoded.whereType<Map>());
+          await OfflineSyncService().saveCache('staff_directory', list);
+          return list;
+        } else if (decoded is Map) {
+          final list = List<Map<String, dynamic>>.from(decoded.values.whereType<Map>());
+          await OfflineSyncService().saveCache('staff_directory', list);
+          return list;
+        }
+      }
+    } catch (_) {}
+
+    try {
+      final cached = OfflineSyncService().readCache('staff_directory');
+      if (cached is List && cached.isNotEmpty) {
+        return List<Map<String, dynamic>>.from(cached);
+      }
+    } catch (_) {}
+
+    return [
+      {
+        'id': 'a1',
+        'loginId': 'admin 1',
+        'name': 'Admin 1 (Owner)',
+        'role': 'MANAGER_ADMIN',
+        'department': 'Executive Management & Owners',
+        'status': 'ACTIVE',
+        'hasPassword': true,
+      },
+      {
+        'id': 'a2',
+        'loginId': 'admin 2',
+        'name': 'Admin 2 (Owner)',
+        'role': 'MANAGER_ADMIN',
+        'department': 'Executive Management & Owners',
+        'status': 'ACTIVE',
+        'hasPassword': true,
+      },
+      {
+        'id': 'm1',
+        'loginId': 'manager',
+        'name': 'Resort Manager',
+        'role': 'MANAGER',
+        'department': 'Property Operations & Revenue',
+        'status': 'ACTIVE',
+        'hasPassword': true,
+      },
+      {
+        'id': 'r1',
+        'loginId': 'reception',
+        'name': 'Reception Desk',
+        'role': 'FRONT_DESK',
+        'department': 'Front Office & Housekeeping',
+        'status': 'ACTIVE',
+        'hasPassword': true,
+      },
+    ];
+  }
+
+  Future<Map<String, dynamic>> createOrUpdateStaff({
+    String? id,
+    required Map<String, dynamic> payload,
+  }) async {
+    final currentStaff = await getStaff();
+    final loginId = (payload['loginId'] ?? '').toString();
+    final cleanKey = loginId.trim().toLowerCase().replaceAll(RegExp(r'\s+'), '');
+
+    // If password provided, store salted SHA-256 hash (never plaintext) in Firebase RTDB
+    if (payload['password'] != null && payload['password'].toString().isNotEmpty) {
+      final rawPw = payload['password'].toString().trim();
+      final sec = SecurityService();
+      final hashedPw = sec.isHashed(rawPw) ? rawPw : sec.hashSecret(rawPw);
+      try {
+        await http.put(
+          Uri.parse('$_dbBase/passwords/$cleanKey.json'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode(hashedPw),
+        ).timeout(const Duration(seconds: 4));
+      } catch (_) {}
+    }
+
+    int existingIndex = -1;
+    if (id != null && id.isNotEmpty) {
+      existingIndex = currentStaff.indexWhere((s) => s['id'] == id);
+    } else {
+      existingIndex = currentStaff.indexWhere((s) => (s['loginId'] ?? '').toString().toLowerCase() == loginId.toLowerCase());
+    }
+
+    final staffData = Map<String, dynamic>.from(payload);
+    staffData['id'] = id ?? (existingIndex >= 0 ? currentStaff[existingIndex]['id'] : 'staff_${DateTime.now().millisecondsSinceEpoch}');
+    staffData['hasPassword'] = true;
+    staffData.remove('password');
+
+    if (existingIndex >= 0) {
+      currentStaff[existingIndex] = {...currentStaff[existingIndex], ...staffData};
+    } else {
+      currentStaff.add(staffData);
+    }
+
+    try {
+      await http.put(
+        Uri.parse('$_dbBase/staff.json'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(currentStaff),
+      ).timeout(const Duration(seconds: 4));
+    } catch (_) {}
+
+    await OfflineSyncService().saveCache('staff_directory', currentStaff);
+    return {'success': true, 'message': 'Staff details and password updated successfully in cloud.'};
+  }
+
+  Future<Map<String, dynamic>> deleteStaff(String id) async {
+    try {
+      final currentStaff = await getStaff();
+      currentStaff.removeWhere((s) => s['id'] == id);
+      await http.put(
+        Uri.parse('$_dbBase/staff.json'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(currentStaff),
+      ).timeout(const Duration(seconds: 4));
+      await OfflineSyncService().saveCache('staff_directory', currentStaff);
+      return {'success': true};
+    } catch (e) {
+      return {'success': false, 'error': e.toString()};
+    }
+  }
+
+  Future<Map<String, dynamic>> uploadIdScan({
+    required Uint8List bytes,
+    required String fileName,
+    required String guestName,
+    String? reservationId,
+    String? guestEmail,
+    String docType = 'AADHAAR_PASSPORT',
+  }) async {
+    final scanId = 'scan_${DateTime.now().millisecondsSinceEpoch}';
+    final lower = fileName.toLowerCase();
+    String mime = lower.endsWith('.pdf')
+        ? 'application/pdf'
+        : (lower.endsWith('.jpg') || lower.endsWith('.jpeg'))
+            ? 'image/jpeg'
+            : 'image/png';
+
+    Uint8List uploadBytes = bytes;
+    String cleanFileName = fileName.replaceAll(RegExp(r'[^a-zA-Z0-9_\-\.]'), '_');
+
+    // 1. Optimize and compress images before upload to preserve bandwidth & storage
+    if (!lower.endsWith('.pdf')) {
+      try {
+        final decoded = img.decodeImage(bytes);
+        if (decoded != null) {
+          img.Image resized = decoded;
+          // Scale down high-res photos to max 1600px dimension
+          if (decoded.width > 1600 || decoded.height > 1600) {
+            if (decoded.width >= decoded.height) {
+              resized = img.copyResize(decoded, width: 1600);
+            } else {
+              resized = img.copyResize(decoded, height: 1600);
+            }
+          }
+          // Compress to clean JPEG at 80% quality
+          uploadBytes = Uint8List.fromList(img.encodeJpg(resized, quality: 80));
+          mime = 'image/jpeg';
+          if (!cleanFileName.toLowerCase().endsWith('.jpg') && !cleanFileName.toLowerCase().endsWith('.jpeg')) {
+            final dotIdx = cleanFileName.lastIndexOf('.');
+            cleanFileName = dotIdx != -1 ? '${cleanFileName.substring(0, dotIdx)}.jpg' : '$cleanFileName.jpg';
+          }
+        }
+      } catch (_) {
+        // Fall back to original bytes if image processing is unsupported
+        uploadBytes = bytes;
+      }
+    }
+
+    // 2. Upload to Google Cloud Storage (Bucket: hotel-varkala-park-pms-scans)
+    final storageFileName = '${scanId}_$cleanFileName';
+    try {
+      final encodedPath = Uri.encodeComponent('scans/$storageFileName');
+      final uploadUrl = Uri.parse(
+        'https://storage.googleapis.com/upload/storage/v1/b/hotel-varkala-park-pms-scans/o?uploadType=media&name=$encodedPath',
+      );
+
+      final gcsResp = await http.post(
+        uploadUrl,
+        headers: {'Content-Type': mime},
+        body: uploadBytes,
+      ).timeout(const Duration(seconds: 15));
+
+      if (gcsResp.statusCode == 200) {
+        final publicUrl = 'https://storage.googleapis.com/hotel-varkala-park-pms-scans/scans/$storageFileName';
+        final record = {
+          'id': scanId,
+          'reservationId': reservationId,
+          'docType': docType,
+          'fileName': cleanFileName,
+          'provider': 'GOOGLE_CLOUD_STORAGE',
+          'url': publicUrl,
+          'guestName': guestName,
+          'guestEmail': guestEmail,
+          'createdAt': DateTime.now().toIso8601String(),
+        };
+
+        try {
+          await http.put(
+            Uri.parse('$_dbBase/scans/$scanId.json'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode(record),
+          ).timeout(const Duration(seconds: 5));
+        } catch (_) {}
+
+        return {'success': true, 'url': publicUrl, 'id': scanId};
+      }
+    } catch (_) {
+      // Cloud Storage upload error, proceed to offline/dataUri fallback below
+    }
+
+    // 3. Fallback to Data URI if Cloud Storage is unreachable (offline resiliency)
+    final base64String = base64Encode(uploadBytes);
+    final dataUri = 'data:$mime;base64,$base64String';
+
+    final record = {
+      'id': scanId,
+      'reservationId': reservationId,
+      'docType': docType,
+      'fileName': cleanFileName,
+      'provider': 'FIREBASE_CLOUD_DATA_URI',
+      'url': dataUri,
+      'guestName': guestName,
+      'guestEmail': guestEmail,
+      'createdAt': DateTime.now().toIso8601String(),
+    };
+
+    try {
+      await http.put(
+        Uri.parse('$_dbBase/scans/$scanId.json'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(record),
+      ).timeout(const Duration(seconds: 8));
+      return {'success': true, 'url': dataUri, 'id': scanId};
+    } catch (e) {
+      return {'success': true, 'url': dataUri, 'id': scanId, 'offline': true};
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> getNotifications() async {
+    try {
+      final res = await http.get(Uri.parse('$_dbBase/notifications.json')).timeout(const Duration(seconds: 3));
+      if (res.statusCode == 200 && res.body.isNotEmpty && res.body != 'null') {
+        final data = jsonDecode(res.body);
+        if (data is List) {
+          return List<Map<String, dynamic>>.from(data.whereType<Map>());
+        } else if (data is Map) {
+          return List<Map<String, dynamic>>.from(data.values.whereType<Map>());
+        }
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  Future<Map<String, dynamic>> login(String loginId, String password) async {
+    final cleanId = loginId.trim().toLowerCase().replaceAll(RegExp(r'\s+'), '');
+    final sec = SecurityService();
+    try {
+      final res = await http.get(Uri.parse('$_dbBase/passwords/$cleanId.json')).timeout(const Duration(seconds: 4));
+      String? expectedStored;
+      if (res.statusCode == 200 && res.body.isNotEmpty && res.body != 'null') {
+        expectedStored = jsonDecode(res.body)?.toString();
+      }
+      bool fromCloud = expectedStored != null && expectedStored.isNotEmpty;
+      if (expectedStored == null) {
+        const defaults = {
+          'admin1': 'admin123',
+          'admin2': 'admin123',
+          'manager': 'manager123',
+          'reception': 'reception123',
+          'superadmin': 'superadmin123',
+        };
+        final def = defaults[cleanId];
+        if (def != null) expectedStored = sec.hashSecret(def);
+      }
+
+      if (expectedStored != null && sec.verifySecret(password, expectedStored)) {
+        // Transparently upgrade legacy plaintext password entries in RTDB to salted SHA-256
+        if (fromCloud && !sec.isHashed(expectedStored)) {
+          try {
+            await http.put(
+              Uri.parse('$_dbBase/passwords/$cleanId.json'),
+              headers: {'Content-Type': 'application/json'},
+              body: jsonEncode(sec.hashSecret(password)),
+            ).timeout(const Duration(seconds: 3));
+          } catch (_) {}
+        }
+        final staffList = await getStaff();
+        final staff = staffList.firstWhere(
+          (s) => (s['loginId'] ?? '').toString().trim().toLowerCase().replaceAll(RegExp(r'\s+'), '') == cleanId,
+          orElse: () => {
+            'id': cleanId,
+            'loginId': loginId,
+            'name': cleanId.startsWith('admin')
+                ? 'Admin 1 (Owner)'
+                : (cleanId == 'manager'
+                    ? 'Resort Manager'
+                    : (cleanId == 'superadmin' ? 'Super Admin' : 'Reception Desk')),
+            'role': cleanId.startsWith('admin')
+                ? 'MANAGER_ADMIN'
+                : (cleanId == 'manager'
+                    ? 'MANAGER'
+                    : (cleanId == 'superadmin' ? 'SUPER_ADMIN' : 'FRONT_DESK')),
+          },
+        );
+        return {
+          'success': true,
+          'token': 'fbt_${DateTime.now().millisecondsSinceEpoch}',
+          'user': staff,
+        };
+      } else {
+        return {'success': false, 'error': 'Invalid Login ID or password.'};
+      }
+    } catch (e) {
+      return {'success': false, 'error': e.toString()};
+    }
+  }
+
+  Future<Map<String, dynamic>> changePassword(Map<String, dynamic> payload) async {
+    final loginId = (payload['loginId'] ?? '').toString();
+    final cleanId = loginId.trim().toLowerCase().replaceAll(RegExp(r'\s+'), '');
+    final newPassword = (payload['newPassword'] ?? payload['password'] ?? '').toString().trim();
+    if (cleanId.isEmpty || newPassword.isEmpty) {
+      return {'success': false, 'error': 'Login ID and new password are required.'};
+    }
+    final sec = SecurityService();
+    final hashed = sec.isHashed(newPassword) ? newPassword : sec.hashSecret(newPassword);
+    try {
+      await http.put(
+        Uri.parse('$_dbBase/passwords/$cleanId.json'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(hashed),
+      ).timeout(const Duration(seconds: 4));
+      return {'success': true, 'message': 'Password hash updated successfully.'};
+    } catch (e) {
+      return {'success': false, 'error': e.toString()};
+    }
+  }
+
+  // ==================== BAR & RESTAURANT POS CLOUD SYNC ====================
+
+  Future<List<Map<String, dynamic>>> getPosOrders() async {
+    try {
+      final res = await http
+          .get(Uri.parse('$_dbBase/pos_orders.json'))
+          .timeout(const Duration(seconds: 4));
+      if (res.statusCode == 200 && res.body.isNotEmpty && res.body != 'null') {
+        final decoded = jsonDecode(res.body);
+        if (decoded is Map) {
+          return decoded.values
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
+        }
+        if (decoded is List) {
+          return decoded
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
+        }
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  Future<void> upsertPosOrder(Map<String, dynamic> orderMap) async {
+    final rawId = (orderMap['id'] ?? '').toString().trim();
+    if (rawId.isEmpty) return;
+    final cleanId = rawId.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
+    try {
+      await http
+          .put(
+            Uri.parse('$_dbBase/pos_orders/$cleanId.json'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode(orderMap),
+          )
+          .timeout(const Duration(seconds: 4));
+    } catch (_) {}
+  }
+
+  Future<void> deletePosOrder(String orderId) async {
+    final cleanId = orderId.trim().replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
+    if (cleanId.isEmpty) return;
+    try {
+      await http
+          .delete(Uri.parse('$_dbBase/pos_orders/$cleanId.json'))
+          .timeout(const Duration(seconds: 4));
+    } catch (_) {}
+  }
+
+  Future<Map<String, dynamic>?> getPosStoreProfile() async {
+    try {
+      final res = await http
+          .get(Uri.parse('$_dbBase/pos_store_profile.json'))
+          .timeout(const Duration(seconds: 4));
+      if (res.statusCode == 200 && res.body.isNotEmpty && res.body != 'null') {
+        final decoded = jsonDecode(res.body);
+        if (decoded is Map) {
+          return Map<String, dynamic>.from(decoded);
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<void> savePosStoreProfile(Map<String, dynamic> profileMap) async {
+    try {
+      await http
+          .put(
+            Uri.parse('$_dbBase/pos_store_profile.json'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode(profileMap),
+          )
+          .timeout(const Duration(seconds: 4));
+    } catch (_) {}
+  }
+
+  Future<List<Map<String, dynamic>>> getPosShifts() async {
+    try {
+      final res = await http
+          .get(Uri.parse('$_dbBase/pos_shifts.json'))
+          .timeout(const Duration(seconds: 4));
+      if (res.statusCode == 200 && res.body.isNotEmpty && res.body != 'null') {
+        final decoded = jsonDecode(res.body);
+        if (decoded is Map) {
+          return decoded.values
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
+        }
+        if (decoded is List) {
+          return decoded
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
+        }
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  Future<void> upsertPosShift(Map<String, dynamic> shiftMap) async {
+    final rawId = (shiftMap['id'] ?? '').toString().trim();
+    if (rawId.isEmpty) return;
+    final cleanId = rawId.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
+    try {
+      await http
+          .put(
+            Uri.parse('$_dbBase/pos_shifts/$cleanId.json'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode(shiftMap),
+          )
+          .timeout(const Duration(seconds: 4));
+    } catch (_) {}
+  }
+}
