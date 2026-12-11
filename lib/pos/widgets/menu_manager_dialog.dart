@@ -95,9 +95,10 @@ class MenuManagerPanel extends StatefulWidget {
       'Soy',
     ];
 
-    await showDialog(
-      context: context,
-      useRootNavigator: true,
+    try {
+      await showDialog(
+        context: context,
+        useRootNavigator: true,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDlgState) {
           final cats = (section == 'bar'
@@ -531,6 +532,16 @@ class MenuManagerPanel extends StatefulWidget {
         },
       ),
     );
+    } finally {
+      nameCtrl.dispose();
+      priceCtrl.dispose();
+      costCtrl.dispose();
+      stockCtrl.dispose();
+      imgCtrl.dispose();
+      variantLabelCtrl.dispose();
+      variantPriceCtrl.dispose();
+      bomQtyCtrl.dispose();
+    }
   }
 
   @override

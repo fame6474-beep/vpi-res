@@ -200,7 +200,7 @@ class OfflineSyncService extends ChangeNotifier {
         body: encodedBody,
       );
 
-      if (res.statusCode >= 200 && res.statusCode < 500) {
+      if (res.statusCode >= 200 && res.statusCode < 300) {
         await _queueBox!.delete(key);
         notifyListeners();
         return true;
@@ -242,7 +242,7 @@ class OfflineSyncService extends ChangeNotifier {
             headers: reqHeaders,
             body: encodedBody,
           );
-          if (res.statusCode >= 200 && res.statusCode < 500) {
+          if (res.statusCode >= 200 && res.statusCode < 300) {
             keysToDelete.add(key);
             synced++;
           }

@@ -1,11 +1,18 @@
 const http = require('http');
+const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const url = require('url');
 const crypto = require('crypto');
 
 const PORT = process.env.PORT || 5001;
-const PUBLIC_DIR = path.resolve(__dirname, 'public');
+const HOST = process.env.HOST || '127.0.0.1';
+const LOCAL_API_TOKEN = process.env.LOCAL_API_TOKEN || '';
+const PUBLIC_DIR = (() => {
+  const preferred = path.resolve(__dirname, 'public');
+  if (fs.existsSync(preferred)) return preferred;
+  return path.resolve(__dirname, '../build/web');
+})();
 const DATA_DIR = path.resolve(__dirname, 'data');
 const ORDERS_FILE = path.join(DATA_DIR, 'pos_orders.json');
 const KOTS_FILE = path.join(DATA_DIR, 'pos_kots.json');
@@ -42,6 +49,16 @@ const RATE_WINDOW_MS = 1000;
 const RATE_MAX_REQUESTS = 240;
 const ipHits = new Map();
 
+const ipCleanupTimer = setInterval(() => {
+  const now = Date.now();
+  for (const [ip, entry] of ipHits.entries()) {
+    if (now - entry.windowStart > RATE_WINDOW_MS * 10) {
+      ipHits.delete(ip);
+    }
+  }
+}, 60 * 1000);
+ipCleanupTimer.unref();
+
 function isRateLimited(ip) {
   const now = Date.now();
   const entry = ipHits.get(ip);
@@ -53,13 +70,30 @@ function isRateLimited(ip) {
   return entry.count > RATE_MAX_REQUESTS;
 }
 
+function isLoopbackIp(ip) {
+  if (!ip) return false;
+  return ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
+}
+
+function isAuthorizedApiRequest(req) {
+  if (LOCAL_API_TOKEN) {
+    const auth = String(req.headers.authorization || '');
+    if (!auth.startsWith('Bearer ')) return false;
+    const provided = auth.slice('Bearer '.length).trim();
+    const expectedHash = crypto.createHash('sha256').update(LOCAL_API_TOKEN).digest();
+    const providedHash = crypto.createHash('sha256').update(provided).digest();
+    return crypto.timingSafeEqual(expectedHash, providedHash);
+  }
+  return isLoopbackIp(req.socket?.remoteAddress);
+}
+
 const CSP_HEADER = [
   "default-src 'self'",
-  "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:",
-  "style-src 'self' 'unsafe-inline'",
+  "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob: https://www.gstatic.com",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "img-src 'self' data: blob: https://storage.googleapis.com https://images.unsplash.com",
-  "font-src 'self' data:",
-  "connect-src 'self' https://hotel-varkala-park-pms-default-rtdb.asia-southeast1.firebasedatabase.app https://generativelanguage.googleapis.com https://storage.googleapis.com",
+  "font-src 'self' data: https://fonts.gstatic.com",
+  "connect-src 'self' https://hotel-varkala-park-pms-default-rtdb.asia-southeast1.firebasedatabase.app https://generativelanguage.googleapis.com https://storage.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com",
   "frame-src 'self' blob:",
   "object-src 'self' blob:",
   "base-uri 'self'",
@@ -81,14 +115,11 @@ function applySecurityHeaders(req, res) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'no-referrer');
-  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader('Permissions-Policy', 'camera=(self), microphone=(), geolocation=()');
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
   res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
   res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
   res.setHeader('X-XSS-Protection', '0');
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
-  res.setHeader('Pragma', 'no-cache');
-  res.setHeader('Expires', '0');
 }
 
 function sanitizeJsonValue(val) {
@@ -116,13 +147,16 @@ function readJsonFile(filePath, fallbackValue) {
 }
 
 function writeJsonAtomic(filePath, data) {
-  const tmpPath = `${filePath}.tmp.${process.pid}.${Date.now()}`;
+  const tmpPath = `${filePath}.tmp.${process.pid}.${crypto.randomUUID()}`;
   fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), 'utf8');
   fs.renameSync(tmpPath, filePath);
 }
 
 function sendJson(res, statusCode, payload) {
-  res.writeHead(statusCode, { 'Content-Type': 'application/json; charset=UTF-8' });
+  res.writeHead(statusCode, {
+    'Content-Type': 'application/json; charset=UTF-8',
+    'Cache-Control': 'no-store, no-cache, must-revalidate'
+  });
   res.end(JSON.stringify(payload));
 }
 
@@ -130,16 +164,23 @@ function parseJsonBody(req) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let total = 0;
+    let tooLarge = false;
     req.on('data', (chunk) => {
+      if (tooLarge) return;
       total += chunk.length;
       if (total > MAX_BODY_BYTES) {
-        reject(new Error('PAYLOAD_TOO_LARGE'));
-        req.destroy();
+        tooLarge = true;
+        chunks.length = 0;
+        req.resume();
         return;
       }
       chunks.push(chunk);
     });
     req.on('end', () => {
+      if (tooLarge) {
+        reject(new Error('PAYLOAD_TOO_LARGE'));
+        return;
+      }
       try {
         const raw = Buffer.concat(chunks).toString('utf8');
         if (!raw.trim()) return resolve({});
@@ -149,6 +190,42 @@ function parseJsonBody(req) {
       }
     });
     req.on('error', reject);
+  });
+}
+
+function forwardGeminiRequest(apiKey, payload) {
+  return new Promise((resolve, reject) => {
+    const serialized = JSON.stringify(payload);
+    const req = https.request(
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json; charset=UTF-8',
+          'Content-Length': Buffer.byteLength(serialized),
+          'x-goog-api-key': apiKey
+        },
+        timeout: 45000
+      },
+      (upstreamRes) => {
+        const chunks = [];
+        upstreamRes.on('data', (c) => chunks.push(c));
+        upstreamRes.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8');
+          let parsed = null;
+          try {
+            parsed = JSON.parse(text);
+          } catch (_) {
+            parsed = { raw: text };
+          }
+          resolve({ statusCode: upstreamRes.statusCode || 502, body: parsed });
+        });
+      }
+    );
+    req.on('timeout', () => req.destroy(new Error('GEMINI_TIMEOUT')));
+    req.on('error', reject);
+    req.write(serialized);
+    req.end();
   });
 }
 
@@ -189,6 +266,26 @@ async function handleApiRoute(req, res, pathname) {
         vaultSavedAt: vault?.savedAt || null,
         vaultChecksum: vault?.serverChecksum || null
       });
+    }
+
+    if (!isAuthorizedApiRequest(req)) {
+      return sendJson(res, 403, { error: 'Forbidden: loopback or valid bearer token required' });
+    }
+
+    if (pathname === '/api/gemini/scan-inventory' && req.method === 'POST') {
+      const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+      if (!apiKey) {
+        return sendJson(res, 503, {
+          error: 'GEMINI_API_KEY is not configured on the local server.'
+        });
+      }
+      const body = await parseJsonBody(req);
+      const payload = {
+        contents: body.contents || [],
+        ...(body.generationConfig ? { generationConfig: body.generationConfig } : {})
+      };
+      const upstream = await forwardGeminiRequest(apiKey, payload);
+      return sendJson(res, upstream.statusCode, upstream.body);
     }
 
     if (pathname === '/api/orders') {
@@ -274,6 +371,9 @@ async function handleApiRoute(req, res, pathname) {
     if (err.message === 'INVALID_JSON') {
       return sendJson(res, 400, { error: 'Invalid JSON body' });
     }
+    if (err.message === 'GEMINI_TIMEOUT') {
+      return sendJson(res, 504, { error: 'Gemini upstream request timed out' });
+    }
     return sendJson(res, 500, { error: 'Local storage error' });
   }
 }
@@ -326,7 +426,12 @@ const server = http.createServer(async (req, res) => {
     }
 
     const ext = path.extname(filePath).toLowerCase();
+    const baseName = path.basename(filePath);
     const contentType = MIME_TYPES[ext] || 'application/octet-stream';
+    const cacheHeader =
+      ext === '.html' || baseName === 'flutter_bootstrap.js'
+        ? 'no-cache, no-store, must-revalidate'
+        : 'public, max-age=86400';
 
     fs.readFile(filePath, (readErr, content) => {
       if (readErr) {
@@ -336,19 +441,20 @@ const server = http.createServer(async (req, res) => {
       }
       res.writeHead(200, {
         'Content-Type': contentType,
-        'Cache-Control': 'no-cache, no-store, must-revalidate'
+        'Cache-Control': cacheHeader
       });
       res.end(content);
     });
   });
 });
 
-server.listen(PORT, '0.0.0.0', () => {
+server.listen(PORT, HOST, () => {
   console.log('=======================================================');
   console.log('  Hotel Varkala Park PMS + POS - Self-Reliant Server');
-  console.log('  Running on: http://localhost:' + PORT);
+  console.log(`  Running on: http://${HOST}:${PORT}`);
+  console.log('  Public Dir: ' + PUBLIC_DIR);
   console.log('  Local Disk Persistence: ' + DATA_DIR);
   console.log('  Cloud Sync Isolation: /test_env_integrated');
-  console.log('  Security: CSP, Traversal guard, LAN CORS, Rate limit');
+  console.log('  Security: CSP, Loopback/Token API guard, Rate limit');
   console.log('=======================================================');
 });

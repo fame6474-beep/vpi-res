@@ -57,6 +57,15 @@ class ConfigService extends ChangeNotifier {
       allowGuestDirectory: p.allowManagerGuestDirectory,
       allowFrontDesk: p.allowManagerFrontDesk,
     );
+    AuthService().updateModuleToggles(
+      calendarEnabled: p.calendarEnabled,
+      frontDeskEnabled: p.frontDeskEnabled,
+      guestDirectoryEnabled: p.guestDirectoryEnabled,
+      housekeepingEnabled: p.housekeepingEnabled,
+      reportsFinanceEnabled: p.reportsFinanceEnabled,
+      otaConnectionsEnabled: p.otaConnectionsEnabled,
+      bookingPortalEnabled: p.bookingPortalEnabled,
+    );
   }
 
   double calculateTax(double subtotal) {

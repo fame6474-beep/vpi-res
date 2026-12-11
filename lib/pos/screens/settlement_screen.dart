@@ -25,14 +25,15 @@ class SettlementScreen extends StatelessWidget {
     );
   }
 
-  void _openAddExpenseDialog(BuildContext context, POSStore store) {
+  Future<void> _openAddExpenseDialog(BuildContext context, POSStore store) async {
     final voucherCtrl = TextEditingController(
         text: 'V No ${1336 + store.expenses.length}');
     final titleCtrl = TextEditingController();
     final amtCtrl = TextEditingController();
 
-    showDialog(
-      context: context,
+    try {
+      await showDialog(
+        context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Add Cash Expense Voucher'),
         content: SizedBox(
@@ -79,6 +80,11 @@ class SettlementScreen extends StatelessWidget {
         ],
       ),
     );
+    } finally {
+      voucherCtrl.dispose();
+      titleCtrl.dispose();
+      amtCtrl.dispose();
+    }
   }
 
   @override
@@ -496,11 +502,12 @@ class SettlementScreen extends StatelessWidget {
 class ShiftCashDrawerPanel extends StatelessWidget {
   const ShiftCashDrawerPanel({super.key});
 
-  void _openShiftDialog(BuildContext context, POSStore store) {
+  Future<void> _openShiftDialog(BuildContext context, POSStore store) async {
     final floatCtrl = TextEditingController(text: '2000');
     final noteCtrl = TextEditingController();
-    showDialog(
-      context: context,
+    try {
+      await showDialog(
+        context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Open Shift Cash Drawer'),
         content: SizedBox(
@@ -537,22 +544,28 @@ class ShiftCashDrawerPanel extends StatelessWidget {
                 foregroundColor: Colors.white),
             onPressed: () async {
               final amt = double.tryParse(floatCtrl.text.trim()) ?? 0.0;
+              final shiftNotes = noteCtrl.text.trim();
               Navigator.pop(ctx);
-              await store.openShift(amt, notes: noteCtrl.text.trim());
+              await store.openShift(amt, notes: shiftNotes);
             },
             child: const Text('Open Shift Drawer'),
           ),
         ],
       ),
     );
+    } finally {
+      floatCtrl.dispose();
+      noteCtrl.dispose();
+    }
   }
 
-  void _openCashDropDialog(BuildContext context, POSStore store) {
+  Future<void> _openCashDropDialog(BuildContext context, POSStore store) async {
     final amtCtrl = TextEditingController();
     final noteCtrl = TextEditingController();
     bool isPayout = true;
-    showDialog(
-      context: context,
+    try {
+      await showDialog(
+        context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDlg) => AlertDialog(
           title: const Text('Cash Drop / Petty Cash Payout'),
@@ -597,9 +610,10 @@ class ShiftCashDrawerPanel extends StatelessWidget {
             ElevatedButton(
               onPressed: () async {
                 final amt = double.tryParse(amtCtrl.text.trim()) ?? 0.0;
-                if (amt <= 0 || noteCtrl.text.trim().isEmpty) return;
+                final dropNote = noteCtrl.text.trim();
+                if (amt <= 0 || dropNote.isEmpty) return;
                 Navigator.pop(ctx);
-                await store.recordShiftCashDrop(amt, noteCtrl.text.trim(),
+                await store.recordShiftCashDrop(amt, dropNote,
                     isPayout: isPayout);
               },
               child: const Text('Record Drop'),
@@ -608,13 +622,18 @@ class ShiftCashDrawerPanel extends StatelessWidget {
         ),
       ),
     );
+    } finally {
+      amtCtrl.dispose();
+      noteCtrl.dispose();
+    }
   }
 
-  void _openBlindCloseDialog(BuildContext context, POSStore store) {
+  Future<void> _openBlindCloseDialog(BuildContext context, POSStore store) async {
     final countCtrl = TextEditingController();
     final notesCtrl = TextEditingController();
-    showDialog(
-      context: context,
+    try {
+      await showDialog(
+        context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Blind Close Shift & Cash Count'),
         content: SizedBox(
@@ -659,9 +678,10 @@ class ShiftCashDrawerPanel extends StatelessWidget {
             onPressed: () async {
               final counted = double.tryParse(countCtrl.text.trim());
               if (counted == null || counted < 0) return;
+              final closeNotes = notesCtrl.text.trim();
               Navigator.pop(ctx);
               final closed = await store.closeShiftBlind(counted,
-                  notes: notesCtrl.text.trim());
+                  notes: closeNotes);
               if (context.mounted && closed != null) {
                 showDialog(
                   context: context,
@@ -719,6 +739,10 @@ class ShiftCashDrawerPanel extends StatelessWidget {
         ],
       ),
     );
+    } finally {
+      countCtrl.dispose();
+      notesCtrl.dispose();
+    }
   }
 
   @override

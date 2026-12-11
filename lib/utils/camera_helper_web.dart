@@ -351,7 +351,7 @@ class _WebLiveCameraDialogState extends State<_WebLiveCameraDialog> {
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
               decoration: BoxDecoration(
-                color: Colors.black.withOpacity(0.7),
+                color: Colors.black.withValues(alpha: 0.7),
                 borderRadius: BorderRadius.circular(20),
                 border: Border.all(color: const Color(0xFF10B981)),
               ),
@@ -382,7 +382,7 @@ class _WebLiveCameraDialogState extends State<_WebLiveCameraDialog> {
               shape: BoxShape.rectangle,
               borderRadius: BorderRadius.circular(120),
               border: Border.all(
-                color: Colors.white.withOpacity(0.35),
+                color: Colors.white.withValues(alpha: 0.35),
                 width: 2,
               ),
             ),
@@ -392,7 +392,7 @@ class _WebLiveCameraDialogState extends State<_WebLiveCameraDialog> {
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
               decoration: BoxDecoration(
-                color: Colors.black.withOpacity(0.6),
+                color: Colors.black.withValues(alpha: 0.6),
                 borderRadius: BorderRadius.circular(16),
               ),
               child: const Text(

@@ -23,6 +23,8 @@ class HistoryApiService {
           .get(Uri.parse('$base/api/orders'))
           .timeout(_timeout);
       if (res.statusCode != 200) return null;
+      final ctype = (res.headers['content-type'] ?? '').toLowerCase();
+      if (!ctype.contains('application/json')) return null;
       final decoded = jsonDecode(res.body) as Map<String, dynamic>;
       final list = (decoded['orders'] as List<dynamic>? ?? [])
           .map((e) => BillOrder.fromMap(Map<String, dynamic>.from(e as Map)))
@@ -79,6 +81,8 @@ class HistoryApiService {
           .get(Uri.parse('$base/api/kots'))
           .timeout(_timeout);
       if (res.statusCode != 200) return null;
+      final ctype = (res.headers['content-type'] ?? '').toLowerCase();
+      if (!ctype.contains('application/json')) return null;
       final decoded = jsonDecode(res.body) as Map<String, dynamic>;
       final list = (decoded['kots'] as List<dynamic>? ?? [])
           .map((e) => KOTTicket.fromMap(Map<String, dynamic>.from(e as Map)))

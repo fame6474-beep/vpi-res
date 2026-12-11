@@ -491,7 +491,7 @@ class _NewReservationDialogState extends State<NewReservationDialog> {
       helpText: 'SELECT FUTURE CHECK-IN DATE',
       confirmText: 'SET CHECK-IN',
     );
-    if (picked != null) {
+    if (picked != null && mounted) {
       setState(() {
         _checkInDate = picked;
         if (!_checkOutDate.isAfter(_checkInDate)) {
@@ -514,7 +514,7 @@ class _NewReservationDialogState extends State<NewReservationDialog> {
       helpText: 'SELECT FUTURE CHECK-OUT DATE',
       confirmText: 'SET CHECK-OUT',
     );
-    if (picked != null) {
+    if (picked != null && mounted) {
       setState(() {
         _checkOutDate = picked;
         _revalidateRoomSelection();
@@ -528,7 +528,7 @@ class _NewReservationDialogState extends State<NewReservationDialog> {
         type: FileType.custom,
         allowedExtensions: ['jpg', 'jpeg', 'png', 'pdf'],
       );
-      if (file == null) return;
+      if (file == null || !mounted) return;
       setState(() {
         if (isBack) {
           _uploadingBackId = true;
@@ -550,6 +550,7 @@ class _NewReservationDialogState extends State<NewReservationDialog> {
         docType: '$_idScanType (${isBack ? "Back" : "Front"})',
       );
 
+      if (!mounted) return;
       if (resp['success'] == true) {
         final url = resp['scan']?['url'] ?? resp['url'] ?? '';
         setState(() {
@@ -566,15 +567,13 @@ class _NewReservationDialogState extends State<NewReservationDialog> {
             _idUploadError = false;
           }
         });
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('ID Proof ${isBack ? "Back Side" : "Front Side"} "${file.name}" uploaded successfully!'),
-              backgroundColor: const Color(0xFF16A34A),
-              duration: const Duration(seconds: 2),
-            ),
-          );
-        }
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('ID Proof ${isBack ? "Back Side" : "Front Side"} "${file.name}" uploaded successfully!'),
+            backgroundColor: const Color(0xFF16A34A),
+            duration: const Duration(seconds: 2),
+          ),
+        );
       } else {
         setState(() {
           if (isBack) {
@@ -583,16 +582,15 @@ class _NewReservationDialogState extends State<NewReservationDialog> {
             _uploadingId = false;
           }
         });
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Upload failed: ${resp['error'] ?? 'Unknown error'}'),
-              backgroundColor: const Color(0xFFDC2626),
-            ),
-          );
-        }
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Upload failed: ${resp['error'] ?? 'Unknown error'}'),
+            backgroundColor: const Color(0xFFDC2626),
+          ),
+        );
       }
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         if (isBack) {
           _uploadingBackId = false;
@@ -600,14 +598,12 @@ class _NewReservationDialogState extends State<NewReservationDialog> {
           _uploadingId = false;
         }
       });
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Could not open file picker: $e'),
-            backgroundColor: const Color(0xFFDC2626),
-          ),
-        );
-      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not open file picker: $e'),
+          backgroundColor: const Color(0xFFDC2626),
+        ),
+      );
     }
   }
 
@@ -648,7 +644,7 @@ class _NewReservationDialogState extends State<NewReservationDialog> {
         type: FileType.custom,
         allowedExtensions: ['jpg', 'jpeg', 'png', 'pdf'],
       );
-      if (file == null) return;
+      if (file == null || !mounted) return;
 
       setState(() {
         if (isBack) {
@@ -672,6 +668,7 @@ class _NewReservationDialogState extends State<NewReservationDialog> {
         docType: '${guest.idType} (${isBack ? "Back" : "Front"})',
       );
 
+      if (!mounted) return;
       if (resp['success'] == true) {
         final url = resp['scan']?['url'] ?? resp['url'] ?? '';
         setState(() {
@@ -687,15 +684,13 @@ class _NewReservationDialogState extends State<NewReservationDialog> {
             guest.uploadingFront = false;
           }
         });
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('$guestName ID ${isBack ? "Back Side" : "Front Side"} uploaded successfully!'),
-              backgroundColor: const Color(0xFF16A34A),
-              duration: const Duration(seconds: 2),
-            ),
-          );
-        }
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('$guestName ID ${isBack ? "Back Side" : "Front Side"} uploaded successfully!'),
+            backgroundColor: const Color(0xFF16A34A),
+            duration: const Duration(seconds: 2),
+          ),
+        );
       } else {
         setState(() {
           if (isBack) {
@@ -704,16 +699,15 @@ class _NewReservationDialogState extends State<NewReservationDialog> {
             guest.uploadingFront = false;
           }
         });
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Upload failed: ${resp['error'] ?? 'Unknown error'}'),
-              backgroundColor: const Color(0xFFDC2626),
-            ),
-          );
-        }
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Upload failed: ${resp['error'] ?? 'Unknown error'}'),
+            backgroundColor: const Color(0xFFDC2626),
+          ),
+        );
       }
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         if (isBack) {
           guest.uploadingBack = false;
@@ -1136,7 +1130,7 @@ class _NewReservationDialogState extends State<NewReservationDialog> {
   Future<void> _capturePhotoWithCamera() async {
     try {
       final res = await CameraHelper.captureWithCamera(context);
-      if (res == null) return;
+      if (res == null || !mounted) return;
       setState(() => _uploadingPhoto = true);
 
       final guestName = _nameController.text.trim().isNotEmpty ? _nameController.text.trim() : 'Guest';
@@ -1150,6 +1144,7 @@ class _NewReservationDialogState extends State<NewReservationDialog> {
         docType: 'CLIENT_PORTRAIT',
       );
 
+      if (!mounted) return;
       if (resp['success'] == true) {
         final url = resp['scan']?['url'] ?? resp['url'] ?? res.dataUri ?? '';
         setState(() {
@@ -1158,19 +1153,18 @@ class _NewReservationDialogState extends State<NewReservationDialog> {
           _guestPhotoUrl = url.toString();
           _uploadingPhoto = false;
         });
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Client photo captured with camera!'),
-              backgroundColor: Color(0xFF16A34A),
-              duration: Duration(seconds: 2),
-            ),
-          );
-        }
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Client photo captured with camera!'),
+            backgroundColor: Color(0xFF16A34A),
+            duration: Duration(seconds: 2),
+          ),
+        );
       } else {
         setState(() => _uploadingPhoto = false);
       }
     } catch (_) {
+      if (!mounted) return;
       setState(() => _uploadingPhoto = false);
     }
   }
@@ -1181,7 +1175,7 @@ class _NewReservationDialogState extends State<NewReservationDialog> {
         type: FileType.custom,
         allowedExtensions: ['jpg', 'jpeg', 'png', 'webp'],
       );
-      if (file == null) return;
+      if (file == null || !mounted) return;
       setState(() => _uploadingPhoto = true);
 
       final bytes = await file.readAsBytes();
@@ -1196,6 +1190,7 @@ class _NewReservationDialogState extends State<NewReservationDialog> {
         docType: 'CLIENT_PORTRAIT',
       );
 
+      if (!mounted) return;
       if (resp['success'] == true) {
         final url = resp['scan']?['url'] ?? resp['url'] ?? '';
         setState(() {
@@ -1204,19 +1199,18 @@ class _NewReservationDialogState extends State<NewReservationDialog> {
           _guestPhotoUrl = url.toString();
           _uploadingPhoto = false;
         });
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Client photo "${file.name}" attached successfully!'),
-              backgroundColor: const Color(0xFF16A34A),
-              duration: const Duration(seconds: 2),
-            ),
-          );
-        }
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Client photo "${file.name}" attached successfully!'),
+            backgroundColor: const Color(0xFF16A34A),
+            duration: const Duration(seconds: 2),
+          ),
+        );
       } else {
         setState(() => _uploadingPhoto = false);
       }
     } catch (_) {
+      if (!mounted) return;
       setState(() => _uploadingPhoto = false);
     }
   }
@@ -1369,7 +1363,10 @@ class _NewReservationDialogState extends State<NewReservationDialog> {
             : 'Booked via PMS Modal. Guests: $_adults Adults, $_children Children.',
         roomNumber: rNum,
         roomTypeName: rObj.roomTypeName,
-        channelName: _channels.firstWhere((c) => c['code'] == _selectedChannel)['name']!,
+        channelName: _channels.firstWhere(
+          (c) => c['code'] == _selectedChannel,
+          orElse: () => {'name': 'Direct Guest Portal'},
+        )['name']!,
         channelCode: _selectedChannel,
         idScanType: _idScanType,
         idProofNumber: _idNumberController.text.trim().isNotEmpty
@@ -1377,7 +1374,7 @@ class _NewReservationDialogState extends State<NewReservationDialog> {
             : '',
         idScanUrl: _idScanUrl,
         idScanBackUrl: _idScanBackUrl,
-        idVerified: true,
+        idVerified: _idScanUrl != null && _idScanUrl!.isNotEmpty,
         photoUrl: _guestPhotoUrl,
         additionalGuests: _additionalGuests.map((g) => g.toGuestIdProof()).toList(),
       );
@@ -1449,7 +1446,7 @@ class _NewReservationDialogState extends State<NewReservationDialog> {
                               width: 36,
                               height: 36,
                               decoration: BoxDecoration(
-                                color: const Color(0xFF2563EB).withOpacity(0.08),
+                                color: const Color(0xFF2563EB).withValues(alpha: 0.08),
                                 borderRadius: BorderRadius.circular(10),
                               ),
                               child: const Icon(Icons.calendar_month, color: Color(0xFF2563EB), size: 18),
@@ -1522,7 +1519,7 @@ class _NewReservationDialogState extends State<NewReservationDialog> {
                                 width: cardWidth,
                                 padding: const EdgeInsets.all(10),
                                 decoration: BoxDecoration(
-                                  color: isSel ? const Color(0xFF2563EB).withOpacity(0.04) : Colors.white,
+                                  color: isSel ? const Color(0xFF2563EB).withValues(alpha: 0.04) : Colors.white,
                                   borderRadius: BorderRadius.circular(12),
                                   border: Border.all(
                                     color: isSel ? const Color(0xFF2563EB) : const Color(0x4DC3C6D7),
@@ -1775,7 +1772,7 @@ class _NewReservationDialogState extends State<NewReservationDialog> {
                                         boxShadow: isSelected
                                             ? [
                                                 BoxShadow(
-                                                  color: const Color(0xFF2563EB).withOpacity(0.25),
+                                                  color: const Color(0xFF2563EB).withValues(alpha: 0.25),
                                                   blurRadius: 6,
                                                   offset: const Offset(0, 2),
                                                 )
@@ -1815,7 +1812,7 @@ class _NewReservationDialogState extends State<NewReservationDialog> {
                                                   fontSize: 9,
                                                   fontWeight: FontWeight.w600,
                                                   color: isSelected
-                                                      ? Colors.white.withOpacity(0.9)
+                                                      ? Colors.white.withValues(alpha: 0.9)
                                                       : (isAvail ? const Color(0xFF16A34A) : const Color(0xFFDC2626)),
                                                 ),
                                               ),
@@ -2011,7 +2008,7 @@ class _NewReservationDialogState extends State<NewReservationDialog> {
                                   Container(
                                     padding: const EdgeInsets.all(5),
                                     decoration: BoxDecoration(
-                                      color: const Color(0xFF004AC6).withOpacity(0.12),
+                                      color: const Color(0xFF004AC6).withValues(alpha: 0.12),
                                       borderRadius: BorderRadius.circular(6),
                                     ),
                                     child: const Icon(Icons.price_change, size: 16, color: Color(0xFF004AC6)),
@@ -2811,7 +2808,7 @@ class _NewReservationDialogState extends State<NewReservationDialog> {
         decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: color.withOpacity(0.4), width: 1.5),
+          border: Border.all(color: color.withValues(alpha: 0.4), width: 1.5),
           boxShadow: const [BoxShadow(color: Color(0x06000000), blurRadius: 4, offset: Offset(0, 1))],
         ),
         child: Column(
@@ -2874,7 +2871,7 @@ class _NewReservationDialogState extends State<NewReservationDialog> {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           decoration: BoxDecoration(
-            color: isSel ? const Color(0xFF2563EB).withOpacity(0.08) : Colors.white,
+            color: isSel ? const Color(0xFF2563EB).withValues(alpha: 0.08) : Colors.white,
             borderRadius: BorderRadius.circular(8),
             border: Border.all(
               color: isSel ? const Color(0xFF2563EB) : const Color(0x4DC3C6D7),

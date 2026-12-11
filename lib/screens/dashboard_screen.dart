@@ -49,10 +49,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
     });
   }
 
-  void _showSetRevenueTargetDialog() {
+  Future<void> _showSetRevenueTargetDialog() async {
     final controller = TextEditingController(text: _monthlyRevenueTarget.toStringAsFixed(0));
-    showDialog(
-      context: context,
+    try {
+      await showDialog(
+        context: context,
       builder: (dialogCtx) => StatefulBuilder(
         builder: (ctx, setDState) => AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -61,7 +62,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               Container(
                 padding: const EdgeInsets.all(8),
                 decoration: BoxDecoration(
-                  color: AppTheme.primary.withOpacity(0.1),
+                  color: AppTheme.primary.withValues(alpha: 0.1),
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: const Icon(Icons.track_changes, color: AppTheme.primary, size: 20),
@@ -140,6 +141,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ),
       ),
     );
+    } finally {
+      controller.dispose();
+    }
   }
 
   void _openReservationDetail(Reservation res) {
@@ -478,9 +482,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                 Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                                   decoration: BoxDecoration(
-                                    color: AppTheme.primaryContainer.withOpacity(0.12),
+                                    color: AppTheme.primaryContainer.withValues(alpha: 0.12),
                                     borderRadius: BorderRadius.circular(12),
-                                    border: Border.all(color: AppTheme.primaryContainer.withOpacity(0.3)),
+                                    border: Border.all(color: AppTheme.primaryContainer.withValues(alpha: 0.3)),
                                   ),
                                   child: Text(
                                     '${targetReservations.length} of ${_reservations.length} records selected',
@@ -702,7 +706,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           Container(
             padding: const EdgeInsets.all(8),
             decoration: BoxDecoration(
-              color: iconColor.withOpacity(0.1),
+              color: iconColor.withValues(alpha: 0.1),
               borderRadius: BorderRadius.circular(8),
             ),
             child: Icon(icon, color: iconColor, size: 20),
@@ -825,7 +829,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                 Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
                                   decoration: BoxDecoration(
-                                    color: AppTheme.secondaryContainer.withOpacity(0.6),
+                                    color: AppTheme.secondaryContainer.withValues(alpha: 0.6),
                                     borderRadius: BorderRadius.circular(20),
                                   ),
                                   child: const Row(
@@ -896,7 +900,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         badge: occupancyPct > 0 ? '▲ $occupancyPct%' : '0%',
                         subtitle: '$filled of $totalRooms rooms filled',
                         icon: Icons.bed,
-                        iconBg: AppTheme.primaryFixed.withOpacity(0.6),
+                        iconBg: AppTheme.primaryFixed.withValues(alpha: 0.6),
                         iconColor: AppTheme.primary,
                         isMobile: isMobile,
                         footerWidget: ClipRRect(
@@ -915,7 +919,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         value: '$arrivals Guests',
                         subtitle: '$checkedInToday checked in · $pendingArrivalsToday pending',
                         icon: Icons.login,
-                        iconBg: AppTheme.secondaryContainer.withOpacity(0.55),
+                        iconBg: AppTheme.secondaryContainer.withValues(alpha: 0.55),
                         iconColor: AppTheme.secondary,
                         isMobile: isMobile,
                         onTap: () => widget.onNavigate(2),
@@ -959,7 +963,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         value: currencyFormat.format(totalRevenue),
                         subtitle: 'Incl. ${AppTheme.gstPercent}% GST tax',
                         icon: Icons.payments,
-                        iconBg: AppTheme.secondaryFixed.withOpacity(0.6),
+                        iconBg: AppTheme.secondaryFixed.withValues(alpha: 0.6),
                         iconColor: AppTheme.onSecondaryFixed,
                         isMobile: isMobile,
                         onTap: () => widget.onNavigate(5),
@@ -1427,7 +1431,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                                 padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                                                 decoration: BoxDecoration(
                                                   color: (isPaid && !res.hasUnpaidExtras)
-                                                      ? AppTheme.secondaryContainer.withOpacity(0.7)
+                                                      ? AppTheme.secondaryContainer.withValues(alpha: 0.7)
                                                       : const Color(0xFFFEF3C7),
                                                   borderRadius: BorderRadius.circular(12),
                                                 ),
@@ -1652,9 +1656,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
                     decoration: BoxDecoration(
-                      color: AppTheme.primaryFixed.withOpacity(0.35),
+                      color: AppTheme.primaryFixed.withValues(alpha: 0.35),
                       borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: AppTheme.primary.withOpacity(0.2)),
+                      border: Border.all(color: AppTheme.primary.withValues(alpha: 0.2)),
                     ),
                     child: Text('Room ${res.roomNumber}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: AppTheme.primary)),
                   ),

@@ -41,9 +41,10 @@ class InventoryScreen extends StatefulWidget {
       );
     }
 
-    await showDialog(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
+    try {
+      await showDialog(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDlg) => AlertDialog(
           title: const Row(
             children: [
@@ -432,6 +433,14 @@ class InventoryScreen extends StatefulWidget {
         ),
       ),
     );
+    } finally {
+      keyCtrl.dispose();
+      notesCtrl.dispose();
+      invoiceCtrl.dispose();
+      for (final c in rowQtyCtrls.values) {
+        c.dispose();
+      }
+    }
   }
 
   @override
@@ -473,9 +482,12 @@ class _InventoryScreenState extends State<InventoryScreen> {
     }).toList();
 
     final showKitchenRawTab = canRest;
+    final showSuppliersTab = store.storeProfile.suppliersPoEnabled;
+    final showAiScan = store.storeProfile.aiStockScanEnabled;
+    final tabCount = 2 + (showKitchenRawTab ? 1 : 0) + (showSuppliersTab ? 1 : 0);
 
     return DefaultTabController(
-      length: showKitchenRawTab ? 4 : 3,
+      length: tabCount,
       child: Column(
         children: [
           Container(
@@ -508,9 +520,10 @@ class _InventoryScreenState extends State<InventoryScreen> {
                   Tab(
                       icon: const Icon(Icons.kitchen, size: 22),
                       text: 'Kitchen Raw Items (${store.rawMaterials.length})'),
-                Tab(
-                    icon: const Icon(Icons.local_shipping, size: 22),
-                    text: 'Suppliers & Orders (${store.vendors.length})'),
+                if (showSuppliersTab)
+                  Tab(
+                      icon: const Icon(Icons.local_shipping, size: 22),
+                      text: 'Suppliers & Orders (${store.vendors.length})'),
                 Tab(
                     icon: const Icon(Icons.swap_vert, size: 22),
                     text: 'Wastage & Stock Log (${store.stockMovements.length})'),
@@ -552,21 +565,22 @@ class _InventoryScreenState extends State<InventoryScreen> {
                               ),
                             ],
                           ),
-                          ElevatedButton.icon(
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: const Color(0xFF6D28D9),
-                              foregroundColor: Colors.white,
-                              minimumSize: const Size(0, 48),
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 16, vertical: 10),
+                          if (showAiScan)
+                            ElevatedButton.icon(
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFF6D28D9),
+                                foregroundColor: Colors.white,
+                                minimumSize: const Size(0, 48),
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 16, vertical: 10),
+                              ),
+                              onPressed: () =>
+                                  InventoryScreen.openAiStockScannerDialog(
+                                      context, store),
+                              icon: const Icon(Icons.auto_awesome, size: 20),
+                              label: const Text('AI Scan & Stock-Up (Gemini)',
+                                  style: TextStyle(fontWeight: FontWeight.w800)),
                             ),
-                            onPressed: () =>
-                                InventoryScreen.openAiStockScannerDialog(
-                                    context, store),
-                            icon: const Icon(Icons.auto_awesome, size: 20),
-                            label: const Text('AI Scan & Stock-Up (Gemini)',
-                                style: TextStyle(fontWeight: FontWeight.w800)),
-                          ),
                         ],
                       ),
                       const SizedBox(height: 16),
@@ -637,18 +651,19 @@ class _InventoryScreenState extends State<InventoryScreen> {
                                   ),
                                 ],
                               ),
-                              ElevatedButton.icon(
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: const Color(0xFF6D28D9),
-                                  foregroundColor: Colors.white,
-                                  minimumSize: const Size(0, 40),
+                              if (showAiScan)
+                                ElevatedButton.icon(
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: const Color(0xFF6D28D9),
+                                    foregroundColor: Colors.white,
+                                    minimumSize: const Size(0, 40),
+                                  ),
+                                  onPressed: () =>
+                                      InventoryScreen.openAiStockScannerDialog(
+                                          context, store),
+                                  icon: const Icon(Icons.document_scanner, size: 17),
+                                  label: const Text('AI Scan Restock'),
                                 ),
-                                onPressed: () =>
-                                    InventoryScreen.openAiStockScannerDialog(
-                                        context, store),
-                                icon: const Icon(Icons.document_scanner, size: 17),
-                                label: const Text('AI Scan Restock'),
-                              ),
                             ],
                           ),
                         ),
@@ -1272,7 +1287,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
       ),
                 ),
                 if (showKitchenRawTab) const _RawMaterialsTab(),
-                const _VendorsPurchaseTab(),
+                if (showSuppliersTab) const _VendorsPurchaseTab(),
                 const _StockMovementsTab(),
               ],
             ),
@@ -1282,8 +1297,8 @@ class _InventoryScreenState extends State<InventoryScreen> {
     );
   }
 
-  void _openStockActionDialog(
-      BuildContext context, POSStore store, Product p) {
+  Future<void> _openStockActionDialog(
+      BuildContext context, POSStore store, Product p) async {
     String mode = 'PURCHASE'; // PURCHASE, WASTAGE, SPILLAGE, BREAKAGE, COMP_POUR, ADJUST
     final amountCtrl =
         TextEditingController(text: p.unit == 'ml' ? '750' : '24');
@@ -1292,8 +1307,9 @@ class _InventoryScreenState extends State<InventoryScreen> {
     final reasonCtrl = TextEditingController();
     final invoiceCtrl = TextEditingController();
 
-    showDialog(
-      context: context,
+    try {
+      await showDialog(
+        context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDlg) {
           final isDeduction = mode == 'WASTAGE' ||
@@ -1440,14 +1456,20 @@ class _InventoryScreenState extends State<InventoryScreen> {
         },
       ),
     );
+    } finally {
+      amountCtrl.dispose();
+      thresholdCtrl.dispose();
+      reasonCtrl.dispose();
+      invoiceCtrl.dispose();
+    }
   }
 }
 
 class _RawMaterialsTab extends StatelessWidget {
   const _RawMaterialsTab();
 
-  void _openAddEditDialog(BuildContext context, POSStore store,
-      {RawMaterial? existing}) {
+  Future<void> _openAddEditDialog(BuildContext context, POSStore store,
+      {RawMaterial? existing}) async {
     final nameCtrl = TextEditingController(text: existing?.name ?? '');
     final stockCtrl = TextEditingController(
         text: existing != null ? existing.currentStock.toString() : '10');
@@ -1457,8 +1479,9 @@ class _RawMaterialsTab extends StatelessWidget {
         text: existing != null ? existing.avgUnitCost.toString() : '100');
     String unit = existing?.unit ?? 'kg';
 
-    showDialog(
-      context: context,
+    try {
+      await showDialog(
+        context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDlg) => AlertDialog(
           title:
@@ -1563,6 +1586,12 @@ class _RawMaterialsTab extends StatelessWidget {
         ),
       ),
     );
+    } finally {
+      nameCtrl.dispose();
+      stockCtrl.dispose();
+      thresholdCtrl.dispose();
+      costCtrl.dispose();
+    }
   }
 
   @override
@@ -1596,21 +1625,22 @@ class _RawMaterialsTab extends StatelessWidget {
                 spacing: 10,
                 runSpacing: 8,
                 children: [
-                  ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF6D28D9),
-                      foregroundColor: Colors.white,
-                      minimumSize: const Size(0, 48),
+                  if (store.storeProfile.aiStockScanEnabled)
+                    ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF6D28D9),
+                        foregroundColor: Colors.white,
+                        minimumSize: const Size(0, 48),
+                      ),
+                      onPressed: () => InventoryScreen.openAiStockScannerDialog(
+                        context,
+                        store,
+                        defaultRawTab: true,
+                      ),
+                      icon: const Icon(Icons.auto_awesome, size: 18),
+                      label: const Text('AI Scan Stock-Up',
+                          style: TextStyle(fontWeight: FontWeight.w800)),
                     ),
-                    onPressed: () => InventoryScreen.openAiStockScannerDialog(
-                      context,
-                      store,
-                      defaultRawTab: true,
-                    ),
-                    icon: const Icon(Icons.auto_awesome, size: 18),
-                    label: const Text('AI Scan Stock-Up',
-                        style: TextStyle(fontWeight: FontWeight.w800)),
-                  ),
                   ElevatedButton.icon(
                     style: ElevatedButton.styleFrom(
                       backgroundColor: const Color(0xFFFFC107),
@@ -1702,14 +1732,15 @@ class _RawMaterialsTab extends StatelessWidget {
 class _VendorsPurchaseTab extends StatelessWidget {
   const _VendorsPurchaseTab();
 
-  void _openAddVendorDialog(BuildContext context, POSStore store) {
+  Future<void> _openAddVendorDialog(BuildContext context, POSStore store) async {
     final nameCtrl = TextEditingController();
     final catCtrl = TextEditingController(text: 'Kitchen Provisions');
     final phoneCtrl = TextEditingController();
     final gstCtrl = TextEditingController();
 
-    showDialog(
-      context: context,
+    try {
+      await showDialog(
+        context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Add Supplier / Vendor'),
         content: SizedBox(
@@ -1755,9 +1786,15 @@ class _VendorsPurchaseTab extends StatelessWidget {
         ],
       ),
     );
+    } finally {
+      nameCtrl.dispose();
+      catCtrl.dispose();
+      phoneCtrl.dispose();
+      gstCtrl.dispose();
+    }
   }
 
-  void _openNewPODialog(BuildContext context, POSStore store) {
+  Future<void> _openNewPODialog(BuildContext context, POSStore store) async {
     if (store.vendors.isEmpty) return;
     Vendor selected = store.vendors.first;
     final itemsCtrl = TextEditingController();
@@ -1767,8 +1804,9 @@ class _VendorsPurchaseTab extends StatelessWidget {
     final skuQtyCtrl = TextEditingController(text: '10');
     final List<Map<String, dynamic>> lineItems = [];
 
-    showDialog(
-      context: context,
+    try {
+      await showDialog(
+        context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDlg) => AlertDialog(
           title: const Text('New Purchase Order'),
@@ -1921,6 +1959,11 @@ class _VendorsPurchaseTab extends StatelessWidget {
         ),
       ),
     );
+    } finally {
+      itemsCtrl.dispose();
+      amountCtrl.dispose();
+      skuQtyCtrl.dispose();
+    }
   }
 
   @override

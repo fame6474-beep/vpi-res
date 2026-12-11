@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../models/models.dart';
 import '../state/pos_store.dart';
+import '../widgets/admin_feature_control_panel.dart';
 import '../widgets/menu_manager_dialog.dart';
 import '../widgets/receipt_dialog.dart';
 
@@ -63,16 +64,17 @@ class _ProductGridState extends State<ProductGrid> {
           {Product? existing}) =>
       MenuManagerPanel.openItemEditor(context, store, existing: existing);
 
-  void _openAssignWaiterDialog(
-      BuildContext context, POSStore store, String table) {
+  Future<void> _openAssignWaiterDialog(
+      BuildContext context, POSStore store, String table) async {
     final waiterCtrl =
         TextEditingController(text: store.assignedWaiterForTable(table));
     final waiterSuggestions = [
       ...store.staffAccounts.map((u) => u.name),
       'Unassigned',
     ];
-    showDialog(
-      context: context,
+    try {
+      await showDialog(
+        context: context,
       builder: (ctx) => AlertDialog(
         title: Text('Assign Waiter • $table'),
         content: SizedBox(
@@ -117,6 +119,9 @@ class _ProductGridState extends State<ProductGrid> {
         ],
       ),
     );
+    } finally {
+      waiterCtrl.dispose();
+    }
   }
 
   void _openTransferMergeDialog(BuildContext context, POSStore store,
@@ -248,8 +253,8 @@ class _ProductGridState extends State<ProductGrid> {
     );
   }
 
-  void _openOptionsNoteDialog(
-      BuildContext context, POSStore store, Product product) {
+  Future<void> _openOptionsNoteDialog(
+      BuildContext context, POSStore store, Product product) async {
     final noteCtrl = TextEditingController();
     final isSpirits = product.category == 'Spirits';
     final isBarDrink = (product.section == 'bar' &&
@@ -347,8 +352,9 @@ class _ProductGridState extends State<ProductGrid> {
       'Separate Packing',
     ];
 
-    showDialog(
-      context: context,
+    try {
+      await showDialog(
+        context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDlgState) => AlertDialog(
           title: Text(product.name),
@@ -593,6 +599,9 @@ class _ProductGridState extends State<ProductGrid> {
         ),
       ),
     );
+    } finally {
+      noteCtrl.dispose();
+    }
   }
 
   @override
@@ -768,28 +777,46 @@ class _ProductGridState extends State<ProductGrid> {
                     ],
                   ),
                 ),
-              ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  foregroundColor: const Color(0xFF111827),
-                  backgroundColor:
-                      _showTableFloor ? barGold : const Color(0xFFFEF3C7),
-                  side: const BorderSide(color: barDarkGold, width: 1.5),
-                  minimumSize: const Size(0, 44),
+              if (profile.tableServiceEnabled || profile.roomChargeEnabled)
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    foregroundColor: const Color(0xFF111827),
+                    backgroundColor:
+                        _showTableFloor ? barGold : const Color(0xFFFEF3C7),
+                    side: const BorderSide(color: barDarkGold, width: 1.5),
+                    minimumSize: const Size(0, 44),
+                  ),
+                  onPressed: () {
+                    if (!_showTableFloor) {
+                      store.refreshInHouseRooms(silent: true);
+                    }
+                    setState(() => _showTableFloor = !_showTableFloor);
+                  },
+                  icon: const Icon(Icons.table_restaurant, size: 20),
+                  label: Text(
+                    _showTableFloor
+                        ? 'Back to Menu'
+                        : (profile.tableServiceEnabled
+                            ? 'Tables & Rooms (${store.openOrders.length} open)'
+                            : 'Checked-In Rooms (${store.openOrders.length} open)'),
+                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
                 ),
-                onPressed: () {
-                  if (!_showTableFloor) {
-                    store.refreshInHouseRooms(silent: true);
-                  }
-                  setState(() => _showTableFloor = !_showTableFloor);
-                },
-                icon: const Icon(Icons.table_restaurant, size: 20),
-                label: Text(
-                  _showTableFloor
-                      ? 'Back to Menu'
-                      : 'Tables & Rooms (${store.openOrders.length} open)',
-                  style: const TextStyle(fontWeight: FontWeight.w800),
+              if (store.currentUser?.role == UserRole.admin)
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFF1E3A8A),
+                    backgroundColor: const Color(0xFFEFF6FF),
+                    side: const BorderSide(color: Color(0xFF2563EB), width: 1.5),
+                    minimumSize: const Size(0, 44),
+                  ),
+                  onPressed: () => AdminFeatureControlPanel.showModal(context),
+                  icon: const Icon(Icons.toggle_on, size: 20),
+                  label: const Text(
+                    'Feature & Dish ON/OFF',
+                    style: TextStyle(fontWeight: FontWeight.w800),
+                  ),
                 ),
-              ),
               if (isBar && !_showTableFloor && profile.happyHourOverrideEnabled)
                 FilterChip(
                   avatar: Icon(
@@ -932,15 +959,21 @@ class _ProductGridState extends State<ProductGrid> {
                         ),
                       ),
                     ),
-                    if (store.currentUser?.role.canViewStock == true)
+                    if (store.currentUser?.role.canViewStock == true &&
+                        store.storeProfile.inventoryEnabled)
                       TextButton(
                         style: TextButton.styleFrom(
                           visualDensity: VisualDensity.compact,
                           padding: const EdgeInsets.symmetric(horizontal: 8),
                         ),
                         onPressed: () => store.setNavKey('stock'),
-                        child: const Text('Restock / AI Scan',
-                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                        child: Text(
+                          store.storeProfile.aiStockScanEnabled
+                              ? 'Restock / AI Scan'
+                              : 'Restock Stock',
+                          style: const TextStyle(
+                              fontSize: 12, fontWeight: FontWeight.w800),
+                        ),
                       ),
                   ],
                 ),
@@ -1113,8 +1146,9 @@ class _ProductGridState extends State<ProductGrid> {
                 ],
               ),
             ),
-          Expanded(
-            child: LayoutBuilder(
+          if (store.storeProfile.tableServiceEnabled)
+            Expanded(
+              child: LayoutBuilder(
               builder: (context, gridBox) {
                 final floorCols = gridBox.maxWidth >= 1120
                     ? 4
@@ -2111,7 +2145,7 @@ class _CartSectionState extends State<CartSection> {
     super.dispose();
   }
 
-  void _openAdHocDiscountDialog(BuildContext context, POSStore store) {
+  Future<void> _openAdHocDiscountDialog(BuildContext context, POSStore store) async {
     final valCtrl = TextEditingController(
       text: store.adHocDiscountValue > 0
           ? store.adHocDiscountValue.toStringAsFixed(0)
@@ -2122,8 +2156,9 @@ class _CartSectionState extends State<CartSection> {
     bool isComp = store.isCompBill;
     String? err;
 
-    showDialog(
-      context: context,
+    try {
+      await showDialog(
+        context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDlg) => AlertDialog(
           title: const Text('Manager Discount / 100% Comp'),
@@ -2217,17 +2252,22 @@ class _CartSectionState extends State<CartSection> {
         ),
       ),
     );
+    } finally {
+      valCtrl.dispose();
+      reasonCtrl.dispose();
+    }
   }
 
-  void _openGuestCouponDialog(BuildContext context, POSStore store) {
+  Future<void> _openGuestCouponDialog(BuildContext context, POSStore store) async {
     final nameCtrl = TextEditingController();
     final phoneCtrl = TextEditingController();
     final couponCtrl =
         TextEditingController(text: store.appliedCoupon?.code ?? '');
     String? couponErr;
 
-    showDialog(
-      context: context,
+    try {
+      await showDialog(
+        context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDlgState) => AlertDialog(
           title: const Text('Guest CRM & Promo Coupon'),
@@ -2361,6 +2401,11 @@ class _CartSectionState extends State<CartSection> {
         ),
       ),
     );
+    } finally {
+      nameCtrl.dispose();
+      phoneCtrl.dispose();
+      couponCtrl.dispose();
+    }
   }
 
   void _openTransferTableDialog(BuildContext context, POSStore store) {
@@ -2504,7 +2549,7 @@ class _CartSectionState extends State<CartSection> {
     );
   }
 
-  void _openSplitBillDialog(BuildContext context, POSStore store) {
+  Future<void> _openSplitBillDialog(BuildContext context, POSStore store) async {
     String splitMode = 'Equal';
     int guests = 2;
     final Set<String> selectedItemKeys = {};
@@ -2512,8 +2557,9 @@ class _CartSectionState extends State<CartSection> {
     final upiCtrl = TextEditingController();
     final cardCtrl = TextEditingController();
 
-    showDialog(
-      context: context,
+    try {
+      await showDialog(
+        context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setState) {
           final total = store.cartGrandTotal;
@@ -2809,6 +2855,11 @@ class _CartSectionState extends State<CartSection> {
         },
       ),
     );
+    } finally {
+      cashCtrl.dispose();
+      upiCtrl.dispose();
+      cardCtrl.dispose();
+    }
   }
 
   Future<void> _openInlineCartNoteDialog(
@@ -2817,8 +2868,9 @@ class _CartSectionState extends State<CartSection> {
     CartItem item,
   ) async {
     final ctrl = TextEditingController(text: item.note);
-    final saved = await showDialog<String>(
-      context: context,
+    try {
+      final saved = await showDialog<String>(
+        context: context,
       builder: (ctx) => AlertDialog(
         title: Text('Note • ${item.displayName}'),
         content: SizedBox(
@@ -2864,8 +2916,11 @@ class _CartSectionState extends State<CartSection> {
         ],
       ),
     );
-    if (saved != null) {
-      store.updateCartItemNote(item.cartKey, saved);
+      if (saved != null) {
+        store.updateCartItemNote(item.cartKey, saved);
+      }
+    } finally {
+      ctrl.dispose();
     }
   }
 
@@ -2923,11 +2978,14 @@ class _CartSectionState extends State<CartSection> {
                     Expanded(
                       child: SegmentedButton<PosOrderType>(
                         segments: [
-                          const ButtonSegment(
-                            value: PosOrderType.table,
-                            icon: Icon(Icons.table_restaurant, size: 15),
-                            label: Text('Table', style: TextStyle(fontSize: 12)),
-                          ),
+                          if (store.storeProfile.tableServiceEnabled ||
+                              (!store.storeProfile.roomChargeEnabled &&
+                                  !store.storeProfile.takeawayEnabled))
+                            const ButtonSegment(
+                              value: PosOrderType.table,
+                              icon: Icon(Icons.table_restaurant, size: 15),
+                              label: Text('Table', style: TextStyle(fontSize: 12)),
+                            ),
                           if (store.storeProfile.roomChargeEnabled)
                             const ButtonSegment(
                               value: PosOrderType.room,
@@ -2943,12 +3001,19 @@ class _CartSectionState extends State<CartSection> {
                             ),
                         ],
                         selected: {
-                          (!store.storeProfile.roomChargeEnabled &&
-                                      store.orderType == PosOrderType.room) ||
-                                  (!store.storeProfile.takeawayEnabled &&
-                                      store.orderType == PosOrderType.takeaway)
-                              ? PosOrderType.table
-                              : store.orderType
+                          (!store.storeProfile.tableServiceEnabled &&
+                                  store.orderType == PosOrderType.table)
+                              ? (store.storeProfile.roomChargeEnabled
+                                  ? PosOrderType.room
+                                  : (store.storeProfile.takeawayEnabled
+                                      ? PosOrderType.takeaway
+                                      : PosOrderType.table))
+                              : ((!store.storeProfile.roomChargeEnabled &&
+                                          store.orderType == PosOrderType.room) ||
+                                      (!store.storeProfile.takeawayEnabled &&
+                                          store.orderType == PosOrderType.takeaway))
+                                  ? PosOrderType.table
+                                  : store.orderType
                         },
                         onSelectionChanged: (sel) async {
                           final next = sel.first;
@@ -3100,7 +3165,10 @@ class _CartSectionState extends State<CartSection> {
                                       }).toList(),
                                       onChanged: (id) {
                                         if (id == null) return;
-                                        final picked = store.inHouseRooms.firstWhere((r) => r.id == id);
+                                        final picked = store.inHouseRooms
+                                            .where((r) => r.id == id)
+                                            .firstOrNull;
+                                        if (picked == null) return;
                                         store.selectRoomOrder(picked);
                                         setState(() => _paymentMethod = 'Room Charge');
                                       },

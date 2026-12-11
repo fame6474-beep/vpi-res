@@ -14,7 +14,9 @@ class CrmTablesScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final store = context.watch<POSStore>();
-    final showCoupons = store.currentUser?.role.canManageDiscounts ?? true;
+    final showCoupons =
+        (store.currentUser?.role.canManageDiscounts ?? true) &&
+        store.storeProfile.discountsEnabled;
     const restRed = Color(0xFFC62828);
 
     return DefaultTabController(
@@ -284,12 +286,13 @@ class _TableQrTabState extends State<_TableQrTab> {
 class _GuestCrmTab extends StatelessWidget {
   const _GuestCrmTab();
 
-  void _openAddGuestDialog(BuildContext context, POSStore store) {
+  Future<void> _openAddGuestDialog(BuildContext context, POSStore store) async {
     final nameCtrl = TextEditingController();
     final phoneCtrl = TextEditingController();
 
-    showDialog(
-      context: context,
+    try {
+      await showDialog(
+        context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Add Guest Profile'),
         content: SizedBox(
@@ -331,14 +334,19 @@ class _GuestCrmTab extends StatelessWidget {
         ],
       ),
     );
+    } finally {
+      nameCtrl.dispose();
+      phoneCtrl.dispose();
+    }
   }
 
-  void _openEditGuestDialog(
-      BuildContext context, POSStore store, CustomerProfile customer) {
+  Future<void> _openEditGuestDialog(
+      BuildContext context, POSStore store, CustomerProfile customer) async {
     final nameCtrl = TextEditingController(text: customer.name);
     final phoneCtrl = TextEditingController(text: customer.phone);
-    showDialog(
-      context: context,
+    try {
+      await showDialog(
+        context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Edit Regular Guest'),
         content: Column(
@@ -386,6 +394,10 @@ class _GuestCrmTab extends StatelessWidget {
         ],
       ),
     );
+    } finally {
+      nameCtrl.dispose();
+      phoneCtrl.dispose();
+    }
   }
 
   @override
@@ -544,7 +556,7 @@ class _ReservationsTabState extends State<_ReservationsTab> {
     '10:00 PM',
   ];
 
-  void _openNewResDialog(BuildContext context, POSStore store) {
+  Future<void> _openNewResDialog(BuildContext context, POSStore store) async {
     final nameCtrl = TextEditingController();
     final phoneCtrl = TextEditingController();
     final sizeCtrl = TextEditingController(text: '4');
@@ -557,8 +569,9 @@ class _ReservationsTabState extends State<_ReservationsTab> {
     int durationMins = 90;
     String? errMsg;
 
-    showDialog(
-      context: context,
+    try {
+      await showDialog(
+        context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDlg) => AlertDialog(
           title: const Text('New Table Reservation'),
@@ -740,9 +753,10 @@ class _ReservationsTabState extends State<_ReservationsTab> {
                   setDlg(() => errMsg = conflict);
                   return;
                 }
+                final waiterName = waiterCtrl.text.trim();
                 await store.addReservation(candidate);
-                if (waiterCtrl.text.trim().isNotEmpty) {
-                  await store.assignTableWaiter(table, waiterCtrl.text.trim());
+                if (waiterName.isNotEmpty) {
+                  await store.assignTableWaiter(table, waiterName);
                 }
                 if (ctx.mounted) Navigator.pop(ctx);
               },
@@ -752,6 +766,13 @@ class _ReservationsTabState extends State<_ReservationsTab> {
         ),
       ),
     );
+    } finally {
+      nameCtrl.dispose();
+      phoneCtrl.dispose();
+      sizeCtrl.dispose();
+      waiterCtrl.dispose();
+      notesCtrl.dispose();
+    }
   }
 
   @override
@@ -995,7 +1016,7 @@ class _ReservationsTabState extends State<_ReservationsTab> {
 class _CouponsTab extends StatelessWidget {
   const _CouponsTab();
 
-  void _openAddCouponDialog(BuildContext context, POSStore store) {
+  Future<void> _openAddCouponDialog(BuildContext context, POSStore store) async {
     final codeCtrl = TextEditingController();
     final valCtrl = TextEditingController(text: '10');
     final minCtrl = TextEditingController(text: '300');
@@ -1006,8 +1027,9 @@ class _CouponsTab extends StatelessWidget {
     DateTime? expiresAt;
     String? errorMsg;
 
-    showDialog(
-      context: context,
+    try {
+      await showDialog(
+        context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDlg) => AlertDialog(
           title: const Text('Add Discount Code'),
@@ -1182,6 +1204,13 @@ class _CouponsTab extends StatelessWidget {
         ),
       ),
     );
+    } finally {
+      codeCtrl.dispose();
+      valCtrl.dispose();
+      minCtrl.dispose();
+      maxCapCtrl.dispose();
+      usageLimitCtrl.dispose();
+    }
   }
 
   @override

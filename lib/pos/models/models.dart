@@ -1161,6 +1161,17 @@ class StoreProfile {
   bool kdsEnabled;
   bool discountsEnabled;
   bool happyHourOverrideEnabled;
+  bool tableServiceEnabled;
+  bool billingHistoryEnabled;
+  bool inventoryEnabled;
+  bool suppliersPoEnabled;
+  bool reservationsCrmEnabled;
+  bool cashDrawerEnabled;
+  bool posReportsEnabled;
+  bool refundsEnabled;
+  bool receiptSharingEnabled;
+  bool aiStockScanEnabled;
+  List<String> disabledCategories;
   String geminiApiKey;
 
   StoreProfile({
@@ -1190,6 +1201,17 @@ class StoreProfile {
     this.kdsEnabled = true,
     this.discountsEnabled = true,
     this.happyHourOverrideEnabled = true,
+    this.tableServiceEnabled = true,
+    this.billingHistoryEnabled = true,
+    this.inventoryEnabled = true,
+    this.suppliersPoEnabled = true,
+    this.reservationsCrmEnabled = true,
+    this.cashDrawerEnabled = true,
+    this.posReportsEnabled = true,
+    this.refundsEnabled = true,
+    this.receiptSharingEnabled = true,
+    this.aiStockScanEnabled = true,
+    this.disabledCategories = const [],
     this.geminiApiKey = '',
   });
 
@@ -1220,6 +1242,17 @@ class StoreProfile {
     bool? kdsEnabled,
     bool? discountsEnabled,
     bool? happyHourOverrideEnabled,
+    bool? tableServiceEnabled,
+    bool? billingHistoryEnabled,
+    bool? inventoryEnabled,
+    bool? suppliersPoEnabled,
+    bool? reservationsCrmEnabled,
+    bool? cashDrawerEnabled,
+    bool? posReportsEnabled,
+    bool? refundsEnabled,
+    bool? receiptSharingEnabled,
+    bool? aiStockScanEnabled,
+    List<String>? disabledCategories,
     String? geminiApiKey,
   }) =>
       StoreProfile(
@@ -1254,8 +1287,25 @@ class StoreProfile {
         discountsEnabled: discountsEnabled ?? this.discountsEnabled,
         happyHourOverrideEnabled:
             happyHourOverrideEnabled ?? this.happyHourOverrideEnabled,
+        tableServiceEnabled: tableServiceEnabled ?? this.tableServiceEnabled,
+        billingHistoryEnabled:
+            billingHistoryEnabled ?? this.billingHistoryEnabled,
+        inventoryEnabled: inventoryEnabled ?? this.inventoryEnabled,
+        suppliersPoEnabled: suppliersPoEnabled ?? this.suppliersPoEnabled,
+        reservationsCrmEnabled:
+            reservationsCrmEnabled ?? this.reservationsCrmEnabled,
+        cashDrawerEnabled: cashDrawerEnabled ?? this.cashDrawerEnabled,
+        posReportsEnabled: posReportsEnabled ?? this.posReportsEnabled,
+        refundsEnabled: refundsEnabled ?? this.refundsEnabled,
+        receiptSharingEnabled:
+            receiptSharingEnabled ?? this.receiptSharingEnabled,
+        aiStockScanEnabled: aiStockScanEnabled ?? this.aiStockScanEnabled,
+        disabledCategories: disabledCategories ?? this.disabledCategories,
         geminiApiKey: geminiApiKey ?? this.geminiApiKey,
       );
+
+  bool isCategoryEnabled(String section, String category) =>
+      category == 'All' || !disabledCategories.contains('$section:$category');
 
   Map<String, dynamic> toMap() => {
         'hotelName': hotelName,
@@ -1284,7 +1334,17 @@ class StoreProfile {
         'kdsEnabled': kdsEnabled,
         'discountsEnabled': discountsEnabled,
         'happyHourOverrideEnabled': happyHourOverrideEnabled,
-        if (geminiApiKey.isNotEmpty) 'geminiApiKey': geminiApiKey,
+        'tableServiceEnabled': tableServiceEnabled,
+        'billingHistoryEnabled': billingHistoryEnabled,
+        'inventoryEnabled': inventoryEnabled,
+        'suppliersPoEnabled': suppliersPoEnabled,
+        'reservationsCrmEnabled': reservationsCrmEnabled,
+        'cashDrawerEnabled': cashDrawerEnabled,
+        'posReportsEnabled': posReportsEnabled,
+        'refundsEnabled': refundsEnabled,
+        'receiptSharingEnabled': receiptSharingEnabled,
+        'aiStockScanEnabled': aiStockScanEnabled,
+        'disabledCategories': disabledCategories,
       };
 
   factory StoreProfile.fromMap(Map<String, dynamic> map) => StoreProfile(
@@ -1325,6 +1385,20 @@ class StoreProfile {
         kdsEnabled: map['kdsEnabled'] != false,
         discountsEnabled: map['discountsEnabled'] != false,
         happyHourOverrideEnabled: map['happyHourOverrideEnabled'] != false,
+        tableServiceEnabled: map['tableServiceEnabled'] != false,
+        billingHistoryEnabled: map['billingHistoryEnabled'] != false,
+        inventoryEnabled: map['inventoryEnabled'] != false,
+        suppliersPoEnabled: map['suppliersPoEnabled'] != false,
+        reservationsCrmEnabled: map['reservationsCrmEnabled'] != false,
+        cashDrawerEnabled: map['cashDrawerEnabled'] != false,
+        posReportsEnabled: map['posReportsEnabled'] != false,
+        refundsEnabled: map['refundsEnabled'] != false,
+        receiptSharingEnabled: map['receiptSharingEnabled'] != false,
+        aiStockScanEnabled: map['aiStockScanEnabled'] != false,
+        disabledCategories: (map['disabledCategories'] as List<dynamic>?)
+                ?.map((e) => e.toString())
+                .toList() ??
+            const [],
         geminiApiKey: map['geminiApiKey']?.toString() ?? '',
       );
 }

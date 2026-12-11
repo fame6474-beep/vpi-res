@@ -568,7 +568,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
   void _handleMenuExport(String choice, POSStore posStore) {
     final parts = choice.split(':');
     if (parts.length != 2) return;
-    final scope = _ReportScope.values.firstWhere((s) => s.name == parts[0]);
+    final scope = _ReportScope.values
+        .where((s) => s.name == parts[0])
+        .firstOrNull;
+    if (scope == null) return;
     if (parts[1] == 'pdf') {
       _exportDatasetPdf(scope, posStore);
     } else {
@@ -1354,7 +1357,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                           style: OutlinedButton.styleFrom(
                             minimumSize: const Size(0, 32),
                             padding: const EdgeInsets.symmetric(horizontal: 10),
-                            side: BorderSide(color: c.accent.withOpacity(0.45)),
+                            side: BorderSide(color: c.accent.withValues(alpha: 0.45)),
                             foregroundColor: c.accent,
                           ),
                           child: const Text('View Separate', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),

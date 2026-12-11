@@ -231,7 +231,7 @@ class _AuditLogsScreenState extends State<AuditLogsScreen> {
                           decoration: BoxDecoration(
                             color: badgeBg,
                             borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: badgeColor.withOpacity(0.25)),
+                            border: Border.all(color: badgeColor.withValues(alpha: 0.25)),
                           ),
                           child: Icon(icon, size: 18, color: badgeColor),
                         ),
@@ -251,7 +251,7 @@ class _AuditLogsScreenState extends State<AuditLogsScreen> {
                                     decoration: BoxDecoration(
                                       color: badgeBg,
                                       borderRadius: BorderRadius.circular(6),
-                                      border: Border.all(color: badgeColor.withOpacity(0.3)),
+                                      border: Border.all(color: badgeColor.withValues(alpha: 0.3)),
                                     ),
                                     child: Text(
                                       log.action.replaceAll('_', ' '),

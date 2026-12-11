@@ -49,10 +49,40 @@ class ApiService {
     try {
       if (kIsWeb) {
         final host = Uri.base.host.toLowerCase();
-        return host == 'localhost' || host == '127.0.0.1';
+        if (host == 'localhost' ||
+            host == '127.0.0.1' ||
+            host == '::1' ||
+            host == '[::1]') {
+          return true;
+        }
+        if (RegExp(r'^192\.168\.\d+\.\d+$').hasMatch(host) ||
+            RegExp(r'^10\.\d+\.\d+\.\d+$').hasMatch(host) ||
+            RegExp(r'^172\.(1[6-9]|2\d|3[0-1])\.\d+\.\d+$').hasMatch(host)) {
+          return true;
+        }
       }
     } catch (_) {}
     return false;
+  }
+
+  static String sanitizeKey(String raw) =>
+      raw.trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9_-]'), '');
+
+  static String buildGuestId({
+    required String name,
+    String? phone,
+    String? email,
+  }) {
+    final digits = (phone ?? '').replaceAll(RegExp(r'[^0-9]'), '');
+    if (digits.length >= 6) return 'gst_p_$digits';
+    final cleanEmail = (email ?? '')
+        .trim()
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9]'), '_');
+    if (cleanEmail.isNotEmpty) return 'gst_e_$cleanEmail';
+    final cleanName =
+        name.trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '_');
+    return 'gst_${cleanName.isNotEmpty ? cleanName : DateTime.now().millisecondsSinceEpoch}';
   }
 
   static String get dbPrefix {
@@ -127,7 +157,7 @@ class ApiService {
       description: 'Air-conditioned deluxe room overlooking the cliffside garden with private balcony, king bed, and modern ensuite amenities.',
       price: 2000,
       maxOccupancy: 2,
-      totalUnits: 8,
+      totalUnits: 9,
       imageUrl: 'https://images.unsplash.com/photo-1590490360182-c33d57733427?auto=format&fit=crop&w=800&q=80',
       amenities: ['Air Conditioning', 'King Bed', 'Free Wi-Fi', 'Hot Shower', 'Balcony'],
     ),
@@ -137,7 +167,7 @@ class ApiService {
       description: 'Naturally ventilated deluxe room with ceiling fans, breezy veranda, plush king bedding, and serene atmosphere.',
       price: 1700,
       maxOccupancy: 2,
-      totalUnits: 7,
+      totalUnits: 6,
       imageUrl: 'https://images.unsplash.com/photo-1566073771259-6a8506099945?auto=format&fit=crop&w=800&q=80',
       amenities: ['Ceiling Fan', 'King Bed', 'Free Wi-Fi', 'Hot Shower', 'Veranda'],
     ),
@@ -291,10 +321,34 @@ class ApiService {
     final cleanId = res.id.isNotEmpty && !res.id.startsWith('temp_')
         ? res.id
         : 'res_${DateTime.now().millisecondsSinceEpoch}';
+    final suffix = (DateTime.now().millisecondsSinceEpoch % 900000) + 100000;
     final reservationNumber = res.reservationNumber.isNotEmpty && res.reservationNumber != 'VP-001'
         ? res.reservationNumber
-        : 'VP-${DateTime.now().year % 100}-${(DateTime.now().millisecondsSinceEpoch % 900 + 100)}';
+        : 'VP-${DateTime.now().year % 100}-$suffix';
     final updatedRes = res.copyWith(id: cleanId, reservationNumber: reservationNumber);
+
+    if (updatedRes.roomNumber.trim().isNotEmpty) {
+      final existing = await getReservations();
+      final reqIn = DateTime.tryParse(updatedRes.checkInDate.trim());
+      final reqOut = DateTime.tryParse(updatedRes.checkOutDate.trim());
+      final targetRoom = updatedRes.roomNumber.trim();
+      final hasOverlap = existing.any((r) {
+        if (r.id == cleanId) return false;
+        final upperStatus = r.status.trim().toUpperCase();
+        if (upperStatus == 'CANCELLED' || upperStatus == 'CHECKED_OUT') return false;
+        if (r.roomNumber.trim() != targetRoom) return false;
+        final rIn = DateTime.tryParse(r.checkInDate.trim());
+        final rOut = DateTime.tryParse(r.checkOutDate.trim());
+        if (reqIn != null && reqOut != null && rIn != null && rOut != null) {
+          return reqIn.isBefore(rOut) && reqOut.isAfter(rIn);
+        }
+        return updatedRes.checkInDate.trim().compareTo(r.checkOutDate.trim()) < 0 &&
+            updatedRes.checkOutDate.trim().compareTo(r.checkInDate.trim()) > 0;
+      });
+      if (hasOverlap) {
+        return false;
+      }
+    }
 
     // Save to Cloud Firebase Realtime Database
     try {
@@ -308,13 +362,14 @@ class ApiService {
 
       if (response.statusCode == 200) {
         fallbackReservations.insert(0, updatedRes);
-        final todayIso = DateTime.now().toIso8601String().substring(0, 10);
-        if (updatedRes.checkInDate == todayIso) {
+        if (updatedRes.status.trim().toUpperCase() == 'CHECKED_IN' &&
+            updatedRes.roomNumber.trim().isNotEmpty) {
           await updateRoomStatus(updatedRes.roomNumber, 'OCCUPIED');
         }
         await _syncGuestFromReservation(updatedRes);
         return true;
       }
+      return false;
     } catch (_) {
       await OfflineSyncService().queueMutation(
         method: 'PUT',
@@ -418,16 +473,27 @@ class ApiService {
       if (match == null) return;
 
       final normName = match.guestName.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
-      final normPhone = (match.guestPhone ?? '').trim();
+      final normPhone = (match.guestPhone ?? '').replaceAll(RegExp(r'[^0-9]'), '');
+      final normEmail = match.guestEmail.trim().toLowerCase();
       final guestBookings = resv.where((r) {
+        final rPhone = (r.guestPhone ?? '').replaceAll(RegExp(r'[^0-9]'), '');
+        final rEmail = r.guestEmail.trim().toLowerCase();
+        if (normPhone.length >= 6 && rPhone.length >= 6) {
+          return rPhone == normPhone;
+        }
+        if (normEmail.isNotEmpty && rEmail.isNotEmpty) {
+          return rEmail == normEmail;
+        }
         final rName = r.guestName.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
-        final rPhone = (r.guestPhone ?? '').trim();
-        return (normName.isNotEmpty && rName == normName) ||
-            (normPhone.isNotEmpty && rPhone.isNotEmpty && rPhone == normPhone);
+        return normName.isNotEmpty && rName == normName;
       }).toList();
 
       final derived = deriveGuestStatusFromBookings(guestBookings);
-      final guestId = 'gst_${match.guestName.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '_')}';
+      final guestId = buildGuestId(
+        name: match.guestName,
+        phone: match.guestPhone,
+        email: match.guestEmail,
+      );
       final stays = guestBookings.map(_buildPastStayFromReservation).toList();
       final totalNights = guestBookings
           .where((r) => r.status != 'CANCELLED')
@@ -468,7 +534,11 @@ class ApiService {
 
   Future<void> _syncGuestFromReservation(Reservation res) async {
     try {
-      final guestId = 'gst_${res.guestName.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '_')}';
+      final guestId = buildGuestId(
+        name: res.guestName,
+        phone: res.guestPhone,
+        email: res.guestEmail,
+      );
       final nights = _calculateNights(res.checkInDate, res.checkOutDate);
       final stay = _buildPastStayFromReservation(res);
       final guest = GuestProfile(
@@ -1517,9 +1587,7 @@ class ApiService {
         .trim();
     if (cleanRoom.isEmpty) return false;
 
-    final list = fallbackReservations.isNotEmpty
-        ? fallbackReservations
-        : await getReservations();
+    final list = await getReservations();
     final idx = list.indexWhere(
       (r) =>
           r.status.trim().toUpperCase() == 'CHECKED_IN' &&
@@ -1552,9 +1620,7 @@ class ApiService {
     final cleanRoom = roomNumber
         .replaceFirst(RegExp(r'^room\s*', caseSensitive: false), '')
         .trim();
-    final list = fallbackReservations.isNotEmpty
-        ? fallbackReservations
-        : await getReservations();
+    final list = await getReservations();
     final matches = list.where((r) =>
         (cleanRoom.isEmpty || r.roomNumber.trim() == cleanRoom) &&
         r.extraCharges.any((c) => c['orderId'] == orderId));
@@ -1567,6 +1633,67 @@ class ApiService {
       if (ok) updated = true;
     }
     return updated;
+  }
+
+  Future<bool> adjustPosChargeOnRoom({
+    required String roomNumber,
+    required String orderId,
+    required double newNetAmount,
+  }) async {
+    if (newNetAmount <= 0.01) {
+      return removePosChargeFromRoom(roomNumber: roomNumber, orderId: orderId);
+    }
+    final cleanRoom = roomNumber
+        .replaceFirst(RegExp(r'^room\s*', caseSensitive: false), '')
+        .trim();
+    final list = await getReservations();
+    final matches = list.where((r) =>
+        (cleanRoom.isEmpty || r.roomNumber.trim() == cleanRoom) &&
+        r.extraCharges.any((c) => c['orderId'] == orderId));
+    bool updated = false;
+    for (final target in matches) {
+      final revised = target.extraCharges.map((c) {
+        if (c['orderId'] == orderId) {
+          return {...c, 'amount': newNetAmount};
+        }
+        return c;
+      }).toList();
+      final ok = await saveReservationExtraCharges(target.id, revised);
+      if (ok) updated = true;
+    }
+    return updated;
+  }
+
+  Future<void> syncRestoredReservationsAndGuests(
+    List<Reservation> reservations,
+    List<GuestProfile> guests,
+  ) async {
+    for (final r in reservations) {
+      final cleanId = r.id.replaceAll(RegExp(r'[.#$\[\]/]'), '_');
+      if (cleanId.isEmpty) continue;
+      try {
+        await http
+            .put(
+              Uri.parse('$_dbBase/reservations/$cleanId.json'),
+              headers: {'Content-Type': 'application/json'},
+              body: jsonEncode(r.toJson()),
+            )
+            .timeout(const Duration(seconds: 4));
+      } catch (_) {}
+    }
+    for (final g in guests) {
+      final cleanId = g.id.replaceAll(RegExp(r'[.#$\[\]/]'), '_');
+      if (cleanId.isEmpty) continue;
+      try {
+        await http
+            .put(
+              Uri.parse('$_dbBase/guests/$cleanId.json'),
+              headers: {'Content-Type': 'application/json'},
+              body: jsonEncode(g.toJson()),
+            )
+            .timeout(const Duration(seconds: 4));
+      } catch (_) {}
+    }
   }
 
   Future<String> uploadGuestPhoto({
@@ -2251,7 +2378,8 @@ class ApiService {
       ).timeout(const Duration(seconds: 15));
 
       if (gcsResp.statusCode == 200) {
-        final publicUrl = 'https://storage.googleapis.com/hotel-varkala-park-pms-scans/scans/$storageFileName';
+        final encodedFile = Uri.encodeComponent(storageFileName);
+        final publicUrl = 'https://storage.googleapis.com/hotel-varkala-park-pms-scans/scans/$encodedFile';
         final record = {
           'id': scanId,
           'reservationId': reservationId,
@@ -2322,7 +2450,10 @@ class ApiService {
   }
 
   Future<Map<String, dynamic>> login(String loginId, String password) async {
-    final cleanId = loginId.trim().toLowerCase().replaceAll(RegExp(r'\s+'), '');
+    final cleanId = sanitizeKey(loginId);
+    if (cleanId.isEmpty) {
+      return {'success': false, 'error': 'Login ID is required.'};
+    }
     final sec = SecurityService();
     try {
       final res = await http.get(Uri.parse('$_dbBase/passwords/$cleanId.json')).timeout(const Duration(seconds: 4));
@@ -2387,7 +2518,7 @@ class ApiService {
 
   Future<Map<String, dynamic>> changePassword(Map<String, dynamic> payload) async {
     final loginId = (payload['loginId'] ?? '').toString();
-    final cleanId = loginId.trim().toLowerCase().replaceAll(RegExp(r'\s+'), '');
+    final cleanId = sanitizeKey(loginId);
     final newPassword = (payload['newPassword'] ?? payload['password'] ?? '').toString().trim();
     if (cleanId.isEmpty || newPassword.isEmpty) {
       return {'success': false, 'error': 'Login ID and new password are required.'};

@@ -588,6 +588,13 @@ class PropertySettings {
   final bool allowManagerHousekeeping;
   final bool allowManagerGuestDirectory;
   final bool allowManagerFrontDesk;
+  final bool calendarEnabled;
+  final bool frontDeskEnabled;
+  final bool guestDirectoryEnabled;
+  final bool housekeepingEnabled;
+  final bool reportsFinanceEnabled;
+  final bool otaConnectionsEnabled;
+  final bool bookingPortalEnabled;
 
   const PropertySettings({
     this.id = '',
@@ -619,6 +626,13 @@ class PropertySettings {
     this.allowManagerHousekeeping = true,
     this.allowManagerGuestDirectory = true,
     this.allowManagerFrontDesk = true,
+    this.calendarEnabled = true,
+    this.frontDeskEnabled = true,
+    this.guestDirectoryEnabled = true,
+    this.housekeepingEnabled = true,
+    this.reportsFinanceEnabled = true,
+    this.otaConnectionsEnabled = true,
+    this.bookingPortalEnabled = true,
   });
 
   factory PropertySettings.fromJson(Map<String, dynamic> json) {
@@ -652,6 +666,13 @@ class PropertySettings {
       allowManagerHousekeeping: json['allowManagerHousekeeping'] != false,
       allowManagerGuestDirectory: json['allowManagerGuestDirectory'] != false,
       allowManagerFrontDesk: json['allowManagerFrontDesk'] != false,
+      calendarEnabled: json['calendarEnabled'] != false,
+      frontDeskEnabled: json['frontDeskEnabled'] != false,
+      guestDirectoryEnabled: json['guestDirectoryEnabled'] != false,
+      housekeepingEnabled: json['housekeepingEnabled'] != false,
+      reportsFinanceEnabled: json['reportsFinanceEnabled'] != false,
+      otaConnectionsEnabled: json['otaConnectionsEnabled'] != false,
+      bookingPortalEnabled: json['bookingPortalEnabled'] != false,
     );
   }
 
@@ -685,6 +706,13 @@ class PropertySettings {
     bool? allowManagerHousekeeping,
     bool? allowManagerGuestDirectory,
     bool? allowManagerFrontDesk,
+    bool? calendarEnabled,
+    bool? frontDeskEnabled,
+    bool? guestDirectoryEnabled,
+    bool? housekeepingEnabled,
+    bool? reportsFinanceEnabled,
+    bool? otaConnectionsEnabled,
+    bool? bookingPortalEnabled,
   }) {
     return PropertySettings(
       id: id ?? this.id,
@@ -716,6 +744,13 @@ class PropertySettings {
       allowManagerHousekeeping: allowManagerHousekeeping ?? this.allowManagerHousekeeping,
       allowManagerGuestDirectory: allowManagerGuestDirectory ?? this.allowManagerGuestDirectory,
       allowManagerFrontDesk: allowManagerFrontDesk ?? this.allowManagerFrontDesk,
+      calendarEnabled: calendarEnabled ?? this.calendarEnabled,
+      frontDeskEnabled: frontDeskEnabled ?? this.frontDeskEnabled,
+      guestDirectoryEnabled: guestDirectoryEnabled ?? this.guestDirectoryEnabled,
+      housekeepingEnabled: housekeepingEnabled ?? this.housekeepingEnabled,
+      reportsFinanceEnabled: reportsFinanceEnabled ?? this.reportsFinanceEnabled,
+      otaConnectionsEnabled: otaConnectionsEnabled ?? this.otaConnectionsEnabled,
+      bookingPortalEnabled: bookingPortalEnabled ?? this.bookingPortalEnabled,
     );
   }
 
@@ -778,6 +813,27 @@ class PropertySettings {
       allowManagerFrontDesk: updates.containsKey('allowManagerFrontDesk')
           ? (updates['allowManagerFrontDesk'] != false)
           : allowManagerFrontDesk,
+      calendarEnabled: updates.containsKey('calendarEnabled')
+          ? (updates['calendarEnabled'] != false)
+          : calendarEnabled,
+      frontDeskEnabled: updates.containsKey('frontDeskEnabled')
+          ? (updates['frontDeskEnabled'] != false)
+          : frontDeskEnabled,
+      guestDirectoryEnabled: updates.containsKey('guestDirectoryEnabled')
+          ? (updates['guestDirectoryEnabled'] != false)
+          : guestDirectoryEnabled,
+      housekeepingEnabled: updates.containsKey('housekeepingEnabled')
+          ? (updates['housekeepingEnabled'] != false)
+          : housekeepingEnabled,
+      reportsFinanceEnabled: updates.containsKey('reportsFinanceEnabled')
+          ? (updates['reportsFinanceEnabled'] != false)
+          : reportsFinanceEnabled,
+      otaConnectionsEnabled: updates.containsKey('otaConnectionsEnabled')
+          ? (updates['otaConnectionsEnabled'] != false)
+          : otaConnectionsEnabled,
+      bookingPortalEnabled: updates.containsKey('bookingPortalEnabled')
+          ? (updates['bookingPortalEnabled'] != false)
+          : bookingPortalEnabled,
     );
   }
 
@@ -812,6 +868,13 @@ class PropertySettings {
       'allowManagerHousekeeping': allowManagerHousekeeping,
       'allowManagerGuestDirectory': allowManagerGuestDirectory,
       'allowManagerFrontDesk': allowManagerFrontDesk,
+      'calendarEnabled': calendarEnabled,
+      'frontDeskEnabled': frontDeskEnabled,
+      'guestDirectoryEnabled': guestDirectoryEnabled,
+      'housekeepingEnabled': housekeepingEnabled,
+      'reportsFinanceEnabled': reportsFinanceEnabled,
+      'otaConnectionsEnabled': otaConnectionsEnabled,
+      'bookingPortalEnabled': bookingPortalEnabled,
     };
   }
 

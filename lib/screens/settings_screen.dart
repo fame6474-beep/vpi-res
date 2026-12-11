@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../models/models.dart';
 import '../pos/pos_app.dart';
 import '../pos/state/pos_store.dart';
+import '../pos/widgets/admin_feature_control_panel.dart';
 import '../pos/widgets/menu_manager_dialog.dart';
 import '../services/api_service.dart';
 import '../services/audit_service.dart';
@@ -230,7 +231,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  void _openRoomTypeDialog({RoomCatalogItem? existing}) {
+  Future<void> _openRoomTypeDialog({RoomCatalogItem? existing}) async {
     final isAdmin = _auth.currentUser.role == UserRole.managerAdmin;
     final isManager = _auth.currentUser.role == UserRole.manager;
     final canEditPrices = isAdmin || (isManager && _allowManagerPriceEdit);
@@ -253,8 +254,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final descCtrl = TextEditingController(text: existing?.description ?? '');
     bool saving = false;
 
-    showDialog(
-      context: context,
+    try {
+      await showDialog(
+        context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) => AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -385,9 +387,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       ),
     );
+    } finally {
+      nameCtrl.dispose();
+      codeCtrl.dispose();
+      priceCtrl.dispose();
+      occCtrl.dispose();
+      unitsCtrl.dispose();
+      descCtrl.dispose();
+    }
   }
 
-  void _openRoomDialog({Room? existing}) {
+  Future<void> _openRoomDialog({Room? existing}) async {
     final numCtrl = TextEditingController(text: existing?.roomNumber ?? '');
     final floorCtrl = TextEditingController(text: (existing?.floor ?? 1).toString());
     bool isAc = existing != null
@@ -399,8 +409,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
     bool saving = false;
 
-    showDialog(
-      context: context,
+    try {
+      await showDialog(
+        context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) => AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -626,6 +637,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       ),
     );
+    } finally {
+      numCtrl.dispose();
+      floorCtrl.dispose();
+    }
   }
 
   void _openBulkRoomManagerDialog() {
@@ -960,15 +975,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  void _openChannelDialog({OtaChannel? existing}) {
+  Future<void> _openChannelDialog({OtaChannel? existing}) async {
     final nameCtrl = TextEditingController(text: existing?.name ?? '');
     final commCtrl = TextEditingController(
         text: existing != null ? (existing.commissionRate * 100).round().toString() : '15');
     bool isActive = existing?.isActive ?? true;
     bool saving = false;
 
-    showDialog(
-      context: context,
+    try {
+      await showDialog(
+        context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) => AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -1050,6 +1066,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       ),
     );
+    } finally {
+      nameCtrl.dispose();
+      commCtrl.dispose();
+    }
   }
 
   @override
@@ -1332,7 +1352,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                               decoration: BoxDecoration(
                                 color: _auth.currentUser.role == UserRole.managerAdmin
-                                    ? AppTheme.primaryFixed.withOpacity(0.5)
+                                    ? AppTheme.primaryFixed.withValues(alpha: 0.5)
                                     : Colors.grey.shade200,
                                 borderRadius: BorderRadius.circular(6),
                               ),
@@ -1378,7 +1398,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   setState(() => _allowManagerPriceEdit = v);
                                   _auth.updateManagerPermissions(allowPriceEdit: v);
                                   await _config.updateSettings({'allowManagerPriceEdit': v});
-                                  if (!mounted) return;
+                                  if (!mounted || !context.mounted) return;
                                   ScaffoldMessenger.of(context).showSnackBar(
                                     SnackBar(
                                       content: Text(
@@ -1741,9 +1761,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       decoration: BoxDecoration(
-        color: color.withOpacity(0.1),
+        color: color.withValues(alpha: 0.1),
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: color.withOpacity(0.35)),
+        border: Border.all(color: color.withValues(alpha: 0.35)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -2102,7 +2122,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 color: Colors.white,
                 borderRadius: BorderRadius.circular(14),
                 border: Border.all(
-                  color: isMaint ? AppTheme.errorRed.withOpacity(0.5) : const Color(0xFFE2E8F0),
+                  color: isMaint ? AppTheme.errorRed.withValues(alpha: 0.5) : const Color(0xFFE2E8F0),
                   width: 1.2,
                 ),
                 boxShadow: const [
@@ -2462,155 +2482,34 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ],
             ),
             const Divider(height: 24, color: AppTheme.border),
-            Container(
-              padding: const EdgeInsets.all(14),
-              margin: const EdgeInsets.only(bottom: 18),
-              decoration: BoxDecoration(
-                color: isAdminOnly
-                    ? const Color(0xFFF0FDF4).withValues(alpha: 0.65)
-                    : AppTheme.surfaceLow,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                  color: isAdminOnly
-                      ? const Color(0xFF86EFAC)
-                      : AppTheme.borderStrong,
+            if (isAdminOnly)
+              Container(
+                margin: const EdgeInsets.only(bottom: 18),
+                height: 560,
+                child: const AdminFeatureControlPanel(),
+              )
+            else
+              Container(
+                padding: const EdgeInsets.all(14),
+                margin: const EdgeInsets.only(bottom: 18),
+                decoration: BoxDecoration(
+                  color: AppTheme.surfaceLow,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: AppTheme.borderStrong),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.lock_outline, size: 18, color: Colors.amber.shade900),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text(
+                        'Admin Only: Only Hotel Admin can toggle POS features, PMS modules, categories, or individual dishes ON / OFF.',
+                        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Icon(
-                        isAdminOnly
-                            ? Icons.admin_panel_settings
-                            : Icons.lock_outline,
-                        size: 18,
-                        color: isAdminOnly
-                            ? const Color(0xFF15803D)
-                            : Colors.amber.shade900,
-                      ),
-                      const SizedBox(width: 8),
-                      const Expanded(
-                        child: Text(
-                          'Admin-Only: Turn Kitchen, Bar & POS Features On / Off',
-                          style: TextStyle(
-                              fontSize: 13.5, fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: isAdminOnly
-                              ? const Color(0xFFDCFCE7)
-                              : Colors.amber.shade100,
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text(
-                          isAdminOnly ? 'ADMIN CONTROL ACTIVE' : 'ADMIN ONLY',
-                          style: TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w800,
-                            color: isAdminOnly
-                                ? const Color(0xFF166534)
-                                : Colors.amber.shade900,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    isAdminOnly
-                        ? 'Changes apply immediately across POS counters, Kitchen KDS, and Login access.'
-                        : 'Only Hotel Admin can enable or turn off Kitchen Billing, Bar Billing, Room Charge, Takeaway, KDS, or Discounts.',
-                    style: const TextStyle(
-                        fontSize: 11.5, color: AppTheme.textSecondary),
-                  ),
-                  const Divider(height: 16, color: AppTheme.border),
-                  ...[
-                    (
-                      'Kitchen / Restaurant Food Billing',
-                      'Enable Food Menu ordering, kitchen counter billing, and new restaurant bills.',
-                      profile.kitchenBillingEnabled,
-                      (bool v) => profile.copyWith(kitchenBillingEnabled: v),
-                    ),
-                    (
-                      'Bar Drinks & Liquor Billing',
-                      'Enable Bar Drinks counter ordering, bottle/peg billing, and Bar tab.',
-                      profile.barBillingEnabled,
-                      (bool v) => profile.copyWith(barBillingEnabled: v),
-                    ),
-                    (
-                      'Room Folio Charge ("Room Charge" in POS)',
-                      'Allow POS staff to post food & bar bills onto checked-in hotel room folios.',
-                      profile.roomChargeEnabled,
-                      (bool v) => profile.copyWith(roomChargeEnabled: v),
-                    ),
-                    (
-                      'Takeaway Counter Ordering',
-                      'Allow walk-in/phone Takeaway order mode in POS.',
-                      profile.takeawayEnabled,
-                      (bool v) => profile.copyWith(takeawayEnabled: v),
-                    ),
-                    (
-                      'Kitchen & Bar Display Screen (KDS / BDS)',
-                      'Show the Orders (KDS) screen and digital KOT routing to Kitchen/Bar.',
-                      profile.kdsEnabled,
-                      (bool v) => profile.copyWith(kdsEnabled: v),
-                    ),
-                    (
-                      'Discounts, Promo Codes & 100% Comps',
-                      'Allow staff to apply promo codes, manual %/₹ discounts, or comps.',
-                      profile.discountsEnabled,
-                      (bool v) => profile.copyWith(discountsEnabled: v),
-                    ),
-                    (
-                      'Manual Happy Hour Button in Bar POS',
-                      'Allow bartenders to toggle Happy Hour pricing manually from Bar POS.',
-                      profile.happyHourOverrideEnabled,
-                      (bool v) => profile.copyWith(happyHourOverrideEnabled: v),
-                    ),
-                  ].map((item) {
-                    final title = item.$1;
-                    final subtitle = item.$2;
-                    final val = item.$3;
-                    final updater = item.$4;
-                    return _managerSwitch(
-                      title: title,
-                      subtitle: subtitle,
-                      value: val,
-                      onChanged: isAdminOnly
-                          ? (bool next) async {
-                              await store.updateStoreProfile(updater(next));
-                              await AuditService().logEvent(
-                                actor:
-                                    '${_auth.currentUser.name} (${_auth.currentUser.roleCode})',
-                                action: 'POS_MODULE_TOGGLED',
-                                entity: title,
-                                desc:
-                                    '$title turned ${next ? 'ON' : 'OFF'} by Admin.',
-                                category: 'RATE',
-                              );
-                              if (!context.mounted) return;
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                      '$title ${next ? 'ENABLED' : 'TURNED OFF'}.'),
-                                  backgroundColor: next
-                                      ? const Color(0xFF16A34A)
-                                      : const Color(0xFFDC2626),
-                                  duration: const Duration(seconds: 2),
-                                ),
-                              );
-                            }
-                          : null,
-                    );
-                  }),
-                ],
-              ),
-            ),
             Wrap(
               spacing: 14,
               runSpacing: 14,

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:typed_data';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:http/http.dart' as http;
 import '../models/models.dart';
 
@@ -44,7 +45,6 @@ class AiStockScanResult {
 class GeminiStockService {
   static const List<String> _models = [
     'gemini-2.5-flash',
-    'gemini-2.0-flash',
   ];
 
   static Future<AiStockScanResult> scanInventoryUpdate({
@@ -57,7 +57,7 @@ class GeminiStockService {
     required List<RawMaterial> rawMaterials,
   }) async {
     final cleanKey = apiKey.trim();
-    if (cleanKey.isEmpty) {
+    if (cleanKey.isEmpty && !kIsWeb) {
       throw Exception('Please enter your free Gemini API Key first.');
     }
     if ((fileBytes == null || fileBytes.isEmpty) &&
@@ -160,13 +160,11 @@ Return ONLY JSON with this schema:
     });
 
     http.Response? lastRes;
-    for (final model in _models) {
-      final uri = Uri.parse(
-        'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$cleanKey',
-      );
+    if (cleanKey.isEmpty && kIsWeb) {
+      final proxyUri = Uri.parse('${Uri.base.origin}/api/gemini/scan-inventory');
       final res = await http
           .post(
-            uri,
+            proxyUri,
             headers: {'Content-Type': 'application/json'},
             body: body,
           )
@@ -180,8 +178,33 @@ Return ONLY JSON with this schema:
           rawMaterials: rawMaterials,
         );
       }
-      if (res.statusCode == 400 || res.statusCode == 401 || res.statusCode == 403) {
-        break;
+    } else {
+      for (final model in _models) {
+        final uri = Uri.parse(
+          'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent',
+        );
+        final res = await http
+            .post(
+              uri,
+              headers: {
+                'Content-Type': 'application/json',
+                'x-goog-api-key': cleanKey,
+              },
+              body: body,
+            )
+            .timeout(const Duration(seconds: 45));
+        lastRes = res;
+        if (res.statusCode == 200) {
+          return _parseGeminiResponse(
+            res.body,
+            setExactMode: setExactMode,
+            products: products,
+            rawMaterials: rawMaterials,
+          );
+        }
+        if (res.statusCode == 400 || res.statusCode == 401 || res.statusCode == 403) {
+          break;
+        }
       }
     }
 
@@ -211,7 +234,12 @@ Return ONLY JSON with this schema:
     }
     final content = candidates.first['content'] as Map<String, dynamic>? ?? {};
     final parts = content['parts'] as List<dynamic>? ?? const [];
-    final text = parts.isNotEmpty ? (parts.first['text']?.toString() ?? '') : '';
+    final text = parts
+        .whereType<Map>()
+        .where((p) => p['thought'] != true && p['text'] != null)
+        .map((p) => p['text'].toString())
+        .join('\n')
+        .trim();
     final cleaned = _stripJsonFences(text);
     final jsonMap = jsonDecode(cleaned) as Map<String, dynamic>;
 

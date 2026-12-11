@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 import 'api_service.dart';
+import 'auth_service.dart';
 import 'offline_sync_service.dart';
 
 class AuditLogEntry {
@@ -100,20 +101,38 @@ class AuditService extends ChangeNotifier {
     return '${ApiService.firebaseUrl}$prefix/audit_logs.json';
   }
 
+  static String _cloudAuditEntryUrl(String entryId) {
+    final prefix = ApiService.dbPrefix;
+    final cleanId = ApiService.sanitizeKey(entryId.replaceAll('-', '_'));
+    return '${ApiService.firebaseUrl}$prefix/audit_logs/${cleanId.isEmpty ? DateTime.now().millisecondsSinceEpoch : cleanId}.json';
+  }
+
   Future<void> init() async {
     if (_initialized) return;
     try {
       final res = await http.get(Uri.parse(_cloudAuditUrl)).timeout(const Duration(seconds: 4));
       if (res.statusCode == 200 && res.body.isNotEmpty && res.body != 'null') {
         final decoded = jsonDecode(res.body);
-        if (decoded is List && decoded.isNotEmpty) {
-          _entries.clear();
+        final loaded = <AuditLogEntry>[];
+        if (decoded is List) {
           for (final item in decoded) {
             if (item is Map) {
-              _entries.add(AuditLogEntry.fromJson(Map<String, dynamic>.from(item)));
+              loaded.add(AuditLogEntry.fromJson(Map<String, dynamic>.from(item)));
             }
           }
-          await _offline.saveCache(_cacheKey, decoded);
+        } else if (decoded is Map) {
+          for (final item in decoded.values) {
+            if (item is Map) {
+              loaded.add(AuditLogEntry.fromJson(Map<String, dynamic>.from(item)));
+            }
+          }
+        }
+        if (loaded.isNotEmpty) {
+          loaded.sort((a, b) => b.timestamp.compareTo(a.timestamp));
+          _entries
+            ..clear()
+            ..addAll(loaded.take(300));
+          await _offline.saveCache(_cacheKey, _entries.map((e) => e.toJson()).toList());
         }
       }
     } catch (_) {}
@@ -164,7 +183,7 @@ class AuditService extends ChangeNotifier {
     if (_entries.length > 300) {
       _entries.removeRange(300, _entries.length);
     }
-    await _persist();
+    await _persistEntry(entry);
     notifyListeners();
   }
 
@@ -225,23 +244,32 @@ class AuditService extends ChangeNotifier {
     );
   }
 
-  Future<void> _persist() async {
+  Future<void> _persistEntry(AuditLogEntry entry) async {
     try {
       final list = _entries.map((e) => e.toJson()).toList();
       await _offline.saveCache(_cacheKey, list);
       await http
           .put(
-            Uri.parse(_cloudAuditUrl),
+            Uri.parse(_cloudAuditEntryUrl(entry.id)),
             headers: {'Content-Type': 'application/json'},
-            body: jsonEncode(list),
+            body: jsonEncode(entry.toJson()),
           )
           .timeout(const Duration(seconds: 4));
     } catch (_) {}
   }
 
   Future<void> clearLogs() async {
+    final auth = AuthService();
+    if (!auth.isAuthenticated || auth.currentUser.role != UserRole.superAdmin) {
+      return;
+    }
     _entries.clear();
-    await _persist();
+    try {
+      await _offline.saveCache(_cacheKey, const []);
+      await http
+          .delete(Uri.parse(_cloudAuditUrl))
+          .timeout(const Duration(seconds: 4));
+    } catch (_) {}
     notifyListeners();
   }
 }

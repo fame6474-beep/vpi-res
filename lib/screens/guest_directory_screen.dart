@@ -284,7 +284,7 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
     );
   }
 
-  void _showAddGuestDialog() {
+  Future<void> _showAddGuestDialog() async {
     final nameCtrl = TextEditingController();
     final phoneCtrl = TextEditingController();
     final emailCtrl = TextEditingController();
@@ -294,8 +294,9 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
     String vipTier = 'Standard';
     String idProofType = 'Aadhaar Card';
 
-    showDialog(
-      context: context,
+    try {
+      await showDialog(
+        context: context,
       builder: (ctx) {
         return StatefulBuilder(
           builder: (context, setDialogState) {
@@ -307,7 +308,7 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
                   Container(
                     padding: const EdgeInsets.all(8),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF2563EB).withOpacity(0.08),
+                      color: const Color(0xFF2563EB).withValues(alpha: 0.08),
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: const Icon(Icons.person_add, color: Color(0xFF2563EB), size: 20),
@@ -461,6 +462,14 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
         );
       },
     );
+    } finally {
+      nameCtrl.dispose();
+      phoneCtrl.dispose();
+      emailCtrl.dispose();
+      cityCtrl.dispose();
+      idProofCtrl.dispose();
+      notesCtrl.dispose();
+    }
   }
 
   String _resolveFileUrl(String url) {
@@ -550,21 +559,20 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
           guestId: guest.id,
           guestName: guest.name,
         );
+        if (!mounted) return;
         setState(() {
           final idx = _guests.indexWhere((g) => g.id == guest.id);
           if (idx != -1) {
             _guests[idx] = _guests[idx].copyWith(photoUrl: photoUrl);
           }
         });
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Profile photo captured & updated for ${guest.name}!'),
-              backgroundColor: AppTheme.cleanGreen,
-              duration: const Duration(seconds: 2),
-            ),
-          );
-        }
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Profile photo captured & updated for ${guest.name}!'),
+            backgroundColor: AppTheme.cleanGreen,
+            duration: const Duration(seconds: 2),
+          ),
+        );
       },
       onUpload: () async {
         final file = await FilePicker.pickFile(
@@ -579,42 +587,40 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
           guestId: guest.id,
           guestName: guest.name,
         );
+        if (!mounted) return;
         setState(() {
           final idx = _guests.indexWhere((g) => g.id == guest.id);
           if (idx != -1) {
             _guests[idx] = _guests[idx].copyWith(photoUrl: photoUrl);
           }
         });
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Profile photo updated for ${guest.name}!'),
-              backgroundColor: AppTheme.cleanGreen,
-              duration: const Duration(seconds: 2),
-            ),
-          );
-        }
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Profile photo updated for ${guest.name}!'),
+            backgroundColor: AppTheme.cleanGreen,
+            duration: const Duration(seconds: 2),
+          ),
+        );
       },
     );
   }
 
   Future<void> _handleRemoveGuestPhoto(GuestProfile guest) async {
     await _api.updateGuestPhoto(guest.id, '');
+    if (!mounted) return;
     setState(() {
       final idx = _guests.indexWhere((g) => g.id == guest.id);
       if (idx != -1) {
         _guests[idx] = _guests[idx].copyWith(photoUrl: '');
       }
     });
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Profile photo removed for ${guest.name}.'),
-          backgroundColor: const Color(0xFF64748B),
-          duration: const Duration(seconds: 2),
-        ),
-      );
-    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Profile photo removed for ${guest.name}.'),
+        backgroundColor: const Color(0xFF64748B),
+        duration: const Duration(seconds: 2),
+      ),
+    );
   }
 
   List<Reservation> _reservationsForGuest(GuestProfile guest) {
@@ -1034,7 +1040,7 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
                         Container(
                           padding: const EdgeInsets.all(16),
                           decoration: BoxDecoration(
-                            color: Colors.amber.shade50.withOpacity(0.5),
+                            color: Colors.amber.shade50.withValues(alpha: 0.5),
                             borderRadius: BorderRadius.circular(12),
                             border: Border.all(color: Colors.amber.shade200),
                           ),
@@ -1653,7 +1659,7 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
                     width: 36,
                     height: 36,
                     decoration: BoxDecoration(
-                      color: const Color(0xFF2563EB).withOpacity(0.08),
+                      color: const Color(0xFF2563EB).withValues(alpha: 0.08),
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: const Icon(Icons.people_alt, color: Color(0xFF2563EB), size: 20),
@@ -2122,7 +2128,7 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
         width: width,
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
-          color: isSelected ? color.withOpacity(0.08) : Colors.white,
+          color: isSelected ? color.withValues(alpha: 0.08) : Colors.white,
           borderRadius: BorderRadius.circular(16),
           border: Border.all(color: isSelected ? color : const Color(0x4DC3C6D7), width: isSelected ? 2 : 1),
         ),

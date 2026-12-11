@@ -32,60 +32,66 @@ class _BookingPortalScreenState extends State<BookingPortalScreen> {
 
   List<RoomCatalogItem> get _rooms => _config.roomCatalog;
 
-  void _showBookingDialog(RoomCatalogItem room) {
+  Future<void> _showBookingDialog(RoomCatalogItem room) async {
     final nameController = TextEditingController();
     final phoneController = TextEditingController();
     final gstText = '${_config.gstPercent.toStringAsFixed(_config.gstPercent % 1 == 0 ? 0 : 1)}%';
 
-    showDialog(
-      context: context,
-      builder: (context) {
-        return AlertDialog(
-          backgroundColor: AppTheme.surface,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: Text('Book ${room.name}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: AppTheme.textPrimary)),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Tariff: ₹${room.price.toInt()} / night ${_config.gstInclusive ? "(Incl. $gstText GST)" : "+ $gstText GST"}',
-                style: const TextStyle(fontSize: 12, color: AppTheme.primary, fontWeight: FontWeight.bold),
+    try {
+      await showDialog(
+        context: context,
+        builder: (context) {
+          return AlertDialog(
+            backgroundColor: AppTheme.surface,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            title: Text('Book ${room.name}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: AppTheme.textPrimary)),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Tariff: ₹${room.price.toInt()} / night ${_config.gstInclusive ? "(Incl. $gstText GST)" : "+ $gstText GST"}',
+                  style: const TextStyle(fontSize: 12, color: AppTheme.primary, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: nameController,
+                  decoration: const InputDecoration(labelText: 'Guest Full Name'),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: phoneController,
+                  decoration: const InputDecoration(labelText: 'Mobile Phone (+91)'),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Cancel', style: TextStyle(color: AppTheme.textMuted)),
               ),
-              const SizedBox(height: 14),
-              TextField(
-                controller: nameController,
-                decoration: const InputDecoration(labelText: 'Guest Full Name'),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: phoneController,
-                decoration: const InputDecoration(labelText: 'Mobile Phone (+91)'),
+              ElevatedButton(
+                onPressed: () {
+                  final guestName = nameController.text.isEmpty ? "Guest" : nameController.text;
+                  Navigator.pop(context);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text('Reservation confirmed for $guestName!'),
+                      backgroundColor: AppTheme.primaryContainer,
+                    ),
+                  );
+                },
+                style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primaryContainer, foregroundColor: Colors.white, elevation: 0),
+                child: const Text('Confirm Booking'),
               ),
             ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Cancel', style: TextStyle(color: AppTheme.textMuted)),
-            ),
-            ElevatedButton(
-              onPressed: () {
-                Navigator.pop(context);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text('Reservation confirmed for ${nameController.text.isEmpty ? "Guest" : nameController.text}!'),
-                    backgroundColor: AppTheme.primaryContainer,
-                  ),
-                );
-              },
-              style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primaryContainer, foregroundColor: Colors.white, elevation: 0),
-              child: const Text('Confirm Booking'),
-            ),
-          ],
-        );
-      },
-    );
+          );
+        },
+      );
+    } finally {
+      nameController.dispose();
+      phoneController.dispose();
+    }
   }
 
   @override
@@ -239,7 +245,7 @@ class _BookingPortalScreenState extends State<BookingPortalScreen> {
                                     child: Container(
                                       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
                                       decoration: BoxDecoration(
-                                        color: Colors.white.withOpacity(0.92),
+                                        color: Colors.white.withValues(alpha: 0.92),
                                         borderRadius: BorderRadius.circular(20),
                                       ),
                                       child: const Text('Featured Suite', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: AppTheme.textPrimary)),

@@ -169,7 +169,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.detached || state == AppLifecycleState.hidden) {
+    if (state == AppLifecycleState.detached) {
       _auth.onWindowCloseWithoutLogout();
     }
   }
@@ -436,7 +436,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
                                               Container(
                                                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                                                 decoration: BoxDecoration(
-                                                  color: methodColor.withOpacity(0.12),
+                                                  color: methodColor.withValues(alpha: 0.12),
                                                   borderRadius: BorderRadius.circular(4),
                                                 ),
                                                 child: Text(
@@ -1209,7 +1209,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
                         decoration: BoxDecoration(
                           color: (_offline.pendingCount > 0
                               ? Colors.amber.shade100
-                              : AppTheme.secondaryContainer.withOpacity(0.55)),
+                              : AppTheme.secondaryContainer.withValues(alpha: 0.55)),
                           borderRadius: BorderRadius.circular(20),
                           border: _offline.pendingCount > 0
                               ? Border.all(color: Colors.amber.shade400, width: 1)
@@ -1459,7 +1459,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                 decoration: BoxDecoration(
-                  color: AppTheme.surfaceLow.withOpacity(0.75),
+                  color: AppTheme.surfaceLow.withValues(alpha: 0.75),
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: Row(
@@ -1500,7 +1500,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
                               Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
                                 decoration: BoxDecoration(
-                                  color: AppTheme.primaryContainer.withOpacity(0.12),
+                                  color: AppTheme.primaryContainer.withValues(alpha: 0.12),
                                   borderRadius: BorderRadius.circular(4),
                                 ),
                                 child: Text(
@@ -1524,6 +1524,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
                 onTap: () async {
                   setState(() => _showUserDropdown = false);
                   await _auth.logout();
+                  if (!mounted) return;
                   setState(() {
                     _selectedIndex = 10;
                   });
@@ -1534,7 +1535,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
                   decoration: BoxDecoration(
                     color: AppTheme.errorRedLight,
                     borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: AppTheme.errorRed.withOpacity(0.3)),
+                    border: Border.all(color: AppTheme.errorRed.withValues(alpha: 0.3)),
                   ),
                   child: const Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,

@@ -155,7 +155,7 @@ class _DocumentPreviewDialogState extends State<DocumentPreviewDialog> {
                   Container(
                     padding: const EdgeInsets.all(6),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF0284C7).withOpacity(0.2),
+                      color: const Color(0xFF0284C7).withValues(alpha: 0.2),
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: const Icon(Icons.badge_outlined, size: 20, color: Color(0xFF38BDF8)),

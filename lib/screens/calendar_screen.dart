@@ -556,7 +556,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
                                             decoration: BoxDecoration(
                                               color: color,
                                               borderRadius: BorderRadius.circular(8),
-                                              boxShadow: [BoxShadow(color: color.withOpacity(0.25), blurRadius: 4, offset: const Offset(0, 2))],
+                                              boxShadow: [BoxShadow(color: color.withValues(alpha: 0.25), blurRadius: 4, offset: const Offset(0, 2))],
                                             ),
                                             alignment: Alignment.centerLeft,
                                             child: Text(

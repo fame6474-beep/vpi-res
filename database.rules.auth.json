@@ -1,0 +1,70 @@
+{
+  "rules": {
+    ".read": "auth != null",
+    ".write": false,
+    "passwords": {
+      ".read": false,
+      ".write": false
+    },
+    "settings": {
+      ".read": "auth != null",
+      ".write": "auth != null && (auth.token.role === 'superadmin' || auth.token.role === 'admin')"
+    },
+    "staff": {
+      ".read": "auth != null",
+      ".write": "auth != null && (auth.token.role === 'superadmin' || auth.token.role === 'admin')"
+    },
+    "pos_store_profile": {
+      ".read": "auth != null",
+      ".write": "auth != null && (auth.token.role === 'superadmin' || auth.token.role === 'admin')"
+    },
+    "audit_logs": {
+      ".read": "auth != null",
+      "$logId": {
+        ".write": "auth != null && !data.exists() && newData.exists()"
+      }
+    },
+    "reservations": {
+      ".read": "auth != null",
+      ".write": "auth != null"
+    },
+    "rooms": {
+      ".read": "auth != null",
+      ".write": "auth != null"
+    },
+    "guests": {
+      ".read": "auth != null",
+      ".write": "auth != null"
+    },
+    "pos_orders": {
+      ".read": "auth != null",
+      ".write": "auth != null"
+    },
+    "pos_kots": {
+      ".read": "auth != null",
+      ".write": "auth != null"
+    },
+    "test_env_integrated": {
+      ".read": "auth != null",
+      ".write": "auth != null",
+      "passwords": {
+        ".read": false,
+        ".write": false
+      },
+      "settings": {
+        ".write": "auth != null && (auth.token.role === 'superadmin' || auth.token.role === 'admin')"
+      },
+      "staff": {
+        ".write": "auth != null && (auth.token.role === 'superadmin' || auth.token.role === 'admin')"
+      },
+      "pos_store_profile": {
+        ".write": "auth != null && (auth.token.role === 'superadmin' || auth.token.role === 'admin')"
+      },
+      "audit_logs": {
+        "$logId": {
+          ".write": "auth != null && !data.exists() && newData.exists()"
+        }
+      }
+    }
+  }
+}

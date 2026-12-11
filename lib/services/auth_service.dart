@@ -323,6 +323,15 @@ class AuthService extends ChangeNotifier {
   bool _managerGuestDirectoryApproved = true;
   bool _managerFrontDeskApproved = true;
 
+  // Global Hotel PMS module switches (Admin ON/OFF)
+  bool _moduleCalendarEnabled = true;
+  bool _moduleFrontDeskEnabled = true;
+  bool _moduleGuestDirectoryEnabled = true;
+  bool _moduleHousekeepingEnabled = true;
+  bool _moduleReportsFinanceEnabled = true;
+  bool _moduleOtaConnectionsEnabled = true;
+  bool _moduleBookingPortalEnabled = true;
+
   bool get managerDashboardApproved => _managerDashboardApproved;
   bool get managerReportsApproved => _managerReportsApproved;
   bool get managerPriceEditApproved => _managerPriceEditApproved;
@@ -391,35 +400,109 @@ class AuthService extends ChangeNotifier {
     if (changed) notifyListeners();
   }
 
+  void updateModuleToggles({
+    required bool calendarEnabled,
+    required bool frontDeskEnabled,
+    required bool guestDirectoryEnabled,
+    required bool housekeepingEnabled,
+    required bool reportsFinanceEnabled,
+    required bool otaConnectionsEnabled,
+    required bool bookingPortalEnabled,
+  }) {
+    bool changed = false;
+    if (_moduleCalendarEnabled != calendarEnabled) {
+      _moduleCalendarEnabled = calendarEnabled;
+      changed = true;
+    }
+    if (_moduleFrontDeskEnabled != frontDeskEnabled) {
+      _moduleFrontDeskEnabled = frontDeskEnabled;
+      changed = true;
+    }
+    if (_moduleGuestDirectoryEnabled != guestDirectoryEnabled) {
+      _moduleGuestDirectoryEnabled = guestDirectoryEnabled;
+      changed = true;
+    }
+    if (_moduleHousekeepingEnabled != housekeepingEnabled) {
+      _moduleHousekeepingEnabled = housekeepingEnabled;
+      changed = true;
+    }
+    if (_moduleReportsFinanceEnabled != reportsFinanceEnabled) {
+      _moduleReportsFinanceEnabled = reportsFinanceEnabled;
+      changed = true;
+    }
+    if (_moduleOtaConnectionsEnabled != otaConnectionsEnabled) {
+      _moduleOtaConnectionsEnabled = otaConnectionsEnabled;
+      changed = true;
+    }
+    if (_moduleBookingPortalEnabled != bookingPortalEnabled) {
+      _moduleBookingPortalEnabled = bookingPortalEnabled;
+      changed = true;
+    }
+    if (changed) notifyListeners();
+  }
+
+  static bool _isPmsModuleEnabled(int routeIndex) {
+    switch (routeIndex) {
+      case 1:
+        return _instance._moduleCalendarEnabled;
+      case 2:
+        return _instance._moduleFrontDeskEnabled;
+      case 3:
+        return _instance._moduleGuestDirectoryEnabled;
+      case 4:
+        return _instance._moduleHousekeepingEnabled;
+      case 5:
+        return _instance._moduleReportsFinanceEnabled;
+      case 6:
+        return _instance._moduleOtaConnectionsEnabled;
+      case 9:
+        return _instance._moduleBookingPortalEnabled;
+      default:
+        return true;
+    }
+  }
+
   /// Route indices:
   /// 0: Dashboard, 1: Calendar, 2: Front Desk, 3: Guest Directory,
   /// 4: Housekeeping, 5: Reports & Finance, 6: OTA Connections,
   /// 7: Security & Audit Logs, 8: Staff & Passwords, 9: Guest Booking Portal,
   /// 10: Login, 11: Hotel Setup & Settings
   static int getDefaultRouteForRole(UserRole role) {
+    final allowed = getAllowedRoutesForRole(role);
+    int preferred;
     switch (role) {
       case UserRole.superAdmin:
-        return 12; // Super Admin Master Console
+        preferred = 12; // Super Admin Master Console
+        break;
       case UserRole.frontDesk:
       case UserRole.cleaningStaff:
-        return 2; // Front Desk & Housekeeping Operations
+        preferred = 2; // Front Desk & Housekeeping Operations
+        break;
       case UserRole.manager:
-        return _instance._managerDashboardApproved ? 0 : 1;
+        preferred = _instance._managerDashboardApproved ? 0 : 1;
+        break;
       case UserRole.managerAdmin:
-        return 0;
+        preferred = 0;
+        break;
       default:
-        return 2;
+        preferred = 2;
+        break;
     }
+    if (allowed.contains(preferred)) return preferred;
+    return allowed.isNotEmpty ? allowed.first : 0;
   }
 
   static List<int> getAllowedRoutesForRole(UserRole role) {
+    List<int> base;
     switch (role) {
       case UserRole.superAdmin:
-        return [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12];
+        base = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12];
+        break;
       case UserRole.managerAdmin:
-        return [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11];
+        base = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11];
+        break;
       case UserRole.manager:
-        final routes = <int>[1]; // Calendar is always accessible
+        final routes = <int>[1]; // Calendar is always preferred first for manager
         if (_instance._managerDashboardApproved) routes.add(0);
         if (_instance._managerFrontDeskApproved) routes.add(2);
         if (_instance._managerGuestDirectoryApproved) routes.add(3);
@@ -428,13 +511,17 @@ class AuthService extends ChangeNotifier {
         if (_instance._managerOtaSyncApproved) routes.add(6);
         if (_instance._managerStaffManagementApproved) routes.add(8);
         if (_instance._managerSettingsEditApproved) routes.add(11);
-        return routes;
+        base = routes;
+        break;
       case UserRole.frontDesk:
       case UserRole.cleaningStaff:
       default:
         // Reception & Housekeeping combined: Dashboard, Calendar, Front Desk, Guest Directory, Housekeeping Hub
-        return [0, 1, 2, 3, 4];
+        base = [0, 1, 2, 3, 4];
+        break;
     }
+    final filtered = base.where(_isPmsModuleEnabled).toList();
+    return filtered.isEmpty ? [0] : filtered;
   }
 
   final Set<String> _lockedAccounts = {};
@@ -803,10 +890,21 @@ class AuthService extends ChangeNotifier {
         if (displayName != null && displayName.trim().isNotEmpty) 'name': displayName.trim(),
       });
 
-      if (res['success'] == true && res['user'] is Map<String, dynamic>) {
+      if (res['success'] != true) {
+        return {
+          'success': false,
+          'error': res['error']?.toString() ?? 'Password update failed on server.',
+        };
+      }
+      if (res['user'] is Map<String, dynamic>) {
         _currentUser = _mapStaffJsonToProfile(res['user'] as Map<String, dynamic>);
       }
-    } catch (_) {}
+    } catch (e) {
+      return {
+        'success': false,
+        'error': 'Failed to update password: $e',
+      };
+    }
 
     _offlinePasswords[key] = sec.hashSecret(newPassword);
     await _offline.saveCache('custom_passwords', _offlinePasswords);
@@ -838,6 +936,20 @@ class AuthService extends ChangeNotifier {
 
     _ensureDefaultPasswordsHashed();
     final key = _normalizeKey(loginId);
+    if (key == 'superadmin' && _currentUser.role != UserRole.superAdmin) {
+      return {
+        'success': false,
+        'error': 'Only Super Admin can change the Super Admin password.',
+      };
+    }
+    if ((key == 'admin1' || key == 'admin2') &&
+        _currentUser.role != UserRole.superAdmin &&
+        _currentUser.role != UserRole.managerAdmin) {
+      return {
+        'success': false,
+        'error': 'Only Admin or Super Admin can change Admin passwords.',
+      };
+    }
     _offlinePasswords[key] = sec.hashSecret(newPassword.trim());
     await _offline.saveCache('custom_passwords', _offlinePasswords);
 

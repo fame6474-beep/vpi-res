@@ -381,7 +381,7 @@ class _HousekeepingScreenState extends State<HousekeepingScreen> {
         width: width,
         padding: const EdgeInsets.all(18),
         decoration: BoxDecoration(
-          color: isSelected ? color.withOpacity(0.08) : AppTheme.surface,
+          color: isSelected ? color.withValues(alpha: 0.08) : AppTheme.surface,
           borderRadius: BorderRadius.circular(14),
           border: Border.all(color: isSelected ? color : AppTheme.border, width: isSelected ? 1.5 : 1),
         ),

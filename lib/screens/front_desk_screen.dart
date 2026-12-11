@@ -163,7 +163,7 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
     }
   }
 
-  void _showMandatoryKycCheckInDialog(Reservation res) {
+  Future<void> _showMandatoryKycCheckInDialog(Reservation res) async {
     String idType = res.idScanType ?? 'Aadhaar Card';
     final idNumberCtrl = TextEditingController(text: res.idProofNumber ?? '');
     String? localScanUrl = res.idScanUrl;
@@ -173,8 +173,9 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
     String? validationError;
     bool submitting = false;
 
-    showDialog(
-      context: context,
+    try {
+      await showDialog(
+        context: context,
       barrierDismissible: false,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
@@ -563,6 +564,9 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
         ),
       ),
     );
+    } finally {
+      idNumberCtrl.dispose();
+    }
   }
 
   Future<void> _executeCheckIn(
@@ -598,6 +602,7 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
       photoUrl: effectivePhoto,
     );
 
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text('${res.guestName} verified with $idScanType ($idProofNumber) & checked into Room ${res.roomNumber}!'),
@@ -619,21 +624,20 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
           reservationId: res.id,
           guestName: res.guestName,
         );
+        if (!mounted) return;
         setState(() {
           final idx = _reservations.indexWhere((r) => r.id == res.id);
           if (idx != -1) {
             _reservations[idx] = _reservations[idx].copyWith(photoUrl: photoUrl);
           }
         });
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text('Client photo captured & updated for ${res.guestName}!'),
               backgroundColor: AppTheme.cleanGreen,
               duration: const Duration(seconds: 2),
             ),
           );
-        }
       },
       onUpload: () async {
         final file = await FilePicker.pickFile(
@@ -648,42 +652,40 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
           reservationId: res.id,
           guestName: res.guestName,
         );
+        if (!mounted) return;
         setState(() {
           final idx = _reservations.indexWhere((r) => r.id == res.id);
           if (idx != -1) {
             _reservations[idx] = _reservations[idx].copyWith(photoUrl: photoUrl);
           }
         });
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text('Client photo updated for ${res.guestName}!'),
               backgroundColor: AppTheme.cleanGreen,
               duration: const Duration(seconds: 2),
             ),
           );
-        }
       },
     );
   }
 
   Future<void> _handleRemovePhoto(Reservation res) async {
     await _api.updateReservationPhoto(res.id, '', guestName: res.guestName);
+    if (!mounted) return;
     setState(() {
       final idx = _reservations.indexWhere((r) => r.id == res.id);
       if (idx != -1) {
         _reservations[idx] = _reservations[idx].copyWith(photoUrl: '');
       }
     });
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Client photo removed for ${res.guestName}.'),
-          backgroundColor: const Color(0xFF64748B),
-          duration: const Duration(seconds: 2),
-        ),
-      );
-    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Client photo removed for ${res.guestName}.'),
+        backgroundColor: const Color(0xFF64748B),
+        duration: const Duration(seconds: 2),
+      ),
+    );
   }
 
   Widget _presetChip(
@@ -714,7 +716,7 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
     );
   }
 
-  void _showCheckOutDialog(Reservation res) {
+  Future<void> _showCheckOutDialog(Reservation res) async {
     final List<Map<String, dynamic>> addedCharges = res.extraCharges
         .map((c) => Map<String, dynamic>.from(c)
           ..['desc'] = (c['description'] ?? c['desc'] ?? 'Room / POS Charge').toString()
@@ -743,9 +745,10 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
         ? NumberFormat.currency(locale: 'en_IN', symbol: '₹', decimalDigits: 0).format(v)
         : NumberFormat.currency(locale: 'en_IN', symbol: '₹', decimalDigits: 2).format(v);
 
-    showDialog(
-      context: context,
-      builder: (ctx) {
+    try {
+      await showDialog(
+        context: context,
+        builder: (ctx) {
         return StatefulBuilder(
           builder: (context, setDialogState) {
             final total = res.totalAmount + extraCharges;
@@ -1031,8 +1034,9 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
                       extraCharges: finalChargesList,
                       checkoutNotes: dueNow > 0.01 ? 'Collected ${fmtMoney(dueNow)} via $collectMethod at Check-Out' : null,
                     );
+                    if (!ctx.mounted) return;
                     if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
+                      ScaffoldMessenger.of(ctx).showSnackBar(
                         SnackBar(
                           content: Text('${res.guestName} checked out! Room ${res.roomNumber} marked Dirty • ${dueNow > 0.01 ? 'Collected ${fmtMoney(dueNow)} ($collectMethod)' : 'Total settled: ${fmtMoney(total)}'}'),
                           backgroundColor: AppTheme.primaryContainer,
@@ -1060,6 +1064,10 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
         );
       },
     );
+    } finally {
+      descController.dispose();
+      amountController.dispose();
+    }
   }
 
   Future<void> _showCancelConfirmationDialog(Reservation res) async {
@@ -1552,7 +1560,7 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
               decoration: BoxDecoration(
-                color: active ? AppTheme.primary.withOpacity(0.1) : AppTheme.surfaceContainer,
+                color: active ? AppTheme.primary.withValues(alpha: 0.1) : AppTheme.surfaceContainer,
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Text(
@@ -1778,7 +1786,7 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
                                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
                                 decoration: BoxDecoration(
                                   color: (isPaid && !res.hasUnpaidExtras)
-                                      ? AppTheme.secondaryContainer.withOpacity(0.65)
+                                      ? AppTheme.secondaryContainer.withValues(alpha: 0.65)
                                       : AppTheme.dirtyAmberLight,
                                   borderRadius: BorderRadius.circular(20),
                                 ),
@@ -1863,7 +1871,7 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
                 ],
               ),
               const SizedBox(height: 12),
-              Divider(height: 1, color: AppTheme.border.withOpacity(0.6)),
+              Divider(height: 1, color: AppTheme.border.withValues(alpha: 0.6)),
               const SizedBox(height: 10),
 
               // Bottom Tier: Responsive Full-Width Actions Bar
@@ -2090,7 +2098,7 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
                             decoration: BoxDecoration(
-                              color: isPaid ? AppTheme.secondaryContainer.withOpacity(0.65) : AppTheme.dirtyAmberLight,
+                              color: isPaid ? AppTheme.secondaryContainer.withValues(alpha: 0.65) : AppTheme.dirtyAmberLight,
                               borderRadius: BorderRadius.circular(20),
                             ),
                             child: Row(
@@ -2408,7 +2416,7 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
                               Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                                 decoration: BoxDecoration(
-                                  color: isPaid ? AppTheme.secondaryContainer.withOpacity(0.65) : AppTheme.dirtyAmberLight,
+                                  color: isPaid ? AppTheme.secondaryContainer.withValues(alpha: 0.65) : AppTheme.dirtyAmberLight,
                                   borderRadius: BorderRadius.circular(12),
                                 ),
                                 child: Row(

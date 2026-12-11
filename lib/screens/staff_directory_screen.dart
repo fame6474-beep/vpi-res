@@ -93,7 +93,7 @@ class _StaffDirectoryScreenState extends State<StaffDirectoryScreen> {
     }
   }
 
-  void _openUserDialog({Map<String, dynamic>? existing}) {
+  Future<void> _openUserDialog({Map<String, dynamic>? existing}) async {
     final isEdit = existing != null;
     final loginIdCtrl = TextEditingController(text: existing?['loginId']?.toString() ?? '');
     final nameCtrl = TextEditingController(text: existing?['name']?.toString() ?? '');
@@ -109,8 +109,9 @@ class _StaffDirectoryScreenState extends State<StaffDirectoryScreen> {
     bool saving = false;
     String? errorMsg;
 
-    showDialog(
-      context: context,
+    try {
+      await showDialog(
+        context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) => AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -298,6 +299,13 @@ class _StaffDirectoryScreenState extends State<StaffDirectoryScreen> {
         ),
       ),
     );
+    } finally {
+      loginIdCtrl.dispose();
+      nameCtrl.dispose();
+      emailCtrl.dispose();
+      phoneCtrl.dispose();
+      passwordCtrl.dispose();
+    }
   }
 
   Future<void> _deleteUser(Map<String, dynamic> staff) async {
@@ -346,7 +354,7 @@ class _StaffDirectoryScreenState extends State<StaffDirectoryScreen> {
     }
   }
 
-  void _openChangePasswordDialog(Map<String, dynamic> staff) {
+  Future<void> _openChangePasswordDialog(Map<String, dynamic> staff) async {
     final newPwCtrl = TextEditingController();
     final confirmPwCtrl = TextEditingController();
     bool showPw = false;
@@ -355,8 +363,9 @@ class _StaffDirectoryScreenState extends State<StaffDirectoryScreen> {
     final staffName = (staff['name'] ?? staff['loginId'] ?? 'Staff').toString();
     final staffLoginId = (staff['loginId'] ?? '').toString();
 
-    showDialog(
-      context: context,
+    try {
+      await showDialog(
+        context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) => AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -365,7 +374,7 @@ class _StaffDirectoryScreenState extends State<StaffDirectoryScreen> {
               Container(
                 padding: const EdgeInsets.all(8),
                 decoration: BoxDecoration(
-                  color: AppTheme.primary.withOpacity(0.1),
+                  color: AppTheme.primary.withValues(alpha: 0.1),
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: const Icon(Icons.lock_reset, color: AppTheme.primary, size: 20),
@@ -395,7 +404,7 @@ class _StaffDirectoryScreenState extends State<StaffDirectoryScreen> {
                     decoration: BoxDecoration(
                       color: AppTheme.errorRedLight,
                       borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: AppTheme.errorRed.withOpacity(0.3)),
+                      border: Border.all(color: AppTheme.errorRed.withValues(alpha: 0.3)),
                     ),
                     child: Text(errorMsg!, style: const TextStyle(fontSize: 11.5, color: AppTheme.errorRed, fontWeight: FontWeight.w600)),
                   ),
@@ -517,6 +526,10 @@ class _StaffDirectoryScreenState extends State<StaffDirectoryScreen> {
         ),
       ),
     );
+    } finally {
+      newPwCtrl.dispose();
+      confirmPwCtrl.dispose();
+    }
   }
 
   @override
@@ -912,16 +925,17 @@ class _StaffDirectoryScreenState extends State<StaffDirectoryScreen> {
     );
   }
 
-  void _openPosStaffDialog(BuildContext context, POSStore store,
-      {pos_models.AppUser? existing}) {
+  Future<void> _openPosStaffDialog(BuildContext context, POSStore store,
+      {pos_models.AppUser? existing}) async {
     final nameCtrl = TextEditingController(text: existing?.name ?? '');
     final emailCtrl = TextEditingController(text: existing?.email ?? '');
     final pinCtrl = TextEditingController();
     pos_models.UserRole role = existing?.role ?? pos_models.UserRole.bartender;
     String? errMsg;
 
-    showDialog(
-      context: context,
+    try {
+      await showDialog(
+        context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDlg) => AlertDialog(
           title: Text(existing == null ? 'Add POS Staff' : 'Edit POS Staff / Reset Password'),
@@ -1011,5 +1025,10 @@ class _StaffDirectoryScreenState extends State<StaffDirectoryScreen> {
         ),
       ),
     );
+    } finally {
+      nameCtrl.dispose();
+      emailCtrl.dispose();
+      pinCtrl.dispose();
+    }
   }
 }

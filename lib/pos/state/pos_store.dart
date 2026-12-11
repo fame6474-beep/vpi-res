@@ -265,16 +265,27 @@ class POSStore extends ChangeNotifier {
 
   String get activeTable => _activeTable;
 
-  List<String> get currentCategories =>
-      activeSection == 'bar' ? barCategories : restaurantCategories;
+  List<String> get currentCategories {
+    final base = activeSection == 'bar' ? barCategories : restaurantCategories;
+    return base
+        .where((c) => c == 'All' || storeProfile.isCategoryEnabled(activeSection, c))
+        .toList();
+  }
 
-  String get selectedCategory =>
-      activeSection == 'bar' ? _selectedBarCategory : _selectedRestaurantCategory;
+  String get selectedCategory {
+    final cat = activeSection == 'bar'
+        ? _selectedBarCategory
+        : _selectedRestaurantCategory;
+    return storeProfile.isCategoryEnabled(activeSection, cat) ? cat : 'All';
+  }
 
   // Products filtered by Section (Bar vs Restaurant), Category, Search, & Dietary
   List<Product> get products {
     var list = _products
-        .where((p) => p.isAvailable && p.section == activeSection)
+        .where((p) =>
+            p.isAvailable &&
+            p.section == activeSection &&
+            storeProfile.isCategoryEnabled(p.section, p.category))
         .toList();
 
     final cat = selectedCategory;
@@ -445,7 +456,9 @@ class POSStore extends ChangeNotifier {
       }
     }
     final rawSum = barRaw + restRaw;
-    final totalTax = _r2((order.cgst + order.sgst) * netRatio);
+    final gstTotal = _r2((order.cgst + order.sgst) * netRatio);
+    final liqTotal = _r2(order.liquorTax * netRatio);
+    final totalTax = _r2(gstTotal + liqTotal);
     if (rawSum <= 0) {
       return order.section == 'bar'
           ? (
@@ -464,9 +477,10 @@ class POSStore extends ChangeNotifier {
     final barShare = _r2(netOrderTotal * (barRaw / rawSum));
     final restShare = _r2(netOrderTotal - barShare);
     final taxableSum = barTaxableRaw + restRaw;
-    final double barTax = (taxableSum > 0 && totalTax > 0)
-        ? _r2(totalTax * (barTaxableRaw / taxableSum))
-        : (restRaw <= 0 ? totalTax : 0.0);
+    final double barGst = (taxableSum > 0 && gstTotal > 0)
+        ? _r2(gstTotal * (barTaxableRaw / taxableSum))
+        : (restRaw <= 0 ? gstTotal : 0.0);
+    final double barTax = _r2(barGst + liqTotal);
     final double kitchenTax = _r2((totalTax - barTax).clamp(0.0, totalTax));
     return (
       barTotal: barShare,
@@ -495,12 +509,13 @@ class POSStore extends ChangeNotifier {
     final clampedFoodOnly = foodOnlyDiscount.clamp(0.0, foodGross).clamp(0.0, clampedDisc);
     final proratedDisc = (clampedDisc - clampedFoodOnly).clamp(0.0, clampedDisc);
     final netTotal = _r2((subtotal - clampedDisc).clamp(0.0, double.infinity));
-    final foodShare = subtotal <= 0 ? 0.0 : (foodGross / subtotal);
-    final alcShare = subtotal <= 0 ? 0.0 : (alcGross / subtotal);
+    final remFood = (foodGross - clampedFoodOnly).clamp(0.0, subtotal);
+    final remSubtotal = remFood + alcGross;
+    final foodShare = remSubtotal <= 0 ? 0.0 : (remFood / remSubtotal);
+    final alcShare = remSubtotal <= 0 ? 0.0 : (alcGross / remSubtotal);
     final halfGstFrac = (storeProfile.foodGstPercent / 100.0) / 2.0;
     final gstBase = _r2(
-        (foodGross - clampedFoodOnly - (proratedDisc * foodShare))
-            .clamp(0.0, subtotal));
+        (remFood - (proratedDisc * foodShare)).clamp(0.0, subtotal));
     final alcBase =
         _r2((alcGross - (proratedDisc * alcShare)).clamp(0.0, subtotal));
     final cgst = _r2(gstBase * halfGstFrac);
@@ -598,6 +613,7 @@ class POSStore extends ChangeNotifier {
 
   // Daily Ledger metrics matching the Hotel Varkala Park accounts sheet
   DailySettlementSheet get dailySettlement {
+    final now = DateTime.now();
     double imfl = 0.0;
     double food = 0.0;
     double soda = 0.0;
@@ -607,14 +623,28 @@ class POSStore extends ChangeNotifier {
 
     for (final o in _orders) {
       if (o.isCancelled || o.isOpen) continue;
-      final netRatio = o.total > 0
-          ? ((o.total - o.refundedAmount).clamp(0.0, o.total) / o.total)
-          : 1.0;
+      if (o.createdAt.year != now.year ||
+          o.createdAt.month != now.month ||
+          o.createdAt.day != now.day) {
+        continue;
+      }
+      final double netOrderTotal =
+          (o.total - o.refundedAmount).clamp(0.0, o.total);
+      final double netRatio = o.total > 0 ? (netOrderTotal / o.total) : 1.0;
+      final double rawItemSum = o.items.fold(
+        0.0,
+        (s, i) =>
+            s +
+            (((i['price'] as num?)?.toDouble() ?? 0.0) *
+                ((i['quantity'] as num?)?.toInt() ?? 1)),
+      );
+      final double itemScale =
+          rawItemSum > 0 ? (netOrderTotal / rawItemSum) : 0.0;
       for (final item in o.items) {
         final double itemTotal =
             (((item['price'] as num?)?.toDouble() ?? 0.0) *
                 ((item['quantity'] as num?)?.toInt() ?? 1)) *
-                netRatio;
+                itemScale;
         final String name = (item['name'] ?? '').toString().toLowerCase();
         final String type = (item['type'] ?? '').toString();
 
@@ -1092,6 +1122,21 @@ class POSStore extends ChangeNotifier {
           : (physicalRestaurantTables.isNotEmpty
               ? physicalRestaurantTables.first
               : 'Table D1');
+    }
+    if (!storeProfile.tableServiceEnabled && orderType == PosOrderType.table) {
+      if (storeProfile.roomChargeEnabled) {
+        orderType = PosOrderType.room;
+        _activeTable = 'Room Service';
+      } else if (storeProfile.takeawayEnabled) {
+        orderType = PosOrderType.takeaway;
+        _activeTable = 'Takeaway Counter';
+      }
+    }
+    if (!storeProfile.isCategoryEnabled('bar', _selectedBarCategory)) {
+      _selectedBarCategory = 'All';
+    }
+    if (!storeProfile.isCategoryEnabled('restaurant', _selectedRestaurantCategory)) {
+      _selectedRestaurantCategory = 'All';
     }
     if (!storeProfile.discountsEnabled) {
       appliedCoupon = null;
@@ -1599,6 +1644,8 @@ class POSStore extends ChangeNotifier {
   }
 
   String? lastLoginBlockReason;
+  int _failedPinAttempts = 0;
+  DateTime? _pinLockoutUntil;
 
   String? _checkPosAccessForUser(AppUser user) {
     if (!storeProfile.kitchenBillingEnabled &&
@@ -1627,20 +1674,40 @@ class POSStore extends ChangeNotifier {
     bool Function(UserRole role)? allowedRoleCheck,
   }) async {
     lastLoginBlockReason = null;
+    if (_pinLockoutUntil != null && DateTime.now().isBefore(_pinLockoutUntil!)) {
+      final secs =
+          _pinLockoutUntil!.difference(DateTime.now()).inSeconds.clamp(1, 60);
+      lastLoginBlockReason =
+          'Too many failed PIN attempts. Wait ${secs}s before retrying.';
+      notifyListeners();
+      return false;
+    }
     final sec = SecurityService();
     final match =
         staffAccounts.where((u) => sec.verifySecret(pin, u.pin)).toList();
     if (match.isEmpty) {
+      _failedPinAttempts += 1;
+      if (_failedPinAttempts >= 5) {
+        _pinLockoutUntil = DateTime.now().add(const Duration(seconds: 60));
+        _failedPinAttempts = 0;
+        lastLoginBlockReason =
+            'Too many failed PIN attempts. Locked for 60 seconds.';
+      } else {
+        lastLoginBlockReason =
+            'Wrong PIN (${5 - _failedPinAttempts} attempt(s) left before 60s cooldown).';
+      }
       _auditPosEvent(
         'POS_PIN_FAILED',
         'POS PIN Pad',
         'Invalid 4-digit PIN entered.',
         category: 'SECURITY',
       );
-      lastLoginBlockReason = 'Wrong PIN. Enter a valid 4-digit PIN.';
       notifyListeners();
       return false;
     }
+
+    _failedPinAttempts = 0;
+    _pinLockoutUntil = null;
 
     final block = _checkPosAccessForUser(match.first);
     if (block != null) {
@@ -1676,16 +1743,16 @@ class POSStore extends ChangeNotifier {
       try {
         final fbUser = await firebase.signInWithEmail(email, password);
         if (fbUser != null) {
+          final targetEmail = (fbUser.email ?? email).trim().toLowerCase();
+          final staffMatch = staffAccounts
+              .where((u) => u.email.trim().toLowerCase() == targetEmail)
+              .firstOrNull;
           currentUser = AppUser(
-            id: fbUser.uid,
-            name: fbUser.displayName ?? email.split('@').first,
+            id: staffMatch?.id ?? fbUser.uid,
+            name: staffMatch?.name ?? (fbUser.displayName ?? email.split('@').first),
             email: fbUser.email ?? email,
-            role: email.contains('admin')
-                ? UserRole.admin
-                : email.contains('manager')
-                    ? UserRole.manager
-                    : UserRole.bartender,
-            pin: '0000',
+            role: staffMatch?.role ?? UserRole.waiter,
+            pin: staffMatch?.pin ?? '',
           );
           navIndex = 0;
           await offlineSync.saveCurrentUser(currentUser);
@@ -1731,6 +1798,14 @@ class POSStore extends ChangeNotifier {
     }
     if (product.section == 'bar' && !storeProfile.barBillingEnabled) {
       lastStockWarning = 'Bar Drinks Billing is turned OFF by Admin.';
+      return false;
+    }
+    if (!product.isAvailable) {
+      lastStockWarning = '${product.name} is turned OFF by Admin.';
+      return false;
+    }
+    if (!storeProfile.isCategoryEnabled(product.section, product.category)) {
+      lastStockWarning = '${product.category} category is turned OFF by Admin.';
       return false;
     }
     if (product.isOutOfStock) {
@@ -1893,6 +1968,21 @@ class POSStore extends ChangeNotifier {
   }
 
   String? applyCouponCode(String code) {
+    if (!storeProfile.tableServiceEnabled && orderType == PosOrderType.table) {
+      if (storeProfile.roomChargeEnabled) {
+        orderType = PosOrderType.room;
+        _activeTable = 'Room Service';
+      } else if (storeProfile.takeawayEnabled) {
+        orderType = PosOrderType.takeaway;
+        _activeTable = 'Takeaway Counter';
+      }
+    }
+    if (!storeProfile.isCategoryEnabled('bar', _selectedBarCategory)) {
+      _selectedBarCategory = 'All';
+    }
+    if (!storeProfile.isCategoryEnabled('restaurant', _selectedRestaurantCategory)) {
+      _selectedRestaurantCategory = 'All';
+    }
     if (!storeProfile.discountsEnabled) {
       return 'Discounts & promo codes are turned OFF by Admin.';
     }
@@ -2171,6 +2261,27 @@ class POSStore extends ChangeNotifier {
       syncedToFirebase: firebase.isConnected,
     );
 
+    if (!keepOpen && paymentMethod == 'Room Charge') {
+      if (order.roomNumber.trim().isEmpty) {
+        lastSyncError = 'Please select a checked-in Room before posting a Room Charge.';
+        notifyListeners();
+        return null;
+      }
+      final folioPosted = await ApiService().postPosChargeToRoom(
+        roomNumber: order.roomNumber,
+        orderId: order.id,
+        section: order.section,
+        amount: order.total,
+        summary: '${order.items.fold<int>(0, (s, i) => s + ((i['quantity'] as num?)?.toInt() ?? 1))} item(s) • ${_formatTargetLabel(order.tableNumber)}',
+      );
+      if (!folioPosted) {
+        lastSyncError =
+            'Could not post Room Charge to Room ${order.roomNumber} (check guest is checked in).';
+        notifyListeners();
+        return null;
+      }
+    }
+
     if (firebase.isConnected) {
       try {
         await firebase.syncCheckout(
@@ -2220,19 +2331,6 @@ class POSStore extends ChangeNotifier {
     if (!keepOpen && appliedCoupon != null) {
       appliedCoupon!.usedCount += 1;
       await offlineSync.saveCoupons(_coupons);
-    }
-
-    // Integrated Hotel Room Charge posting -> appends Bar/Restaurant charge directly to Room Folio
-    if (!keepOpen &&
-        paymentMethod == 'Room Charge' &&
-        order.roomNumber.trim().isNotEmpty) {
-      await ApiService().postPosChargeToRoom(
-        roomNumber: order.roomNumber,
-        orderId: order.id,
-        section: order.section,
-        amount: order.total,
-        summary: '${order.items.fold<int>(0, (s, i) => s + ((i['quantity'] as num?)?.toInt() ?? 1))} item(s) • ${_formatTargetLabel(order.tableNumber)}',
-      );
     }
 
     _cart.clear();
@@ -2315,6 +2413,27 @@ class POSStore extends ChangeNotifier {
       syncedToFirebase: firebase.isConnected,
     );
 
+    if (paymentMethod == 'Room Charge') {
+      if (settled.roomNumber.trim().isEmpty) {
+        lastSyncError = 'Please select a checked-in Room before posting a Room Charge.';
+        notifyListeners();
+        return null;
+      }
+      final folioPosted = await ApiService().postPosChargeToRoom(
+        roomNumber: settled.roomNumber,
+        orderId: settled.id,
+        section: settled.section,
+        amount: settled.total,
+        summary: '${settled.items.fold<int>(0, (s, i) => s + ((i['quantity'] as num?)?.toInt() ?? 1))} item(s) • ${_formatTargetLabel(settled.tableNumber)}',
+      );
+      if (!folioPosted) {
+        lastSyncError =
+            'Could not post Room Charge to Room ${settled.roomNumber} (check guest is checked in).';
+        notifyListeners();
+        return null;
+      }
+    }
+
     if (firebase.isConnected) {
       try {
         await firebase.syncCheckout(
@@ -2333,15 +2452,6 @@ class POSStore extends ChangeNotifier {
     await offlineSync.saveOrder(settled);
     await historyApi.upsertOrder(settled);
     await ApiService().upsertPosOrder(settled.toMap());
-    if (paymentMethod == 'Room Charge' && settled.roomNumber.trim().isNotEmpty) {
-      await ApiService().postPosChargeToRoom(
-        roomNumber: settled.roomNumber,
-        orderId: settled.id,
-        section: settled.section,
-        amount: settled.total,
-        summary: '${settled.items.fold<int>(0, (s, i) => s + ((i['quantity'] as num?)?.toInt() ?? 1))} item(s) • ${_formatTargetLabel(settled.tableNumber)}',
-      );
-    }
     if (settled.guestPhone.isNotEmpty) {
       final gIdx = _customers.indexWhere((c) => c.phone == settled.guestPhone);
       if (gIdx >= 0) {
@@ -2494,6 +2604,14 @@ class POSStore extends ChangeNotifier {
     String orderId, {
     String reason = '',
   }) async {
+    if (!storeProfile.refundsEnabled) {
+      addNotification(
+        'Refunds & Cancellations OFF',
+        'Admin has disabled bill cancellations in Feature Controls.',
+        'alert',
+      );
+      return null;
+    }
     if (currentUser != null && !currentUser!.role.canSettleBills) {
       _auditPosEvent(
         'SECURITY_UNAUTHORIZED_ATTEMPT',
@@ -2562,8 +2680,9 @@ class POSStore extends ChangeNotifier {
         final p = _products[pIdx];
         final qty = (item['quantity'] as num?)?.toInt() ?? 1;
         final ded = (item['deductionPerUnit'] as num?)?.toInt() ?? p.deductionPerUnit;
+        final restoredStock = p.stockLeft + (qty * ded);
         _products[pIdx] = p.copyWith(
-          stockLeft: (p.stockLeft + (qty * ded)).clamp(0, p.maxStock),
+          stockLeft: restoredStock < 0 ? 0 : restoredStock,
           totalSoldUnits: (p.totalSoldUnits - qty).clamp(0, 999999),
         );
         _applyBomStockDelta(_products, p, qty);
@@ -2635,6 +2754,16 @@ class POSStore extends ChangeNotifier {
     await offlineSync.saveOrder(updated);
     await historyApi.upsertOrder(updated);
     await ApiService().upsertPosOrder(updated.toMap());
+    if (updated.paymentMethod == 'Room Charge' ||
+        updated.roomNumber.trim().isNotEmpty) {
+      final newNetAmount =
+          _r2((updated.total - updated.refundedAmount).clamp(0.0, updated.total));
+      await ApiService().adjustPosChargeOnRoom(
+        roomNumber: updated.roomNumber,
+        orderId: updated.id,
+        newNetAmount: newNetAmount,
+      );
+    }
     notifyListeners();
   }
 
@@ -2674,6 +2803,16 @@ class POSStore extends ChangeNotifier {
     await offlineSync.saveOrder(updated);
     await historyApi.upsertOrder(updated);
     await ApiService().upsertPosOrder(updated.toMap());
+    if (updated.paymentMethod == 'Room Charge' ||
+        updated.roomNumber.trim().isNotEmpty) {
+      final newNetAmount =
+          _r2((updated.total - updated.refundedAmount).clamp(0.0, updated.total));
+      await ApiService().adjustPosChargeOnRoom(
+        roomNumber: updated.roomNumber,
+        orderId: updated.id,
+        newNetAmount: newNetAmount,
+      );
+    }
 
     if (newPaymentMethod == 'Room Charge' &&
         updated.roomNumber.trim().isNotEmpty) {
@@ -2706,11 +2845,19 @@ class POSStore extends ChangeNotifier {
     required double amount,
     required String reason,
   }) async {
-    if (currentUser != null && !currentUser!.role.canSettleBills) {
+    if (!storeProfile.refundsEnabled) {
+      addNotification(
+        'Refunds & Cancellations OFF',
+        'Admin has disabled refunds in Feature Controls.',
+        'alert',
+      );
+      return null;
+    }
+    if (currentUser == null || !currentUser!.role.canSettleBills) {
       _auditPosEvent(
         'SECURITY_UNAUTHORIZED_ATTEMPT',
         'Refund • $orderId',
-        'Blocked unauthorized refund attempt by ${currentUser!.role.label}.',
+        'Blocked unauthorized refund attempt by ${currentUser?.role.label ?? 'Unauthenticated'}.',
         category: 'SECURITY',
       );
       return null;
@@ -2741,6 +2888,16 @@ class POSStore extends ChangeNotifier {
     await offlineSync.saveOrder(updated);
     await historyApi.upsertOrder(updated);
     await ApiService().upsertPosOrder(updated.toMap());
+    if (updated.paymentMethod == 'Room Charge' ||
+        updated.roomNumber.trim().isNotEmpty) {
+      final newNetAmount =
+          _r2((updated.total - updated.refundedAmount).clamp(0.0, updated.total));
+      await ApiService().adjustPosChargeOnRoom(
+        roomNumber: updated.roomNumber,
+        orderId: updated.id,
+        newNetAmount: newNetAmount,
+      );
+    }
 
     addNotification(
       'Refund Issued: ${updated.id}',
@@ -2759,19 +2916,31 @@ class POSStore extends ChangeNotifier {
   }
 
   Future<void> deleteBill(String orderId) async {
-    if (currentUser != null && !currentUser!.role.canCancelOrders && !_hasPosAdminAuthority) {
+    if (currentUser == null ||
+        (!currentUser!.role.canCancelOrders && !_hasPosAdminAuthority)) {
       _auditPosEvent(
         'SECURITY_UNAUTHORIZED_ATTEMPT',
         'Delete Bill • $orderId',
-        'Blocked unauthorized bill deletion attempt by ${currentUser!.role.label}.',
+        'Blocked unauthorized bill deletion attempt by ${currentUser?.role.label ?? 'Unauthenticated'}.',
         category: 'SECURITY',
       );
       return;
     }
+    final targetIdx = _orders.indexWhere((o) => o.id == orderId);
+    final targetOrder = targetIdx >= 0 ? _orders[targetIdx] : null;
     _orders.removeWhere((o) => o.id == orderId);
     final orphanedKots = _kots.where((k) => k.orderId == orderId).toList();
     _kots.removeWhere((k) => k.orderId == orderId);
     notifyListeners();
+
+    if (targetOrder != null &&
+        (targetOrder.paymentMethod == 'Room Charge' ||
+            targetOrder.roomNumber.trim().isNotEmpty)) {
+      await ApiService().removePosChargeFromRoom(
+        roomNumber: targetOrder.roomNumber,
+        orderId: targetOrder.id,
+      );
+    }
 
     await offlineSync.deleteOrder(orderId);
     await historyApi.deleteOrder(orderId);
@@ -3440,6 +3609,7 @@ class POSStore extends ChangeNotifier {
     _products.insert(0, product);
     await offlineSync.saveProducts(_products);
     notifyListeners();
+    onSnapshotCommit?.call();
   }
 
   Future<void> updateProduct(Product product) async {
@@ -3448,6 +3618,7 @@ class POSStore extends ChangeNotifier {
       _products[idx] = product;
       await offlineSync.saveProducts(_products);
       notifyListeners();
+      onSnapshotCommit?.call();
     }
   }
 
@@ -3455,6 +3626,48 @@ class POSStore extends ChangeNotifier {
     _products.removeWhere((p) => p.id == productId);
     await offlineSync.saveProducts(_products);
     notifyListeners();
+    onSnapshotCommit?.call();
+  }
+
+  Future<void> toggleCategoryEnabled(
+      String section, String category, bool enabled) async {
+    if (!_hasPosAdminAuthority || category == 'All') return;
+    final key = '$section:$category';
+    final next = List<String>.from(storeProfile.disabledCategories);
+    if (enabled) {
+      next.remove(key);
+    } else if (!next.contains(key)) {
+      next.add(key);
+    }
+    await updateStoreProfile(storeProfile.copyWith(disabledCategories: next));
+    _auditPosEvent(
+      'POS_CATEGORY_TOGGLED',
+      '$section • $category',
+      'Category $category turned ${enabled ? 'ON' : 'OFF'} by ${currentUser?.name ?? 'Admin'}.',
+      category: 'SECURITY',
+    );
+  }
+
+  Future<void> setSectionDishesEnabled(String section, bool enabled) async {
+    if (!_hasPosAdminAuthority) return;
+    int changed = 0;
+    for (int i = 0; i < _products.length; i++) {
+      if (_products[i].section == section && _products[i].isAvailable != enabled) {
+        _products[i] = _products[i].copyWith(isAvailable: enabled);
+        changed++;
+      }
+    }
+    if (changed > 0) {
+      await offlineSync.saveProducts(_products);
+      _auditPosEvent(
+        'POS_MENU_BULK_TOGGLED',
+        '${section.toUpperCase()} Dishes',
+        'Turned $changed $section items ${enabled ? 'ON' : 'OFF'}.',
+        category: 'SECURITY',
+      );
+      notifyListeners();
+      onSnapshotCommit?.call();
+    }
   }
 
   Future<void> addTable(String section, String name) async {

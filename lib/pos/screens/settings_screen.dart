@@ -5,6 +5,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 import '../../services/security_service.dart';
 import '../models/models.dart';
 import '../state/pos_store.dart';
+import '../widgets/admin_feature_control_panel.dart';
 import '../widgets/receipt_dialog.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -76,15 +77,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
     super.dispose();
   }
 
-  void _openAddEditStaffDialog(BuildContext context, POSStore store,
-      {AppUser? existing}) {
+  Future<void> _openAddEditStaffDialog(BuildContext context, POSStore store,
+      {AppUser? existing}) async {
     final nameCtrl = TextEditingController(text: existing?.name ?? '');
     final emailCtrl = TextEditingController(text: existing?.email ?? '');
     final pinCtrl = TextEditingController();
     UserRole role = existing?.role ?? UserRole.cashier;
 
-    showDialog(
-      context: context,
+    try {
+      await showDialog(
+        context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDlg) => AlertDialog(
           title: Text(existing == null ? 'Add Staff Account' : 'Edit Staff / Reset Password'),
@@ -175,15 +177,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       ),
     );
+    } finally {
+      nameCtrl.dispose();
+      emailCtrl.dispose();
+      pinCtrl.dispose();
+    }
   }
 
-  void _openTablesCategoriesDialog(BuildContext context, POSStore store) {
+  Future<void> _openTablesCategoriesDialog(BuildContext context, POSStore store) async {
     final tableCtrl = TextEditingController();
     final catCtrl = TextEditingController();
     String sec = 'bar';
 
-    showDialog(
-      context: context,
+    try {
+      await showDialog(
+        context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDlg) {
           final currentTables =
@@ -289,6 +297,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
         },
       ),
     );
+    } finally {
+      tableCtrl.dispose();
+      catCtrl.dispose();
+    }
   }
 
   @override
@@ -640,133 +652,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const SizedBox(height: 18),
 
           if (store.currentUser?.role == UserRole.admin) ...[
-            Card(
-              color: Colors.white,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(16),
-                side: const BorderSide(color: Color(0xFF86EFAC), width: 1.5),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        const Icon(Icons.admin_panel_settings,
-                            color: Color(0xFF15803D), size: 22),
-                        const SizedBox(width: 8),
-                        const Expanded(
-                          child: Text(
-                            'Admin-Only: Turn Kitchen, Bar & POS Modules On / Off',
-                            style: TextStyle(
-                              fontSize: 19,
-                              fontWeight: FontWeight.w800,
-                              color: Color(0xFF111827),
-                            ),
-                          ),
-                        ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 10, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFDCFCE7),
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: const Text(
-                            'ADMIN ONLY',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w800,
-                              color: Color(0xFF166534),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    const Text(
-                      'Disable Kitchen billing, Bar billing, Room Charge, Takeaway, KDS, Discounts, or Happy Hour across POS counters.',
-                      style: TextStyle(fontSize: 13.5, color: Color(0xFF475569)),
-                    ),
-                    const Divider(height: 18),
-                    ...[
-                      (
-                        'Kitchen / Restaurant Food Billing',
-                        'Allow Food Menu ordering & kitchen bills',
-                        store.storeProfile.kitchenBillingEnabled,
-                        (bool v) => store.storeProfile
-                            .copyWith(kitchenBillingEnabled: v),
-                      ),
-                      (
-                        'Bar Drinks & Liquor Billing',
-                        'Allow Bar counter drinks & peg billing',
-                        store.storeProfile.barBillingEnabled,
-                        (bool v) =>
-                            store.storeProfile.copyWith(barBillingEnabled: v),
-                      ),
-                      (
-                        'Room Folio Charge ("Room Charge")',
-                        'Allow posting POS bills to Hotel Room Folios',
-                        store.storeProfile.roomChargeEnabled,
-                        (bool v) =>
-                            store.storeProfile.copyWith(roomChargeEnabled: v),
-                      ),
-                      (
-                        'Takeaway Counter Ordering',
-                        'Allow walk-in / phone Takeaway orders',
-                        store.storeProfile.takeawayEnabled,
-                        (bool v) =>
-                            store.storeProfile.copyWith(takeawayEnabled: v),
-                      ),
-                      (
-                        'Kitchen & Bar Display Screen (KDS)',
-                        'Show Orders (KDS/BDS) screen and digital KOT routing',
-                        store.storeProfile.kdsEnabled,
-                        (bool v) => store.storeProfile.copyWith(kdsEnabled: v),
-                      ),
-                      (
-                        'Discounts, Promo Codes & 100% Comps',
-                        'Allow coupons and manual % / ₹ discounts',
-                        store.storeProfile.discountsEnabled,
-                        (bool v) =>
-                            store.storeProfile.copyWith(discountsEnabled: v),
-                      ),
-                      (
-                        'Manual Happy Hour Button in Bar POS',
-                        'Allow bartenders to toggle Happy Hour manually',
-                        store.storeProfile.happyHourOverrideEnabled,
-                        (bool v) => store.storeProfile
-                            .copyWith(happyHourOverrideEnabled: v),
-                      ),
-                    ].map((row) {
-                      return SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(row.$1,
-                            style: const TextStyle(
-                                fontWeight: FontWeight.w700, fontSize: 15)),
-                        subtitle: Text(row.$2,
-                            style: const TextStyle(
-                                fontSize: 13, color: Color(0xFF64748B))),
-                        value: row.$3,
-                        onChanged: (next) async {
-                          await store.updateStoreProfile(row.$4(next));
-                          if (!context.mounted) return;
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                  '${row.$1} ${next ? 'ENABLED' : 'TURNED OFF'}'),
-                              backgroundColor: next
-                                  ? const Color(0xFF15803D)
-                                  : const Color(0xFFC62828),
-                            ),
-                          );
-                        },
-                      );
-                    }),
-                  ],
-                ),
-              ),
+            const SizedBox(
+              height: 580,
+              child: AdminFeatureControlPanel(),
             ),
             const SizedBox(height: 18),
           ],

@@ -193,7 +193,8 @@ class PosMainLayout extends StatelessWidget {
                                     : const Color(0xFFB45309),
                               ),
                             ),
-                            if (store.currentUser?.role.canViewStock == true)
+                            if (store.currentUser?.role.canViewStock == true &&
+                                store.storeProfile.inventoryEnabled)
                               TextButton.icon(
                                 onPressed: () {
                                   Navigator.pop(ctx);
@@ -457,7 +458,7 @@ class PosMainLayout extends StatelessWidget {
               label: Text('POS Paused'),
             ),
           ),
-        if (user.role.canSettleBills)
+        if (user.role.canSettleBills && profile.billingHistoryEnabled)
           (
             key: 'bills',
             page: const BillingScreen(),
@@ -490,7 +491,7 @@ class PosMainLayout extends StatelessWidget {
             label: const Text('Orders'),
           ),
         ),
-      if (user.role.canViewStock)
+      if (user.role.canViewStock && profile.inventoryEnabled)
         (
           key: 'stock',
           page: const InventoryScreen(),
@@ -500,7 +501,7 @@ class PosMainLayout extends StatelessWidget {
             label: Text('Stock'),
           ),
         ),
-      if (user.role.canTakeOrders)
+      if (user.role.canTakeOrders && profile.reservationsCrmEnabled)
         (
           key: 'tables',
           page: const CrmTablesScreen(),
@@ -510,7 +511,7 @@ class PosMainLayout extends StatelessWidget {
             label: Text('Tables & Guests'),
           ),
         ),
-      if (user.role.canViewAnalytics)
+      if (user.role.canViewAnalytics && profile.posReportsEnabled)
         (
           key: 'reports',
           page: const ReportsScreen(),
@@ -723,7 +724,7 @@ class PosMainLayout extends StatelessWidget {
           ],
         ),
         actions: [
-        if (user.role.canSettleBills)
+        if (user.role.canSettleBills && store.storeProfile.cashDrawerEnabled)
           Padding(
             padding: const EdgeInsets.only(right: 6),
             child: OutlinedButton.icon(

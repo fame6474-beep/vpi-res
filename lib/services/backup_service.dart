@@ -207,14 +207,18 @@ class BackupService {
     final payload = Map<String, dynamic>.from(rawPayload);
 
     final expectedChecksum = snapshot['integrityChecksum']?.toString();
-    if (expectedChecksum != null && expectedChecksum.isNotEmpty) {
-      final recomputed = SecurityService().sha256Digest(jsonEncode(payload));
-      if (!SecurityService().constantTimeEquals(recomputed, expectedChecksum)) {
-        return {
-          'success': false,
-          'error': 'Backup integrity verification failed (SHA-256 checksum mismatch). File rejected.',
-        };
-      }
+    if (expectedChecksum == null || expectedChecksum.trim().isEmpty) {
+      return {
+        'success': false,
+        'error': 'Backup integrity checksum is missing. File rejected.',
+      };
+    }
+    final recomputed = SecurityService().sha256Digest(jsonEncode(payload));
+    if (!SecurityService().constantTimeEquals(recomputed, expectedChecksum)) {
+      return {
+        'success': false,
+        'error': 'Backup integrity verification failed (SHA-256 checksum mismatch). File rejected.',
+      };
     }
 
     final offline = OfflineSyncService();
@@ -266,6 +270,12 @@ class BackupService {
           ..addAll((pmsMap['guests'] as List)
               .whereType<Map>()
               .map((e) => GuestProfile.fromJson(Map<String, dynamic>.from(e))));
+      }
+      if (pmsMap['reservations'] is List || pmsMap['guests'] is List) {
+        await ApiService().syncRestoredReservationsAndGuests(
+          ApiService.fallbackReservations,
+          ApiService.fallbackGuests,
+        );
       }
       if (pmsMap['staffDirectory'] is List) {
         await offline.saveCache('staff_directory', pmsMap['staffDirectory']);

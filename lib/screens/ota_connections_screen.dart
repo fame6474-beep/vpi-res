@@ -157,7 +157,7 @@ class _OtaConnectionsScreenState extends State<OtaConnectionsScreen> {
     );
   }
 
-  void _openChannelDialog({OtaChannel? existing}) {
+  Future<void> _openChannelDialog({OtaChannel? existing}) async {
     final nameCtrl = TextEditingController(text: existing?.name ?? '');
     final codeCtrl = TextEditingController(text: existing?.code ?? '');
     final commCtrl = TextEditingController(
@@ -183,8 +183,9 @@ class _OtaConnectionsScreenState extends State<OtaConnectionsScreen> {
     String? errorMsg;
     bool needsSignIn = false;
 
-    showDialog(
-      context: context,
+    try {
+      await showDialog(
+        context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) => AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -719,6 +720,19 @@ class _OtaConnectionsScreenState extends State<OtaConnectionsScreen> {
         ),
       ),
     );
+    } finally {
+      nameCtrl.dispose();
+      codeCtrl.dispose();
+      commCtrl.dispose();
+      markupCtrl.dispose();
+      hotelIdCtrl.dispose();
+      clientIdCtrl.dispose();
+      clientSecretCtrl.dispose();
+      apiKeyCtrl.dispose();
+      endpointCtrl.dispose();
+      webhookSecretCtrl.dispose();
+      icalImportCtrl.dispose();
+    }
   }
 
   @override

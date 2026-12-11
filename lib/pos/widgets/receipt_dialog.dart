@@ -23,9 +23,11 @@ class ReceiptPreviewDialog extends StatefulWidget {
     BillOrder order,
   ) async {
     final reasonCtrl = TextEditingController();
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
+    bool? confirmed;
+    try {
+      confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
         title: Row(
           children: [
             const Icon(Icons.cancel_outlined, color: Color(0xFFC62828), size: 24),
@@ -98,19 +100,22 @@ class ReceiptPreviewDialog extends StatefulWidget {
       ),
     );
 
-    if (confirmed == true) {
-      await store.cancelBill(order.id, reason: reasonCtrl.text.trim());
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Bill ${order.id} marked as CANCELLED (retained in history).'),
-            backgroundColor: const Color(0xFFB45309),
-          ),
-        );
+      if (confirmed == true) {
+        await store.cancelBill(order.id, reason: reasonCtrl.text.trim());
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Bill ${order.id} marked as CANCELLED (retained in history).'),
+              backgroundColor: const Color(0xFFB45309),
+            ),
+          );
+        }
+        return true;
       }
-      return true;
+      return false;
+    } finally {
+      reasonCtrl.dispose();
     }
-    return false;
   }
 
   @override
@@ -307,45 +312,50 @@ class _ReceiptPreviewDialogState extends State<ReceiptPreviewDialog> {
                                           onPressed: () async {
                                             final reasonCtrl =
                                                 TextEditingController();
-                                            final confirm =
-                                                await showDialog<String>(
-                                              context: context,
-                                              builder: (dCtx) => AlertDialog(
-                                                title: Text('Void $name?'),
-                                                content: TextField(
-                                                  controller: reasonCtrl,
-                                                  decoration:
-                                                      const InputDecoration(
-                                                    labelText:
-                                                        'Void Reason (Required)',
-                                                    hintText:
-                                                        'e.g. Guest changed mind, Wrong punch',
+                                            final String? confirm;
+                                            try {
+                                              confirm =
+                                                  await showDialog<String>(
+                                                context: context,
+                                                builder: (dCtx) => AlertDialog(
+                                                  title: Text('Void $name?'),
+                                                  content: TextField(
+                                                    controller: reasonCtrl,
+                                                    decoration:
+                                                        const InputDecoration(
+                                                      labelText:
+                                                          'Void Reason (Required)',
+                                                      hintText:
+                                                          'e.g. Guest changed mind, Wrong punch',
+                                                    ),
                                                   ),
+                                                  actions: [
+                                                    TextButton(
+                                                      onPressed: () =>
+                                                          Navigator.pop(dCtx),
+                                                      child: const Text('Cancel'),
+                                                    ),
+                                                    ElevatedButton(
+                                                      onPressed: () {
+                                                        if (reasonCtrl.text
+                                                            .trim()
+                                                            .isEmpty) {
+                                                          return;
+                                                        }
+                                                        Navigator.pop(
+                                                            dCtx,
+                                                            reasonCtrl.text
+                                                                .trim());
+                                                      },
+                                                      child: const Text(
+                                                          'Void & Send CANCEL Slip'),
+                                                    ),
+                                                  ],
                                                 ),
-                                                actions: [
-                                                  TextButton(
-                                                    onPressed: () =>
-                                                        Navigator.pop(dCtx),
-                                                    child: const Text('Cancel'),
-                                                  ),
-                                                  ElevatedButton(
-                                                    onPressed: () {
-                                                      if (reasonCtrl.text
-                                                          .trim()
-                                                          .isEmpty) {
-                                                        return;
-                                                      }
-                                                      Navigator.pop(
-                                                          dCtx,
-                                                          reasonCtrl.text
-                                                              .trim());
-                                                    },
-                                                    child: const Text(
-                                                        'Void & Send CANCEL Slip'),
-                                                  ),
-                                                ],
-                                              ),
-                                            );
+                                              );
+                                            } finally {
+                                              reasonCtrl.dispose();
+                                            }
                                             if (confirm == null) return;
                                             final wasLast =
                                                 liveOrder.items.length == 1;

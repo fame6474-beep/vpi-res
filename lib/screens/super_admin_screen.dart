@@ -93,54 +93,58 @@ class _SuperAdminConsoleScreenState extends State<SuperAdminConsoleScreen> with 
     }
   }
 
-  void _showPasswordOverrideDialog(String targetLoginId, String targetName) {
+  Future<void> _showPasswordOverrideDialog(String targetLoginId, String targetName) async {
     final pwCtrl = TextEditingController();
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Row(
-          children: [
-            const Icon(Icons.key_outlined, size: 20, color: AppTheme.primary),
-            const SizedBox(width: 8),
-            Text('Master Password Override: $targetName', style: const TextStyle(fontSize: 15)),
-          ],
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Super Admin privilege: Instantly set a new password for this administrator without requiring their current password.',
-              style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
-            ),
-            const SizedBox(height: 14),
-            TextField(
-              controller: pwCtrl,
-              decoration: const InputDecoration(
-                labelText: 'New Password',
-                hintText: 'Enter new password (min 4 chars)',
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          FilledButton(
-            onPressed: () {
-              final newPw = pwCtrl.text.trim();
-              if (newPw.length >= 4) {
-                _auth.superAdminOverridePassword(targetLoginId: targetLoginId, newPassword: newPw);
-                Navigator.pop(ctx);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('Password for $targetName ($targetLoginId) successfully overridden.')),
-                );
-              }
-            },
-            child: const Text('Apply Override'),
+    try {
+      await showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Row(
+            children: [
+              const Icon(Icons.key_outlined, size: 20, color: AppTheme.primary),
+              const SizedBox(width: 8),
+              Text('Master Password Override: $targetName', style: const TextStyle(fontSize: 15)),
+            ],
           ),
-        ],
-      ),
-    );
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Super Admin privilege: Instantly set a new password for this administrator without requiring their current password.',
+                style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+              ),
+              const SizedBox(height: 14),
+              TextField(
+                controller: pwCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'New Password',
+                  hintText: 'Enter new password (min 4 chars)',
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: () {
+                final newPw = pwCtrl.text.trim();
+                if (newPw.length >= 4) {
+                  _auth.superAdminOverridePassword(targetLoginId: targetLoginId, newPassword: newPw);
+                  Navigator.pop(ctx);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Password for $targetName ($targetLoginId) successfully overridden.')),
+                  );
+                }
+              },
+              child: const Text('Apply Override'),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      pwCtrl.dispose();
+    }
   }
 
   void _showActionPayloadDialog(AuditLogEntry log) {
@@ -298,7 +302,7 @@ class _SuperAdminConsoleScreenState extends State<SuperAdminConsoleScreen> with 
                 width: 48,
                 height: 48,
                 decoration: BoxDecoration(
-                  color: const Color(0xFF0284C7).withOpacity(0.2),
+                  color: const Color(0xFF0284C7).withValues(alpha: 0.2),
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(color: const Color(0xFF0284C7)),
                 ),

@@ -1192,20 +1192,22 @@ class _ReceiptInspectorPane extends StatelessWidget {
                       child: const Text('Fix Pay',
                           style: TextStyle(fontSize: 12.5)),
                     ),
-                    const SizedBox(width: 6),
-                    OutlinedButton(
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: const Color(0xFFB45309),
-                        side: const BorderSide(color: Color(0xFFB45309)),
-                        minimumSize: const Size(0, 40),
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                    if (store.storeProfile.refundsEnabled) ...[
+                      const SizedBox(width: 6),
+                      OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFFB45309),
+                          side: const BorderSide(color: Color(0xFFB45309)),
+                          minimumSize: const Size(0, 40),
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                        ),
+                        onPressed: () => _openRefundDialog(context, store),
+                        child: const Text('Refund',
+                            style: TextStyle(fontSize: 12.5)),
                       ),
-                      onPressed: () => _openRefundDialog(context, store),
-                      child: const Text('Refund',
-                          style: TextStyle(fontSize: 12.5)),
-                    ),
+                    ],
                   ],
-                  if (!order.isCancelled) ...[
+                  if (!order.isCancelled && store.storeProfile.refundsEnabled) ...[
                     const SizedBox(width: 6),
                     OutlinedButton.icon(
                       style: OutlinedButton.styleFrom(
@@ -1254,23 +1256,25 @@ class _ReceiptInspectorPane extends StatelessWidget {
           const SizedBox(height: 12),
           Row(
             children: [
-              IconButton(
-                tooltip: 'Email Receipt',
-                onPressed: () => PdfExportService.shareReceiptByEmail(
-                  order,
-                  profile: store.storeProfile,
+              if (store.storeProfile.receiptSharingEnabled) ...[
+                IconButton(
+                  tooltip: 'Email Receipt',
+                  onPressed: () => PdfExportService.shareReceiptByEmail(
+                    order,
+                    profile: store.storeProfile,
+                  ),
+                  icon: const Icon(Icons.email_outlined, size: 22),
                 ),
-                icon: const Icon(Icons.email_outlined, size: 22),
-              ),
-              IconButton(
-                tooltip: 'SMS Receipt',
-                onPressed: () => PdfExportService.shareReceiptBySms(
-                  order,
-                  profile: store.storeProfile,
+                IconButton(
+                  tooltip: 'SMS Receipt',
+                  onPressed: () => PdfExportService.shareReceiptBySms(
+                    order,
+                    profile: store.storeProfile,
+                  ),
+                  icon: const Icon(Icons.sms_outlined, size: 22),
                 ),
-                icon: const Icon(Icons.sms_outlined, size: 22),
-              ),
-              const SizedBox(width: 4),
+                const SizedBox(width: 4),
+              ],
               ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFFC62828),

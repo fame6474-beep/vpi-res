@@ -84,9 +84,9 @@ class _LoginScreenState extends State<LoginScreen> {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
                 decoration: BoxDecoration(
-                  color: AppTheme.primaryContainer.withOpacity(0.1),
+                  color: AppTheme.primaryContainer.withValues(alpha: 0.1),
                   borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: AppTheme.primaryContainer.withOpacity(0.25)),
+                  border: Border.all(color: AppTheme.primaryContainer.withValues(alpha: 0.25)),
                 ),
                 child: const Row(
                   mainAxisSize: MainAxisSize.min,
@@ -174,7 +174,7 @@ class _LoginScreenState extends State<LoginScreen> {
               decoration: BoxDecoration(
                 color: AppTheme.errorRedLight,
                 borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: AppTheme.errorRed.withOpacity(0.3)),
+                border: Border.all(color: AppTheme.errorRed.withValues(alpha: 0.3)),
               ),
               child: Text(_error!, style: const TextStyle(fontSize: 11.5, color: AppTheme.errorRed, fontWeight: FontWeight.w600)),
             ),
@@ -231,9 +231,12 @@ class _LoginScreenState extends State<LoginScreen> {
             children: [
               Icon(Icons.shield_outlined, size: 13, color: AppTheme.textSecondary),
               SizedBox(width: 5),
-              Text(
-                'Protected by Role-Based Access Control',
-                style: TextStyle(fontSize: 11, color: AppTheme.textSecondary, fontWeight: FontWeight.w500),
+              Flexible(
+                child: Text(
+                  'Protected by Role-Based Access Control',
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11, color: AppTheme.textSecondary, fontWeight: FontWeight.w500),
+                ),
               ),
             ],
           ),

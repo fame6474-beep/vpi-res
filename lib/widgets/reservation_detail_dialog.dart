@@ -535,7 +535,7 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
     widget.onRefresh();
   }
 
-  void _showAddAdditionalGuestDialog() {
+  Future<void> _showAddAdditionalGuestDialog() async {
     final nameCtrl = TextEditingController();
     final idNumCtrl = TextEditingController();
     String docType = 'Aadhaar Card';
@@ -546,8 +546,9 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
     bool uploadingFront = false;
     bool uploadingBack = false;
 
-    showDialog(
-      context: context,
+    try {
+      await showDialog(
+        context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -786,6 +787,10 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
         ),
       ),
     );
+    } finally {
+      nameCtrl.dispose();
+      idNumCtrl.dispose();
+    }
   }
 
   Future<void> _executeCheckIn() async {
@@ -922,17 +927,18 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
     final rateCtrl = TextEditingController(text: initialDailyRate.toStringAsFixed(0));
     bool collectNow = false;
 
-    // Check room conflicts across all active reservations
-    final targetRoom = _selectedRoomNumber.isNotEmpty ? _selectedRoomNumber : _res.roomNumber;
-    List<Reservation> allReservations = [];
     try {
-      allReservations = await _api.getReservations();
-    } catch (_) {}
+      // Check room conflicts across all active reservations
+      final targetRoom = _selectedRoomNumber.isNotEmpty ? _selectedRoomNumber : _res.roomNumber;
+      List<Reservation> allReservations = [];
+      try {
+        allReservations = await _api.getReservations();
+      } catch (_) {}
 
-    if (!mounted) return;
+      if (!mounted) return;
 
-    await showDialog(
-      context: context,
+      await showDialog(
+        context: context,
       builder: (ctx) {
         return StatefulBuilder(
           builder: (context, setDialogState) {
@@ -1297,6 +1303,9 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
         );
       },
     );
+    } finally {
+      rateCtrl.dispose();
+    }
   }
 
   Future<void> _performExtendStay({
@@ -1391,12 +1400,13 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
     final rateCtrl = TextEditingController(text: initialDailyRate.toStringAsFixed(0));
     bool checkOutNow = false;
 
-    final targetRoom = _selectedRoomNumber.isNotEmpty ? _selectedRoomNumber : _res.roomNumber;
+    try {
+      final targetRoom = _selectedRoomNumber.isNotEmpty ? _selectedRoomNumber : _res.roomNumber;
 
-    if (!mounted) return;
+      if (!mounted) return;
 
-    await showDialog(
-      context: context,
+      await showDialog(
+        context: context,
       builder: (ctx) {
         return StatefulBuilder(
           builder: (context, setDialogState) {
@@ -1780,6 +1790,9 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
         );
       },
     );
+    } finally {
+      rateCtrl.dispose();
+    }
   }
 
   Future<void> _performShortenStay({
@@ -2241,14 +2254,15 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
     }
   }
 
-  void _showAddChargeDialog() {
+  Future<void> _showAddChargeDialog() async {
     final descCtrl = TextEditingController();
     final amtCtrl = TextEditingController();
     String category = 'RESTAURANT';
     String targetFolio = 'MASTER';
 
-    showDialog(
-      context: context,
+    try {
+      await showDialog(
+        context: context,
       builder: (dCtx) => StatefulBuilder(
         builder: (dCtx, setDState) => AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -2320,6 +2334,10 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
         ),
       ),
     );
+    } finally {
+      descCtrl.dispose();
+      amtCtrl.dispose();
+    }
   }
 
   @override
@@ -2767,7 +2785,7 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
         color: const Color(0xFFF8FAFC),
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
-          color: isConfirmed ? const Color(0xFF2563EB).withOpacity(0.5) : const Color(0xFFE2E8F0),
+          color: isConfirmed ? const Color(0xFF2563EB).withValues(alpha: 0.5) : const Color(0xFFE2E8F0),
           width: isConfirmed ? 1.5 : 1,
         ),
       ),
@@ -2784,7 +2802,7 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
                     Container(
                       padding: const EdgeInsets.all(8),
                       decoration: BoxDecoration(
-                        color: const Color(0xFF2563EB).withOpacity(0.1),
+                        color: const Color(0xFF2563EB).withValues(alpha: 0.1),
                         borderRadius: BorderRadius.circular(10),
                       ),
                       child: const Icon(Icons.meeting_room, color: Color(0xFF2563EB), size: 18),
@@ -2864,7 +2882,7 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
                       color: const Color(0xFF2563EB),
                       borderRadius: BorderRadius.circular(8),
                       boxShadow: [
-                        BoxShadow(color: const Color(0xFF2563EB).withOpacity(0.3), blurRadius: 4, offset: const Offset(0, 2)),
+                        BoxShadow(color: const Color(0xFF2563EB).withValues(alpha: 0.3), blurRadius: 4, offset: const Offset(0, 2)),
                       ],
                     ),
                     child: Text(
@@ -2909,7 +2927,7 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
                   statusBadge = Container(
                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                     decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.25),
+                      color: Colors.white.withValues(alpha: 0.25),
                       borderRadius: BorderRadius.circular(4),
                     ),
                     child: const Row(
@@ -2968,7 +2986,7 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
                         borderRadius: BorderRadius.circular(10),
                         border: Border.all(color: borderColor, width: isSelected ? 2 : 1),
                         boxShadow: isSelected
-                            ? [BoxShadow(color: const Color(0xFF2563EB).withOpacity(0.3), blurRadius: 6, offset: const Offset(0, 2))]
+                            ? [BoxShadow(color: const Color(0xFF2563EB).withValues(alpha: 0.3), blurRadius: 6, offset: const Offset(0, 2))]
                             : [const BoxShadow(color: Color(0x0A000000), blurRadius: 2, offset: Offset(0, 1))],
                       ),
                       child: Column(
@@ -4247,7 +4265,7 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
                               width: isSelected ? 2 : 1,
                             ),
                             boxShadow: isSelected
-                                ? [BoxShadow(color: const Color(0xFF2563EB).withOpacity(0.12), blurRadius: 4, offset: const Offset(0, 2))]
+                                ? [BoxShadow(color: const Color(0xFF2563EB).withValues(alpha: 0.12), blurRadius: 4, offset: const Offset(0, 2))]
                                 : null,
                           ),
                           child: Row(
@@ -4365,7 +4383,7 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
                               _selectedMergeReservationIds.clear();
                               await _loadReservationsAndRooms();
                               widget.onRefresh();
-                              if (mounted) {
+                              if (mounted && context.mounted) {
                                 setState(() => _loading = false);
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   SnackBar(
@@ -4375,7 +4393,7 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
                                 );
                               }
                             } catch (e) {
-                              if (mounted) {
+                              if (mounted && context.mounted) {
                                 setState(() => _loading = false);
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   SnackBar(content: Text('Merge failed: $e'), backgroundColor: Colors.red),
