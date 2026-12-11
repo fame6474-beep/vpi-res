@@ -2612,11 +2612,11 @@ class POSStore extends ChangeNotifier {
       );
       return null;
     }
-    if (currentUser != null && !currentUser!.role.canSettleBills) {
+    if (currentUser == null || !currentUser!.role.canSettleBills) {
       _auditPosEvent(
         'SECURITY_UNAUTHORIZED_ATTEMPT',
         'Cancel Bill • $orderId',
-        'Blocked unauthorized bill cancellation attempt by ${currentUser!.role.label}.',
+        'Blocked unauthorized bill cancellation attempt by ${currentUser?.role.label ?? 'Unauthenticated'}.',
         category: 'SECURITY',
       );
       return null;
@@ -2754,16 +2754,6 @@ class POSStore extends ChangeNotifier {
     await offlineSync.saveOrder(updated);
     await historyApi.upsertOrder(updated);
     await ApiService().upsertPosOrder(updated.toMap());
-    if (updated.paymentMethod == 'Room Charge' ||
-        updated.roomNumber.trim().isNotEmpty) {
-      final newNetAmount =
-          _r2((updated.total - updated.refundedAmount).clamp(0.0, updated.total));
-      await ApiService().adjustPosChargeOnRoom(
-        roomNumber: updated.roomNumber,
-        orderId: updated.id,
-        newNetAmount: newNetAmount,
-      );
-    }
     notifyListeners();
   }
 
@@ -2781,15 +2771,6 @@ class POSStore extends ChangeNotifier {
     final o = _orders[idx];
     if (o.isCancelled || o.isOpen) return null;
 
-    if (o.paymentMethod == 'Room Charge' &&
-        newPaymentMethod != 'Room Charge' &&
-        o.roomNumber.trim().isNotEmpty) {
-      await ApiService().removePosChargeFromRoom(
-        roomNumber: o.roomNumber,
-        orderId: o.id,
-      );
-    }
-
     final actor = currentUser?.name ?? 'Staff';
     final updated = BillOrder.fromMap({
       ...o.toMap(),
@@ -2803,18 +2784,15 @@ class POSStore extends ChangeNotifier {
     await offlineSync.saveOrder(updated);
     await historyApi.upsertOrder(updated);
     await ApiService().upsertPosOrder(updated.toMap());
-    if (updated.paymentMethod == 'Room Charge' ||
+
+    if (o.paymentMethod == 'Room Charge' &&
+        newPaymentMethod != 'Room Charge' &&
         updated.roomNumber.trim().isNotEmpty) {
-      final newNetAmount =
-          _r2((updated.total - updated.refundedAmount).clamp(0.0, updated.total));
-      await ApiService().adjustPosChargeOnRoom(
+      await ApiService().removePosChargeFromRoom(
         roomNumber: updated.roomNumber,
         orderId: updated.id,
-        newNetAmount: newNetAmount,
       );
-    }
-
-    if (newPaymentMethod == 'Room Charge' &&
+    } else if (newPaymentMethod == 'Room Charge' &&
         updated.roomNumber.trim().isNotEmpty) {
       await ApiService().postPosChargeToRoom(
         roomNumber: updated.roomNumber,
