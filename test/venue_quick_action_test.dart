@@ -533,7 +533,7 @@ void main() {
       // Session persists across re-initialize (simulating reload) until explicit logout
       final reloadedStore = POSStore();
       await reloadedStore.initialize();
-      expect(reloadedStore.currentUser?.email, 'waiter@varkalapark.in');
+      expect(reloadedStore.currentUser?.email, 'waiter1@varkalapark.in');
       await reloadedStore.logout();
 
       final postLogoutStore = POSStore();
@@ -855,6 +855,41 @@ void main() {
       expect(find.text('Book Table'), findsNothing);
       expect(find.text('Book Room'), findsNothing);
       expect(find.text('Add to Cart'), findsNothing);
+    });
+
+    test('6 distinct waiter logins authenticate with individual identities and passwords', () async {
+      final store = POSStore();
+      await store.initialize();
+
+      final expected = <int, String>{
+        1: 'waiter1123',
+        2: 'waiter2123',
+        3: 'waiter3123',
+        4: 'waiter4123',
+        5: 'waiter5123',
+        6: 'waiter6123',
+      };
+
+      for (final entry in expected.entries) {
+        final i = entry.key;
+        final pw = entry.value;
+        final resAlias = await store.loginWithPosCredentials('waiter$i', pw);
+        expect(resAlias['success'], isTrue);
+        expect(store.currentUser?.name, 'Waiter $i');
+        expect(store.currentUser?.email, 'waiter$i@varkalapark.in');
+        expect(store.currentUser?.role, UserRole.waiter);
+        await store.logout();
+
+        final resEmail = await store.loginWithPosCredentials('waiter$i@varkalapark.in', pw);
+        expect(resEmail['success'], isTrue);
+        expect(store.currentUser?.name, 'Waiter $i');
+        await store.logout();
+      }
+
+      // Cross-password check: Waiter 2 password must fail on Waiter 3
+      final bad = await store.loginWithPosCredentials('waiter3', 'waiter2123');
+      expect(bad['success'], isFalse);
+      expect(store.currentUser, isNull);
     });
   });
 }
