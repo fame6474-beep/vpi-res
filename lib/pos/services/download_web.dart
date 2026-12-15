@@ -24,12 +24,22 @@ void printReceiptHtml(String htmlContent) {
         '<button onclick="window.print()" style="padding:10px 20px;font-size:14px;font-weight:bold;background:#C62828;color:#fff;border:none;border-radius:6px;cursor:pointer;">Print Now</button>'
         '</div>'
         '<style>@media print { .no-print { display: none !important; } }</style>'
+        '<script>window.addEventListener("load",function(){setTimeout(function(){try{window.focus();window.print();}catch(_){}},120);});</script>'
         '</body>',
   );
   final blob = html.Blob([printableHtml], 'text/html');
   final url = html.Url.createObjectUrlFromBlob(blob);
-  html.window.open(url, '_blank');
+  final iframe = html.IFrameElement()
+    ..src = url
+    ..style.position = 'fixed'
+    ..style.right = '0'
+    ..style.bottom = '0'
+    ..style.width = '0'
+    ..style.height = '0'
+    ..style.border = '0';
+  html.document.body?.append(iframe);
   Future.delayed(const Duration(seconds: 60), () {
+    iframe.remove();
     html.Url.revokeObjectUrl(url);
   });
 }

@@ -31,6 +31,12 @@ class POSStore extends ChangeNotifier {
 
   // Active section: 'bar' | 'restaurant'
   String activeSection = 'bar';
+  // Active dining/bar outlet: 'local_bar' | 'restaurant_1' | 'restaurant_2'
+  String activeVenue = 'local_bar';
+  // Show both Bar Drinks & Food Menu together inside any venue
+  bool showAllSectionsInMenu = false;
+  // Quick pour size locked on card tap (30 | 60 | 90 | 750)
+  int quickPourMl = 30;
 
   // Auth / RBAC
   AppUser? currentUser;
@@ -103,10 +109,12 @@ class POSStore extends ChangeNotifier {
     'Pork',
     'Egg',
     'Fish',
+    'Juice Menu',
   ];
 
   String _selectedBarCategory = 'All';
   String _selectedRestaurantCategory = 'All';
+  String _selectedAllCategory = 'All';
   String _searchQuery = '';
   String restaurantDietaryFilter = 'All'; // 'All' | 'Veg' | 'Non-Veg'
 
@@ -119,6 +127,43 @@ class POSStore extends ChangeNotifier {
     'Table D1', 'Table D2', 'Table D3', 'Table D4', 'Family AC 1', 'Family AC 2',
     'Rooftop R1', 'Rooftop R2',
   ];
+
+  List<String> tablesForVenue(String venueId) {
+    switch (venueId) {
+      case 'restaurant_1':
+        final r1 = physicalRestaurantTables
+            .where((t) => !t.toLowerCase().contains('rooftop') && !t.toLowerCase().contains('garden'))
+            .toList();
+        return r1.isNotEmpty ? r1 : physicalRestaurantTables;
+      case 'restaurant_2':
+        final r2 = <String>[
+          ...physicalRestaurantTables.where((t) => t.toLowerCase().contains('rooftop') || t.toLowerCase().contains('garden')),
+          ...barTables.where((t) => t.toLowerCase().contains('poolside')),
+        ];
+        return r2.isNotEmpty ? r2 : physicalRestaurantTables;
+      default:
+        final lb = barTables
+            .where((t) => !t.toLowerCase().contains('poolside'))
+            .toList();
+        return lb.isNotEmpty ? lb : barTables;
+    }
+  }
+
+  List<String> get activeVenueTables => tablesForVenue(activeVenue);
+
+  String venueForTable(String table) {
+    final lower = table.toLowerCase();
+    if (lower.contains('rooftop') || lower.contains('poolside') || lower.contains('garden')) {
+      return 'restaurant_2';
+    }
+    if (lower.startsWith('bar-') || lower.contains('lounge')) {
+      return 'local_bar';
+    }
+    if (physicalRestaurantTables.contains(table) || lower.contains('table') || lower.contains('family')) {
+      return 'restaurant_1';
+    }
+    return activeVenue;
+  }
 
   Map<String, String> tableWaiters = {};
   final Set<String> _advancingKotIds = {};
@@ -266,6 +311,17 @@ class POSStore extends ChangeNotifier {
   String get activeTable => _activeTable;
 
   List<String> get currentCategories {
+    if (showAllSectionsInMenu) {
+      return <String>{
+        'All',
+        if (storeProfile.barBillingEnabled)
+          ...barCategories.where(
+              (c) => c != 'All' && storeProfile.isCategoryEnabled('bar', c)),
+        if (storeProfile.kitchenBillingEnabled)
+          ...restaurantCategories.where((c) =>
+              c != 'All' && storeProfile.isCategoryEnabled('restaurant', c)),
+      }.toList();
+    }
     final base = activeSection == 'bar' ? barCategories : restaurantCategories;
     return base
         .where((c) => c == 'All' || storeProfile.isCategoryEnabled(activeSection, c))
@@ -273,27 +329,39 @@ class POSStore extends ChangeNotifier {
   }
 
   String get selectedCategory {
+    if (showAllSectionsInMenu) {
+      return currentCategories.contains(_selectedAllCategory)
+          ? _selectedAllCategory
+          : 'All';
+    }
     final cat = activeSection == 'bar'
         ? _selectedBarCategory
         : _selectedRestaurantCategory;
     return storeProfile.isCategoryEnabled(activeSection, cat) ? cat : 'All';
   }
 
-  // Products filtered by Section (Bar vs Restaurant), Category, Search, & Dietary
+  // Products filtered by Section / All-in-Venue, Category, Search, & Dietary
   List<Product> get products {
-    var list = _products
-        .where((p) =>
-            p.isAvailable &&
-            p.section == activeSection &&
-            storeProfile.isCategoryEnabled(p.section, p.category))
-        .toList();
+    var list = _products.where((p) {
+      if (!p.isAvailable) return false;
+      if (!storeProfile.isCategoryEnabled(p.section, p.category)) return false;
+      if (showAllSectionsInMenu) {
+        if (p.section == 'bar' && !storeProfile.barBillingEnabled) return false;
+        if (p.section == 'restaurant' && !storeProfile.kitchenBillingEnabled) {
+          return false;
+        }
+        return true;
+      }
+      return p.section == activeSection;
+    }).toList();
 
     final cat = selectedCategory;
     if (cat != 'All') {
       list = list.where((p) => p.category == cat).toList();
     }
 
-    if (activeSection == 'restaurant' && restaurantDietaryFilter != 'All') {
+    if ((activeSection == 'restaurant' || showAllSectionsInMenu) &&
+        restaurantDietaryFilter != 'All') {
       if (restaurantDietaryFilter == 'Veg') {
         list = list.where((p) => p.isVeg).toList();
       } else if (restaurantDietaryFilter == 'Non-Veg') {
@@ -306,10 +374,19 @@ class POSStore extends ChangeNotifier {
           .where((p) => p.name.toLowerCase().contains(_searchQuery.toLowerCase()))
           .toList();
     }
-    if (activeSection == 'bar') {
+    if (activeSection == 'bar' && !showAllSectionsInMenu) {
       list.sort((a, b) {
         final cmp = a.price.compareTo(b.price);
         return cmp != 0 ? cmp : a.name.compareTo(b.name);
+      });
+    } else if (showAllSectionsInMenu) {
+      list.sort((a, b) {
+        if (a.section != b.section) return a.section == 'bar' ? -1 : 1;
+        if (a.section == 'bar') {
+          final cmp = a.price.compareTo(b.price);
+          return cmp != 0 ? cmp : a.name.compareTo(b.name);
+        }
+        return a.name.compareTo(b.name);
       });
     }
     return list;
@@ -374,9 +451,6 @@ class POSStore extends ChangeNotifier {
       _r2(item.priceOverride * item.quantity * _productAlcoholFraction(item.product));
 
   double _mapAlcoholAmount(Map<String, dynamic> m) {
-    if (m['alcoholAmount'] != null) {
-      return (m['alcoholAmount'] as num).toDouble();
-    }
     final price = (m['price'] as num?)?.toDouble() ?? 0.0;
     final qty = (m['quantity'] as num?)?.toInt() ?? 1;
     final pid = m['productId']?.toString() ?? '';
@@ -386,7 +460,41 @@ class POSStore extends ChangeNotifier {
         return _r2(price * qty * _productAlcoholFraction(prod));
       }
     }
+    if (m['alcoholAmount'] != null && _isAlcoholItemMap(m)) {
+      return _r2(price * qty);
+    }
+    if (m['alcoholAmount'] != null) {
+      return (m['alcoholAmount'] as num).toDouble();
+    }
     return _isAlcoholItemMap(m) ? _r2(price * qty) : 0.0;
+  }
+
+  int _findProductIndexByLine({String? productId, required String itemName}) {
+    final cleanPid = productId?.trim() ?? '';
+    if (cleanPid.isNotEmpty) {
+      final byId = _products.indexWhere((p) => p.id == cleanPid);
+      if (byId >= 0) return byId;
+    }
+    final cleanName = itemName.replaceAll(RegExp(r'\s+\[CANCELLED[^\]]*\]$'), '').trim();
+    return _products.indexWhere((p) {
+      if (cleanName == p.name || cleanName.startsWith('${p.name} (')) return true;
+      final stripped = p.name.replaceAll(RegExp(r'\s+30ml$', caseSensitive: false), '').trimRight();
+      return stripped != p.name &&
+          (cleanName == stripped || cleanName.startsWith('$stripped ('));
+    });
+  }
+
+  int _resolveDeductionPerUnit(Product p, String itemName, {int? lineDeduction}) {
+    if (p.unit == 'ml') {
+      final lower = itemName.toLowerCase();
+      if (lower.contains('750ml') || lower.contains('full bottle')) return 750;
+      if (lower.contains('90ml')) return 90;
+      if (lower.contains('60ml')) return 60;
+      if (lineDeduction != null && lineDeduction > 1) return lineDeduction;
+      return p.deductionPerUnit;
+    }
+    if (lineDeduction != null && lineDeduction > 1) return lineDeduction;
+    return p.deductionPerUnit;
   }
 
   String _formatTargetLabel(String target) {
@@ -441,7 +549,7 @@ class POSStore extends ChangeNotifier {
         (order.total - order.refundedAmount).clamp(0.0, order.total);
     final double netRatio =
         order.total > 0 ? (netOrderTotal / order.total) : 1.0;
-    double barRaw = 0.0;
+    double barAlcRaw = 0.0;
     double barTaxableRaw = 0.0;
     double restRaw = 0.0;
     for (final item in order.items) {
@@ -449,16 +557,17 @@ class POSStore extends ChangeNotifier {
           ((item['quantity'] as num?)?.toInt() ?? 1));
       final alcAmt = _mapAlcoholAmount(item).clamp(0.0, line);
       if (_isBarRevenueItem(item, order.section)) {
-        barRaw += line;
+        barAlcRaw += alcAmt;
         barTaxableRaw += (line - alcAmt);
       } else {
         restRaw += line;
       }
     }
-    final rawSum = barRaw + restRaw;
-    final gstTotal = _r2((order.cgst + order.sgst) * netRatio);
-    final liqTotal = _r2(order.liquorTax * netRatio);
-    final totalTax = _r2(gstTotal + liqTotal);
+    final double barRaw = barAlcRaw + barTaxableRaw;
+    final double rawSum = barRaw + restRaw;
+    final double gstTotal = _r2((order.cgst + order.sgst) * netRatio);
+    final double liqTotal = _r2(order.liquorTax * netRatio);
+    final double totalTax = _r2(gstTotal + liqTotal);
     if (rawSum <= 0) {
       return order.section == 'bar'
           ? (
@@ -474,18 +583,27 @@ class POSStore extends ChangeNotifier {
               kitchenTax: totalTax,
             );
     }
-    final barShare = _r2(netOrderTotal * (barRaw / rawSum));
-    final restShare = _r2(netOrderTotal - barShare);
-    final taxableSum = barTaxableRaw + restRaw;
+    final double taxableSum = barTaxableRaw + restRaw;
     final double barGst = (taxableSum > 0 && gstTotal > 0)
         ? _r2(gstTotal * (barTaxableRaw / taxableSum))
         : (restRaw <= 0 ? gstTotal : 0.0);
     final double barTax = _r2(barGst + liqTotal);
     final double kitchenTax = _r2((totalTax - barTax).clamp(0.0, totalTax));
+    // Allocate non-tax order value (subtotal - discount + svc + roundOff) proportionally,
+    // giving Round-Off only to taxable side when mixed with GST-exempt liquor so liquor stays exact.
+    final double netNonTax = _r2((netOrderTotal - totalTax).clamp(0.0, netOrderTotal));
+    final double roundOffNet = _r2(order.roundOff * netRatio);
+    final double netBaseWithoutRound = _r2((netNonTax - roundOffNet).clamp(0.0, netNonTax));
+    final double barRound = (taxableSum > 0 && restRaw > 0 && barAlcRaw > 0)
+        ? _r2(roundOffNet * (barTaxableRaw / taxableSum))
+        : (rawSum > 0 ? _r2(roundOffNet * (barRaw / rawSum)) : 0.0);
+    final double barPreTax = _r2((netBaseWithoutRound * (barRaw / rawSum)) + barRound);
+    final double barTotal = _r2((barPreTax + barTax).clamp(0.0, netOrderTotal));
+    final double restTotal = _r2((netOrderTotal - barTotal).clamp(0.0, netOrderTotal));
     return (
-      barTotal: barShare,
+      barTotal: barTotal,
       barTax: barTax,
-      kitchenTotal: restShare,
+      kitchenTotal: restTotal,
       kitchenTax: kitchenTax,
     );
   }
@@ -612,7 +730,12 @@ class POSStore extends ChangeNotifier {
   }
 
   // Daily Ledger metrics matching the Hotel Varkala Park accounts sheet
-  DailySettlementSheet get dailySettlement {
+  DailySettlementSheet get dailySettlement => settlementFor();
+
+  DailySettlementSheet settlementFor({
+    String range = 'Today',
+    String sectionFilter = 'all',
+  }) {
     final now = DateTime.now();
     double imfl = 0.0;
     double food = 0.0;
@@ -620,69 +743,153 @@ class POSStore extends ChangeNotifier {
     double nuts = 0.0;
     double card = 0.0;
     double gpay = 0.0;
+    double roomCharge = 0.0;
+
+    bool inRange(DateTime dt) {
+      if (range == 'Today') {
+        return dt.year == now.year && dt.month == now.month && dt.day == now.day;
+      }
+      if (range == '7 Days') {
+        return now.difference(dt).inDays <= 7;
+      }
+      if (range == 'Month') {
+        return dt.year == now.year && dt.month == now.month;
+      }
+      return true;
+    }
 
     for (final o in _orders) {
       if (o.isCancelled || o.isOpen) continue;
-      if (o.createdAt.year != now.year ||
-          o.createdAt.month != now.month ||
-          o.createdAt.day != now.day) {
-        continue;
-      }
+      if (o.refundedAmount >= o.total - 0.01) continue;
+      if (!inRange(o.createdAt)) continue;
+
       final double netOrderTotal =
           (o.total - o.refundedAmount).clamp(0.0, o.total);
+      if (netOrderTotal <= 0.005) continue;
       final double netRatio = o.total > 0 ? (netOrderTotal / o.total) : 1.0;
-      final double rawItemSum = o.items.fold(
+
+      // Exact tax-aware category attribution (do not prorate food GST onto GST-exempt liquor)
+      double imflRaw = 0.0;
+      double sodaRaw = 0.0;
+      double nutsRaw = 0.0;
+      double foodRaw = 0.0;
+      for (final item in o.items) {
+        final bool isBarItem = isBarOrderItem(item, o.section);
+        if (sectionFilter == 'bar' && !isBarItem) continue;
+        if (sectionFilter == 'restaurant' && isBarItem) continue;
+
+        final double rawLine = (((item['price'] as num?)?.toDouble() ?? 0.0) *
+            ((item['quantity'] as num?)?.toInt() ?? 1));
+        final String name = (item['name'] ?? '').toString().toLowerCase();
+        final String type = (item['type'] ?? '').toString();
+        final double alcPart = _mapAlcoholAmount(item).clamp(0.0, rawLine);
+        final double nonAlcPart = (rawLine - alcPart).clamp(0.0, rawLine);
+
+        if (alcPart > 0 && type != 'kitchen') {
+          imflRaw += alcPart;
+          if (nonAlcPart > 0) {
+            if (name.contains('cashew') || name.contains('peanut') || name.contains('nuts')) {
+              nutsRaw += nonAlcPart;
+            } else if (name.contains('soda') || name.contains('cola') || name.contains('water')) {
+              sodaRaw += nonAlcPart;
+            } else {
+              foodRaw += nonAlcPart;
+            }
+          }
+        } else if (name.contains('soda') || name.contains('cola') || name.contains('water')) {
+          sodaRaw += rawLine;
+        } else if (name.contains('cashew') || name.contains('peanut') || name.contains('nuts')) {
+          nutsRaw += rawLine;
+        } else if (type == 'kitchen' ||
+            name.contains('tikka') ||
+            name.contains('biriyani') ||
+            name.contains('biryani') ||
+            name.contains('porotta') ||
+            name.contains('curry') ||
+            name.contains('fry')) {
+          foodRaw += rawLine;
+        } else {
+          imflRaw += rawLine;
+        }
+      }
+
+      final double sectionRawSum = imflRaw + sodaRaw + nutsRaw + foodRaw;
+      if (sectionRawSum <= 0.005) continue;
+
+      final fullRawSum = o.items.fold<double>(
         0.0,
         (s, i) =>
             s +
             (((i['price'] as num?)?.toDouble() ?? 0.0) *
                 ((i['quantity'] as num?)?.toInt() ?? 1)),
       );
-      final double itemScale =
-          rawItemSum > 0 ? (netOrderTotal / rawItemSum) : 0.0;
-      for (final item in o.items) {
-        final double itemTotal =
-            (((item['price'] as num?)?.toDouble() ?? 0.0) *
-                ((item['quantity'] as num?)?.toInt() ?? 1)) *
-                itemScale;
-        final String name = (item['name'] ?? '').toString().toLowerCase();
-        final String type = (item['type'] ?? '').toString();
+      final double discFrac = fullRawSum > 0
+          ? ((fullRawSum - (o.discount * netRatio)).clamp(0.0, fullRawSum) / fullRawSum)
+          : 1.0;
 
-        if (name.contains('soda') || name.contains('cola') || name.contains('water')) {
-          soda += itemTotal;
-        } else if (name.contains('cashew') || name.contains('peanut') || name.contains('nuts')) {
-          nuts += itemTotal;
-        } else if (type == 'kitchen' || name.contains('tikka') || name.contains('biryani') || name.contains('porotta') || name.contains('curry') || name.contains('fry')) {
-          food += itemTotal;
-        } else {
-          imfl += itemTotal;
-        }
+      final double imflAfterDisc = _r2(imflRaw * netRatio * discFrac);
+      final double sodaAfterDisc = _r2(sodaRaw * netRatio * discFrac);
+      final double nutsAfterDisc = _r2(nutsRaw * netRatio * discFrac);
+      final double foodAfterDisc = _r2(foodRaw * netRatio * discFrac);
+
+      final split = computeSectionBreakdown(o);
+      final double sectionTargetTotal = sectionFilter == 'all'
+          ? netOrderTotal
+          : (sectionFilter == 'bar' ? split.barTotal : split.kitchenTotal);
+      final double sectionLiqTax =
+          (sectionFilter == 'restaurant') ? 0.0 : _r2(o.liquorTax * netRatio);
+      final double sectionBaseNet = imflAfterDisc + sodaAfterDisc + nutsAfterDisc + foodAfterDisc;
+      final double sectionTaxAndExtras =
+          (sectionTargetTotal - sectionBaseNet - sectionLiqTax);
+
+      final double imflFinal = _r2(imflAfterDisc + sectionLiqTax);
+      final double taxableSum = sodaAfterDisc + nutsAfterDisc + foodAfterDisc;
+      double sodaFinal = sodaAfterDisc;
+      double nutsFinal = nutsAfterDisc;
+      double foodFinal = foodAfterDisc;
+      if (taxableSum > 0) {
+        sodaFinal = _r2(sodaAfterDisc + sectionTaxAndExtras * (sodaAfterDisc / taxableSum));
+        nutsFinal = _r2(nutsAfterDisc + sectionTaxAndExtras * (nutsAfterDisc / taxableSum));
+        foodFinal = _r2(sectionTargetTotal - imflFinal - sodaFinal - nutsFinal);
+      } else {
+        imfl += _r2(sectionTaxAndExtras);
       }
 
+      imfl += imflFinal;
+      soda += sodaFinal;
+      nuts += nutsFinal;
+      food += foodFinal;
+
+      final double payScale =
+          netOrderTotal > 0 ? (sectionTargetTotal / netOrderTotal) : 1.0;
       if (o.paymentSplits.isNotEmpty) {
-        card += (o.paymentSplits['Card'] ?? 0.0) * netRatio;
-        gpay += (o.paymentSplits['UPI'] ?? 0.0) * netRatio;
+        card += (o.paymentSplits['Card'] ?? 0.0) * netRatio * payScale;
+        gpay += (o.paymentSplits['UPI'] ?? 0.0) * netRatio * payScale;
+        roomCharge += (o.paymentSplits['Room Charge'] ?? 0.0) * netRatio * payScale;
+      } else if (o.paymentMethod == 'Room Charge') {
+        roomCharge += sectionTargetTotal;
       } else if (o.paymentMethod.contains('Card')) {
-        card += o.total * netRatio;
+        card += sectionTargetTotal;
       } else if (o.paymentMethod.contains('UPI')) {
-        gpay += o.total * netRatio;
+        gpay += sectionTargetTotal;
       }
     }
 
     return DailySettlementSheet(
       date: DateTime.now(),
       openingBalance: 0.0,
-      imflSales: imfl,
-      foodSales: food,
-      sodaSoftDrinksSales: soda,
-      nutsSales: nuts,
+      imflSales: _r2(imfl),
+      foodSales: _r2(food),
+      sodaSoftDrinksSales: _r2(soda),
+      nutsSales: _r2(nuts),
       advanceRoomRent: 0.0,
-      cardReceived: card,
-      gpayReceived: gpay,
+      cardReceived: _r2(card),
+      gpayReceived: _r2(gpay),
+      roomChargeReceived: _r2(roomCharge),
       pinLabReceived: 0.0,
       bijliPayReceived: 0.0,
       complimentaryNC: 0.0,
-      expenses: _expenses,
+      expenses: range == 'Today' || range == 'All Time' ? _expenses : const [],
     );
   }
 
@@ -786,12 +993,19 @@ class POSStore extends ChangeNotifier {
     if (!barMenuApplied.contains('v2_sorted_30_60_90')) {
       final preservedRestaurant =
           _products.where((p) => p.section == 'restaurant').toList();
+      final freshRestaurant = preservedRestaurant.isEmpty
+          ? defaultsProducts.where((p) => p.section == 'restaurant').toList()
+          : preservedRestaurant;
       final freshBar =
           defaultsProducts.where((p) => p.section == 'bar').toList();
-      _products = [...freshBar, ...preservedRestaurant];
+      _products = [...freshBar, ...freshRestaurant];
       await offlineSync.saveProducts(_products);
       await offlineSync
           .saveStringList('bar_menu_v2_applied', ['v2_sorted_30_60_90']);
+      if (preservedRestaurant.isEmpty) {
+        await offlineSync
+            .saveStringList('restaurant_menu_v2_applied', ['v2_31']);
+      }
     } else if (_products.isEmpty) {
       _products = defaultsProducts;
       await offlineSync.saveProducts(_products);
@@ -853,13 +1067,35 @@ class POSStore extends ChangeNotifier {
         await offlineSync.saveProducts(_products);
       }
     }
+    if (!restaurantCategories.contains('Juice Menu')) {
+      restaurantCategories = [...restaurantCategories, 'Juice Menu'];
+      await offlineSync.saveStringList(
+          'restaurant_categories', restaurantCategories);
+    }
     _orders = offlineSync.loadOrders();
     _kots = offlineSync.loadKOTs();
     _notifications = offlineSync.loadNotifications();
     _stockMovements = offlineSync.loadStockMovements();
-    // Gate startup behind explicit Login / PIN screen instead of auto-entering POS.
-    currentUser = null;
-    await offlineSync.saveCurrentUser(null);
+
+    // Restore authenticated POS session across browser reloads if user did not sign out.
+    final savedPosUser = offlineSync.loadCurrentUser();
+    if (savedPosUser != null) {
+      final matchedStaff = staffAccounts
+          .where((u) =>
+              u.id == savedPosUser.id ||
+              u.email.toLowerCase() == savedPosUser.email.toLowerCase())
+          .firstOrNull;
+      final restored = matchedStaff ?? savedPosUser;
+      if (_checkPosAccessForUser(restored) == null) {
+        currentUser = restored;
+        _applyInitialRouteForUser(restored);
+      } else {
+        currentUser = null;
+        await offlineSync.saveCurrentUser(null);
+      }
+    } else {
+      currentUser = null;
+    }
 
     _customers = offlineSync.loadCustomers();
     _coupons = offlineSync.loadCoupons();
@@ -958,16 +1194,75 @@ class POSStore extends ChangeNotifier {
   }
 
   Future<void> _syncWithHostHistory() async {
+    final deletedIds =
+        (offlineSync.loadStringList('deleted_order_ids') ?? const <String>[])
+            .toSet();
     final rtdbRaw = await ApiService().getPosOrders();
-    final rtdbOrders = rtdbRaw.map(BillOrder.fromMap).toList();
-    if (rtdbOrders.isNotEmpty) {
+    final rtdbOrders = rtdbRaw
+        .map(BillOrder.fromMap)
+        .where((o) => !deletedIds.contains(o.id))
+        .toList();
+    final rtdbIds = rtdbOrders.map((e) => e.id).toSet();
+
+    final serverOrders = await historyApi.fetchOrders();
+    if (serverOrders != null) {
+      final cleanServer =
+          serverOrders.where((o) => !deletedIds.contains(o.id)).toList();
+      final merged = <String, BillOrder>{
+        for (final o in cleanServer) o.id: o,
+      };
+      for (final r in rtdbOrders) {
+        if (!merged.containsKey(r.id)) {
+          merged[r.id] = r;
+        }
+      }
+      final toUpload = <BillOrder>[];
+      final prunedLocalIds = <String>[];
+      for (final local in _orders) {
+        if (deletedIds.contains(local.id)) {
+          prunedLocalIds.add(local.id);
+          continue;
+        }
+        final remote = merged[local.id];
+        if (remote == null) {
+          // If the order was already synced earlier and is now absent from both local host DB & RTDB,
+          // treat it as deleted in another tab/admin panel rather than resurrecting it.
+          final ageSec = DateTime.now().difference(local.createdAt).inSeconds;
+          if (local.syncedToFirebase || ageSec > 15) {
+            prunedLocalIds.add(local.id);
+          } else {
+            merged[local.id] = local;
+            toUpload.add(local);
+          }
+        } else if ((local.isCancelled && !remote.isCancelled) ||
+            (!remote.isCancelled &&
+                ((!local.isOpen && remote.isOpen) ||
+                    local.items.length > remote.items.length))) {
+          merged[local.id] = local;
+          toUpload.add(local);
+        }
+      }
+      for (final pid in prunedLocalIds) {
+        await offlineSync.deleteOrder(pid);
+      }
+      _orders = merged.values.toList()
+        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      for (final o in _orders) {
+        await offlineSync.saveOrder(o);
+      }
+      if (toUpload.isNotEmpty) {
+        await historyApi.upsertOrdersBulk(toUpload);
+      }
+    } else if (rtdbOrders.isNotEmpty) {
       final mergedRtdb = <String, BillOrder>{
         for (final o in rtdbOrders) o.id: o,
       };
       for (final local in _orders) {
+        if (deletedIds.contains(local.id)) continue;
         final remote = mergedRtdb[local.id];
-        if (remote == null ||
-            (local.isCancelled && !remote.isCancelled) ||
+        if (remote == null) {
+          if (!local.syncedToFirebase) mergedRtdb[local.id] = local;
+        } else if ((local.isCancelled && !remote.isCancelled) ||
             (!remote.isCancelled &&
                 ((!local.isOpen && remote.isOpen) ||
                     local.items.length > remote.items.length))) {
@@ -979,40 +1274,9 @@ class POSStore extends ChangeNotifier {
       for (final o in _orders) {
         await offlineSync.saveOrder(o);
       }
-    }
-
-    final serverOrders = await historyApi.fetchOrders();
-    if (serverOrders != null) {
-      final serverIds = serverOrders.map((e) => e.id).toSet();
-      final merged = <String, BillOrder>{
-        for (final o in serverOrders) o.id: o,
-      };
-      final toUpload = <BillOrder>[];
-      for (final local in _orders) {
-        final remote = merged[local.id];
-        if (remote == null) {
-          merged[local.id] = local;
-          toUpload.add(local);
-        } else if ((local.isCancelled && !remote.isCancelled) ||
-            (!remote.isCancelled &&
-                ((!local.isOpen && remote.isOpen) ||
-                    local.items.length > remote.items.length))) {
-          merged[local.id] = local;
-          toUpload.add(local);
-        }
-      }
-      _orders = merged.values.toList()
-        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
-      for (final o in _orders) {
-        await offlineSync.saveOrder(o);
-      }
-      if (toUpload.isNotEmpty) {
-        await historyApi.upsertOrdersBulk(toUpload);
-      } else if (serverIds.length != _orders.length) {
-        await historyApi.upsertOrdersBulk(_orders);
-      }
-    } else if (_orders.isNotEmpty) {
-      await historyApi.upsertOrdersBulk(_orders);
+    } else if (_orders.isNotEmpty && rtdbIds.isEmpty) {
+      // Remove any explicitly tombstoned orders locally
+      _orders.removeWhere((o) => deletedIds.contains(o.id));
     }
 
     final serverKots = await historyApi.fetchKOTs();
@@ -1053,8 +1317,80 @@ class POSStore extends ChangeNotifier {
     super.dispose();
   }
 
+  bool get isRestaurantVenueActive => storeProfile.isRestaurantVenue(activeVenue);
+
+  bool isAlcoholPriceEligible(Product p) {
+    if (_isPureAlcoholProduct(p)) return true;
+    if (p.type == 'bar' && p.recipeBom.isNotEmpty) {
+      for (final b in p.recipeBom) {
+        final pid = b['productId']?.toString() ?? '';
+        final ing = _products.where((pr) => pr.id == pid).firstOrNull;
+        if (ing != null && _isPureAlcoholProduct(ing)) return true;
+      }
+    }
+    return false;
+  }
+
+  double venueAlcoholSurchargeForProduct(Product p) {
+    if (isRestaurantVenueActive && isAlcoholPriceEligible(p)) {
+      return storeProfile.restaurantAlcoholSurcharge;
+    }
+    return 0.0;
+  }
+
+  double venueBasePriceForProduct(Product p) =>
+      p.price + venueAlcoholSurchargeForProduct(p);
+
+  BillOrder? get latestPaidOrder =>
+      _orders.where((o) => o.isPaid).firstOrNull;
+
   // Section & Nav Switchers
+  void setActiveVenue(String venueId) {
+    if (venueId != 'local_bar' &&
+        venueId != 'restaurant_1' &&
+        venueId != 'restaurant_2') {
+      return;
+    }
+    activeVenue = venueId;
+    final venueTbls = tablesForVenue(venueId);
+    if (orderType == PosOrderType.table &&
+        venueTbls.isNotEmpty &&
+        !venueTbls.contains(_activeTable)) {
+      _activeTable = venueTbls.first;
+    }
+    _repriceCart();
+    notifyListeners();
+  }
+
+  void setShowAllSectionsInMenu(bool val) {
+    showAllSectionsInMenu = val;
+    notifyListeners();
+  }
+
+  void setQuickPourMl(int ml) {
+    if (ml == 30 || ml == 60 || ml == 90 || ml == 750) {
+      quickPourMl = ml;
+      notifyListeners();
+    }
+  }
+
+  Future<void> setInstantPrintOnPay(bool val) async {
+    storeProfile = storeProfile.copyWith(instantPrintOnPay: val);
+    await offlineSync.saveStoreProfile(storeProfile);
+    if (_hasPosAdminAuthority) {
+      await ApiService().savePosStoreProfile(storeProfile.toMap());
+    }
+    notifyListeners();
+  }
+
   void setActiveSection(String section) {
+    if (section == 'all') {
+      showAllSectionsInMenu = true;
+      _searchQuery = '';
+      notifyListeners();
+      return;
+    }
+    showAllSectionsInMenu = false;
     if (section == 'restaurant' && !storeProfile.kitchenBillingEnabled) {
       if (storeProfile.barBillingEnabled) {
         activeSection = 'bar';
@@ -1073,15 +1409,6 @@ class POSStore extends ChangeNotifier {
     }
     activeSection = section;
     _searchQuery = '';
-    if (section == 'bar' &&
-        barTables.isNotEmpty &&
-        !barTables.contains(_activeTable)) {
-      _activeTable = barTables.first;
-    } else if (section == 'restaurant' &&
-        physicalRestaurantTables.isNotEmpty &&
-        !physicalRestaurantTables.contains(_activeTable)) {
-      _activeTable = physicalRestaurantTables.first;
-    }
     notifyListeners();
   }
 
@@ -1167,7 +1494,9 @@ class POSStore extends ChangeNotifier {
   }
 
   void setCategory(String category) {
-    if (activeSection == 'bar') {
+    if (showAllSectionsInMenu) {
+      _selectedAllCategory = category;
+    } else if (activeSection == 'bar') {
       _selectedBarCategory = category;
     } else {
       _selectedRestaurantCategory = category;
@@ -1218,6 +1547,11 @@ class POSStore extends ChangeNotifier {
     selectedInHouseRoom = null;
     if (selectedGuest != null && selectedGuest!.id.startsWith('room_')) {
       selectedGuest = null;
+    }
+    final inferredVenue = venueForTable(table);
+    if (inferredVenue != activeVenue) {
+      activeVenue = inferredVenue;
+      _repriceCart();
     }
     notifyListeners();
   }
@@ -1282,7 +1616,7 @@ class POSStore extends ChangeNotifier {
   void toggleHappyHour(bool val) {
     if (!storeProfile.happyHourOverrideEnabled) return;
     happyHourActive = val;
-    _repriceCartForHappyHour();
+    _repriceCart();
     _auditPosEvent(
       'POS_HAPPY_HOUR_TOGGLED',
       'Bar Counter Pricing',
@@ -1292,50 +1626,75 @@ class POSStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _repriceCartForHappyHour() {
+  void _repriceCartForHappyHour() => _repriceCart();
+
+  void _repriceCart() {
     for (final item in _cart) {
       final p = item.product;
+      final surcharge = venueAlcoholSurchargeForProduct(p);
       final eligibleHappyHour = p.section == 'bar' &&
           p.type == 'bar' &&
           (p.category == 'Spirits' ||
               p.category == 'Beers' ||
               p.category == 'Cocktails');
-      if (!eligibleHappyHour) continue;
 
-      final effBase = effectivePriceForProduct(p);
       final opt = item.selectedOption;
-      if (opt.isNotEmpty && p.customModifiers.isNotEmpty) {
+      final bool hasExplicitMod = opt.isNotEmpty &&
+          p.customModifiers.any((m) => m['label']?.toString() == opt);
+
+      if (hasExplicitMod) {
         final match = p.customModifiers
             .where((m) => m['label']?.toString() == opt)
-            .toList();
-        if (match.isNotEmpty) {
-          final customP = (match.first['price'] as num?)?.toDouble();
-          if (customP != null) {
-            item.priceOverride = isHappyHourNow
-                ? (customP *
-                        ((100 - storeProfile.happyHourDiscountPercent)
-                                .clamp(0, 100) /
-                            100.0))
-                    .roundToDouble()
-                : customP;
-            continue;
-          }
+            .first;
+        final customP = (match['price'] as num?)?.toDouble();
+        if (customP != null) {
+          final venueModPrice = customP + surcharge;
+          item.priceOverride = (eligibleHappyHour && isHappyHourNow)
+              ? (venueModPrice *
+                      ((100 - storeProfile.happyHourDiscountPercent)
+                              .clamp(0, 100) /
+                          100.0))
+                  .roundToDouble()
+              : venueModPrice;
+          continue;
         }
       }
-      double multiplier = 1.0;
-      if (opt == 'Large 60ml') {
-        multiplier = 2.0;
-      } else if (opt == '90ml Triple') {
-        multiplier = 3.0;
-      } else if (opt == 'Full Bottle 750ml') {
-        multiplier = 22.0;
-      } else if (opt == 'Pitcher / Double') {
-        multiplier = 1.8;
-      }
 
-      item.priceOverride = multiplier == 1.0
-          ? effBase
-          : (effBase * multiplier).roundToDouble();
+      if (p.unit == 'ml' &&
+          p.deductionPerUnit == 30 &&
+          (opt.isEmpty ||
+              opt == 'Regular 30ml' ||
+              opt == 'Large 60ml' ||
+              opt == '90ml Triple' ||
+              opt == 'Full Bottle 750ml')) {
+        final ml = opt == 'Large 60ml'
+            ? 60
+            : (opt == '90ml Triple' ? 90 : (opt == 'Full Bottle 750ml' ? 750 : 30));
+        item.priceOverride = pourPrice(p, ml);
+      } else {
+        double multiplier = 1.0;
+        if (opt == 'Large 60ml') {
+          multiplier = 2.0;
+        } else if (opt == '90ml Triple') {
+          multiplier = 3.0;
+        } else if (opt == 'Full Bottle 750ml') {
+          multiplier = 22.0;
+        } else if (opt == 'Pitcher / Double') {
+          multiplier = 1.8;
+        } else if (opt == 'Half Portion') {
+          multiplier = 0.6;
+        } else if (opt == 'Family Portion') {
+          multiplier = 1.75;
+        }
+        final venueRaw = (p.price * multiplier).roundToDouble() + surcharge;
+        item.priceOverride = (eligibleHappyHour && isHappyHourNow)
+            ? (venueRaw *
+                    ((100 - storeProfile.happyHourDiscountPercent)
+                            .clamp(0, 100) /
+                        100.0))
+                .roundToDouble()
+            : venueRaw;
+      }
 
       final happyTag =
           'Happy Hour ${storeProfile.happyHourDiscountPercent.toStringAsFixed(0)}% Off';
@@ -1343,7 +1702,9 @@ class POSStore extends ChangeNotifier {
           .replaceAll(RegExp(r'\s*•?\s*Happy Hour[^•]*'), '')
           .replaceAll('Happy Hour 20% Off', '')
           .trim();
-      if (isHappyHourNow && effBase < p.price) {
+      final venueBase = venueBasePriceForProduct(p);
+      final effBase = effectivePriceForProduct(p);
+      if (eligibleHappyHour && isHappyHourNow && effBase < venueBase) {
         item.note = cleanedNote.isEmpty ? happyTag : '$cleanedNote • $happyTag';
       } else {
         item.note = cleanedNote;
@@ -1352,6 +1713,7 @@ class POSStore extends ChangeNotifier {
   }
 
   double effectivePriceForProduct(Product product) {
+    final venueBase = venueBasePriceForProduct(product);
     if (isHappyHourNow &&
         product.section == 'bar' &&
         product.type == 'bar' &&
@@ -1359,40 +1721,42 @@ class POSStore extends ChangeNotifier {
             product.category == 'Beers' ||
             product.category == 'Cocktails')) {
       final mult = (100 - storeProfile.happyHourDiscountPercent).clamp(0, 100) / 100.0;
-      return (product.price * mult).roundToDouble();
+      return (venueBase * mult).roundToDouble();
     }
-    return product.price;
+    return venueBase;
   }
 
-  /// Resolves 30ml / 60ml / 90ml / 750ml price honoring explicit custom modifiers and Happy Hour.
+  /// Resolves 30ml / 60ml / 90ml / 750ml price honoring custom modifiers, venue +₹20 surcharge, and Happy Hour.
   double pourPrice(Product product, int ml) {
     if (ml == 30) return effectivePriceForProduct(product);
     final key = ml == 60
         ? 'Large 60ml'
         : (ml == 90 ? '90ml Triple' : 'Full Bottle 750ml');
+    final surcharge = venueAlcoholSurchargeForProduct(product);
     final eligibleHappy = isHappyHourNow &&
         product.section == 'bar' &&
         product.type == 'bar' &&
         (product.category == 'Spirits' ||
             product.category == 'Beers' ||
             product.category == 'Cocktails');
+    double? basePour;
     for (final m in product.customModifiers) {
       if (m['label']?.toString() == key) {
         final customP = (m['price'] as num?)?.toDouble();
         if (customP != null && customP > 0) {
-          if (eligibleHappy) {
-            final mult =
-                (100 - storeProfile.happyHourDiscountPercent).clamp(0, 100) /
-                    100.0;
-            return (customP * mult).roundToDouble();
-          }
-          return customP;
+          basePour = customP;
+          break;
         }
       }
     }
-    final eff30 = effectivePriceForProduct(product);
     final factor = ml == 60 ? 2.0 : (ml == 90 ? 3.0 : 22.0);
-    return (eff30 * factor).roundToDouble();
+    final venuePour = (basePour ?? (product.price * factor).roundToDouble()) + surcharge;
+    if (eligibleHappy) {
+      final mult =
+          (100 - storeProfile.happyHourDiscountPercent).clamp(0, 100) / 100.0;
+      return (venuePour * mult).roundToDouble();
+    }
+    return venuePour;
   }
 
   void setAdHocDiscount({
@@ -1444,40 +1808,48 @@ class POSStore extends ChangeNotifier {
         break;
       case UserRole.cashier:
       case UserRole.waiter:
+        activeVenue = 'restaurant_1';
         if (storeProfile.kitchenBillingEnabled) {
           activeSection = 'restaurant';
           navIndex = 0;
           activeNavKey = 'restaurant';
-          if (physicalRestaurantTables.isNotEmpty) {
-            _activeTable = physicalRestaurantTables.first;
+          final r1Tables = tablesForVenue('restaurant_1');
+          if (r1Tables.isNotEmpty) {
+            _activeTable = r1Tables.first;
           }
         }
         break;
       case UserRole.bartender:
+        activeVenue = 'local_bar';
         if (storeProfile.barBillingEnabled) {
           activeSection = 'bar';
           navIndex = 0;
           activeNavKey = 'bar';
-          if (barTables.isNotEmpty) {
-            _activeTable = barTables.first;
+          final lbTables = tablesForVenue('local_bar');
+          if (lbTables.isNotEmpty) {
+            _activeTable = lbTables.first;
           }
         }
         break;
       case UserRole.admin:
       case UserRole.manager:
+        activeVenue = 'local_bar';
         if (storeProfile.barBillingEnabled) {
           activeSection = 'bar';
           navIndex = 0;
           activeNavKey = 'bar';
-          if (barTables.isNotEmpty) {
-            _activeTable = barTables.first;
+          final lbTables = tablesForVenue('local_bar');
+          if (lbTables.isNotEmpty) {
+            _activeTable = lbTables.first;
           }
         } else if (storeProfile.kitchenBillingEnabled) {
+          activeVenue = 'restaurant_1';
           activeSection = 'restaurant';
           navIndex = 0;
           activeNavKey = 'restaurant';
-          if (physicalRestaurantTables.isNotEmpty) {
-            _activeTable = physicalRestaurantTables.first;
+          final r1Tables = tablesForVenue('restaurant_1');
+          if (r1Tables.isNotEmpty) {
+            _activeTable = r1Tables.first;
           }
         }
         break;
@@ -1619,6 +1991,41 @@ class POSStore extends ChangeNotifier {
     );
     notifyListeners();
     return {'matched': true, 'success': true, 'user': matched};
+  }
+
+  Future<void> enterPosFromPms({
+    required String name,
+    required String email,
+    required bool isManager,
+  }) async {
+    final targetRole = isManager ? UserRole.manager : UserRole.admin;
+    final targetId = isManager ? 'pms_pos_manager' : 'pms_pos_admin';
+    currentUser = AppUser(
+      id: targetId,
+      name: name,
+      email: email.isNotEmpty
+          ? email
+          : (isManager ? 'manager@varkalapark.com' : 'admin@varkalapark.com'),
+      role: targetRole,
+      pin: '',
+    );
+    _cart.clear();
+    appliedCoupon = null;
+    selectedGuest = null;
+    includeServiceCharge = false;
+    activeNavKey = targetRole.canTakeOrders
+        ? (storeProfile.barBillingEnabled ? 'bar' : 'restaurant')
+        : 'orders';
+    navIndex = 0;
+    await offlineSync.saveCurrentUser(currentUser);
+    syncRemoteAfterAuth();
+    _auditPosEvent(
+      'POS_PORTAL_SWITCH',
+      'PMS -> POS • $name',
+      '$name switched directly into Bar & Restaurant POS as ${targetRole.label}.',
+      category: 'SESSION',
+    );
+    notifyListeners();
   }
 
   void clearSessionSilent() {
@@ -1847,9 +2254,10 @@ class POSStore extends ChangeNotifier {
       return false;
     }
     final effectiveBase = priceOverride ?? effectivePriceForProduct(product);
+    final venueBase = venueBasePriceForProduct(product);
     final happyNote = (happyHourActive &&
             priceOverride == null &&
-            effectiveBase < product.price)
+            effectiveBase < venueBase)
         ? (note.isEmpty ? 'Happy Hour 20% Off' : '$note • Happy Hour')
         : note;
     final target = CartItem(
@@ -2233,6 +2641,8 @@ class POSStore extends ChangeNotifier {
               : (kitchenItems.isNotEmpty && barItems.isEmpty
                   ? 'restaurant'
                   : activeSection)),
+      venueId: existingOpen?.venueId ?? activeVenue,
+      venueName: existingOpen?.venueName ?? storeProfile.venueLabel(activeVenue),
       tableNumber: tableUsed,
       roomNumber: roomNumber,
       items: mergedItems,
@@ -2384,6 +2794,8 @@ class POSStore extends ChangeNotifier {
     final settled = BillOrder(
       id: existing.id,
       section: existing.section,
+      venueId: existing.venueId,
+      venueName: existing.venueName,
       tableNumber: existing.tableNumber,
       roomNumber: targetRoom,
       items: existing.items,
@@ -2493,6 +2905,8 @@ class POSStore extends ChangeNotifier {
       final merged = BillOrder(
         id: toOrder.id,
         section: toOrder.section,
+        venueId: toOrder.venueId,
+        venueName: toOrder.venueName,
         tableNumber: toTable,
         items: mergedItems,
         subtotal: sub,
@@ -2525,6 +2939,8 @@ class POSStore extends ChangeNotifier {
       final moved = BillOrder(
         id: fromOrder.id,
         section: fromOrder.section,
+        venueId: venueForTable(toTable),
+        venueName: storeProfile.venueLabel(venueForTable(toTable)),
         tableNumber: toTable,
         items: fromOrder.items,
         subtotal: fromOrder.subtotal,
@@ -2631,6 +3047,8 @@ class POSStore extends ChangeNotifier {
     final cancelled = BillOrder(
       id: existing.id,
       section: existing.section,
+      venueId: existing.venueId,
+      venueName: existing.venueName,
       tableNumber: existing.tableNumber,
       roomNumber: existing.roomNumber,
       items: existing.items,
@@ -2665,21 +3083,53 @@ class POSStore extends ChangeNotifier {
 
     _orders[idx] = cancelled;
 
-    // Restore stock cleanly for every item on the cancelled bill
+    // Pre-subtract quantities already restored by individually cancelled active/add KOTs on non-open bills
+    // (For open bills, cancelling a KOT already removed/decremented those items from existing.items.)
+    final Map<String, int> alreadyRestoredByName = {};
+    if (!existing.isOpen) {
+      for (final k in _kots.where((k) =>
+          k.orderId == existing.id &&
+          k.status == KOTStatus.cancelled &&
+          k.ticketType != 'CANCEL')) {
+        for (final ki in k.items) {
+          final key = ki.name.trim().toLowerCase();
+          alreadyRestoredByName[key] =
+              (alreadyRestoredByName[key] ?? 0) + ki.quantity;
+        }
+      }
+    }
+
+    // Restore stock cleanly for every remaining unrestored item on the cancelled bill
     bool stockChanged = false;
     for (final item in existing.items) {
       final prodId = item['productId']?.toString();
       final prodName = (item['name']?.toString() ?? '').toLowerCase();
-      final pIdx = _products.indexWhere(
-        (p) =>
-            (prodId != null && p.id == prodId) ||
-            prodName == p.name.toLowerCase() ||
-            prodName.startsWith('${p.name.toLowerCase()} ('),
+      final opt = (item['selectedOption']?.toString() ?? '').trim();
+      final itemDisplayKey = opt.isNotEmpty
+          ? '${(item['name']?.toString() ?? '').trim()} ($opt)'.toLowerCase()
+          : prodName.trim();
+      int qty = (item['quantity'] as num?)?.toInt() ?? 1;
+      for (final candidateKey in <String>{itemDisplayKey, prodName.trim()}) {
+        final already = alreadyRestoredByName[candidateKey] ?? 0;
+        if (already > 0 && qty > 0) {
+          final used = qty < already ? qty : already;
+          qty -= used;
+          alreadyRestoredByName[candidateKey] = already - used;
+        }
+      }
+      if (qty <= 0) continue;
+
+      final pIdx = _findProductIndexByLine(
+        productId: prodId,
+        itemName: item['name']?.toString() ?? '',
       );
       if (pIdx >= 0) {
         final p = _products[pIdx];
-        final qty = (item['quantity'] as num?)?.toInt() ?? 1;
-        final ded = (item['deductionPerUnit'] as num?)?.toInt() ?? p.deductionPerUnit;
+        final ded = _resolveDeductionPerUnit(
+          p,
+          item['name']?.toString() ?? '',
+          lineDeduction: (item['deductionPerUnit'] as num?)?.toInt(),
+        );
         final restoredStock = p.stockLeft + (qty * ded);
         _products[pIdx] = p.copyWith(
           stockLeft: restoredStock < 0 ? 0 : restoredStock,
@@ -2920,6 +3370,10 @@ class POSStore extends ChangeNotifier {
       );
     }
 
+    final delList = offlineSync.loadStringList('deleted_order_ids') ?? <String>[];
+    if (!delList.contains(orderId)) {
+      await offlineSync.saveStringList('deleted_order_ids', [...delList, orderId]);
+    }
     await offlineSync.deleteOrder(orderId);
     await historyApi.deleteOrder(orderId);
     await ApiService().deletePosOrder(orderId);
@@ -2969,26 +3423,14 @@ class POSStore extends ChangeNotifier {
 
     int deductionPerUnit = (line['deductionPerUnit'] as num?)?.toInt() ?? 1;
     final prodId = line['productId']?.toString();
-    final pIdx = _products.indexWhere(
-      (p) =>
-          (prodId != null && p.id == prodId) ||
-          itemName == p.name ||
-          itemName.startsWith('${p.name} ('),
-    );
+    final pIdx = _findProductIndexByLine(productId: prodId, itemName: itemName);
     if (pIdx >= 0) {
       final p = _products[pIdx];
-      if (deductionPerUnit == 1 && p.unit == 'ml') {
-        final lower = itemName.toLowerCase();
-        if (lower.contains('750ml') || lower.contains('full bottle')) {
-          deductionPerUnit = 750;
-        } else if (lower.contains('90ml')) {
-          deductionPerUnit = 90;
-        } else if (lower.contains('60ml')) {
-          deductionPerUnit = 60;
-        } else {
-          deductionPerUnit = p.deductionPerUnit;
-        }
-      }
+      deductionPerUnit = _resolveDeductionPerUnit(
+        p,
+        itemName,
+        lineDeduction: deductionPerUnit,
+      );
       if (deltaQty > 0 && p.stockLeft < deltaQty * deductionPerUnit) {
         lastStockWarning = 'Insufficient stock for ${p.name}.';
         notifyListeners();
@@ -3005,7 +3447,19 @@ class POSStore extends ChangeNotifier {
     if (targetQty == 0) {
       updatedItems.removeAt(itemIndex);
     } else {
-      updatedItems[itemIndex] = {...line, 'quantity': targetQty};
+      final updatedLine = <String, dynamic>{...line, 'quantity': targetQty};
+      final linePrice = (updatedLine['price'] as num?)?.toDouble() ?? 0.0;
+      if (pIdx >= 0) {
+        final alcFrac = _productAlcoholFraction(_products[pIdx]);
+        if (alcFrac > 0) {
+          updatedLine['alcoholAmount'] = _r2(linePrice * targetQty * alcFrac);
+        } else {
+          updatedLine.remove('alcoholAmount');
+        }
+      } else if (_isAlcoholItemMap(updatedLine)) {
+        updatedLine['alcoholAmount'] = _r2(linePrice * targetQty);
+      }
+      updatedItems[itemIndex] = updatedLine;
     }
 
     // Generate ADD or CANCEL delta KOT/BOT slip so kitchen/bar sees exact delta
@@ -3036,7 +3490,58 @@ class POSStore extends ChangeNotifier {
     dl.playKdsChime();
 
     if (updatedItems.isEmpty) {
-      await cancelBill(bill.id, reason: 'All items voided: $cleanReason');
+      final now = DateTime.now();
+      final actor = currentUser?.name ?? 'Staff';
+      final voidedBill = BillOrder(
+        id: bill.id,
+        section: bill.section,
+        venueId: bill.venueId,
+        venueName: bill.venueName,
+        tableNumber: bill.tableNumber,
+        roomNumber: bill.roomNumber,
+        items: bill.items,
+        subtotal: bill.subtotal,
+        discount: bill.discount,
+        couponDiscount: bill.couponDiscount,
+        adHocDiscount: bill.adHocDiscount,
+        couponCode: bill.couponCode,
+        cgst: bill.cgst,
+        sgst: bill.sgst,
+        liquorTax: bill.liquorTax,
+        roundOff: bill.roundOff,
+        serviceCharge: bill.serviceCharge,
+        total: bill.total,
+        paymentMethod: bill.paymentMethod,
+        splitSummary: bill.splitSummary,
+        paymentSplits: bill.paymentSplits,
+        cashTendered: bill.cashTendered,
+        changeDue: bill.changeDue,
+        discountReason: bill.discountReason,
+        cashierName: bill.cashierName,
+        guestName: bill.guestName,
+        guestPhone: bill.guestPhone,
+        status: 'cancelled',
+        cancelledBy: actor,
+        cancelReason: 'All items voided: $cleanReason',
+        cancelledAt: now,
+        refundedAmount: bill.refundedAmount,
+        refundHistory: bill.refundHistory,
+        reprintCount: bill.reprintCount,
+        createdAt: bill.createdAt,
+        syncedToFirebase: firebase.isConnected,
+      );
+      _orders[billIdx] = voidedBill;
+      for (final kot in _kots.where((k) =>
+          k.orderId == bill.id &&
+          k.status != KOTStatus.served &&
+          k.status != KOTStatus.cancelled)) {
+        kot.status = KOTStatus.cancelled;
+        await offlineSync.saveKOT(kot);
+        await historyApi.upsertKOT(kot);
+      }
+      await offlineSync.saveOrder(voidedBill);
+      await historyApi.upsertOrder(voidedBill);
+      await ApiService().upsertPosOrder(voidedBill.toMap());
     } else {
       final updatedBill = _recomputeBillOrder(bill, updatedItems);
       _orders[billIdx] = updatedBill;
@@ -3076,7 +3581,40 @@ class POSStore extends ChangeNotifier {
     ));
     final double newAlcSub = _r2(items
         .fold(0.0, (sum, i) => sum + _mapAlcoholAmount(i)));
-    final double newDisc = bill.discount.clamp(0.0, newSub);
+    final double newFoodSub = (newSub - newAlcSub).clamp(0.0, newSub);
+
+    // Re-evaluate coupon eligibility & food-only cap dynamically
+    double newCouponDisc = 0.0;
+    double foodOnlyDisc = 0.0;
+    String nextCouponCode = bill.couponCode;
+    if (bill.couponCode.trim().isNotEmpty) {
+      final promo = _coupons
+          .where((c) => c.code.toUpperCase() == bill.couponCode.trim().toUpperCase())
+          .firstOrNull;
+      if (promo != null) {
+        final double eligible = promo.excludeLiquor ? newFoodSub : newSub;
+        if (eligible > 0 && newSub >= promo.minOrder) {
+          newCouponDisc = _r2(promo.calculateDiscount(eligible).clamp(0.0, eligible));
+          if (promo.excludeLiquor) {
+            foodOnlyDisc = newCouponDisc;
+          }
+        } else {
+          newCouponDisc = 0.0;
+          nextCouponCode = '';
+        }
+      } else {
+        newCouponDisc = bill.couponDiscount.clamp(0.0, newSub);
+      }
+    }
+
+    final remainingAfterCoupon = (newSub - newCouponDisc).clamp(0.0, newSub);
+    final double rawAdHoc = bill.discountReason.startsWith('100% Comp')
+        ? remainingAfterCoupon
+        : (bill.adHocDiscount > 0
+            ? bill.adHocDiscount
+            : (bill.discount - bill.couponDiscount).clamp(0.0, double.infinity));
+    final double newAdHocDisc = _r2(rawAdHoc.clamp(0.0, remainingAfterCoupon));
+    final double newDisc = _r2((newCouponDisc + newAdHocDisc).clamp(0.0, newSub));
     final double newSvc = bill.serviceCharge > 0
         ? _r2((newSub - newDisc).clamp(0.0, double.infinity) * 0.05)
         : 0.0;
@@ -3085,16 +3623,21 @@ class POSStore extends ChangeNotifier {
       alcoholSubtotal: newAlcSub,
       discount: newDisc,
       serviceCharge: newSvc,
+      foodOnlyDiscount: foodOnlyDisc,
     );
     return BillOrder(
       id: bill.id,
       section: bill.section,
+      venueId: bill.venueId,
+      venueName: bill.venueName,
       tableNumber: bill.tableNumber,
       roomNumber: bill.roomNumber,
       items: items,
       subtotal: newSub,
       discount: newDisc,
-      couponCode: bill.couponCode,
+      couponDiscount: newCouponDisc,
+      adHocDiscount: newAdHocDisc,
+      couponCode: nextCouponCode,
       cgst: taxResult.cgst,
       sgst: taxResult.sgst,
       liquorTax: taxResult.liquorTax,
@@ -3137,48 +3680,59 @@ class POSStore extends ChangeNotifier {
         : <Map<String, dynamic>>[];
 
     bool productsChanged = false;
+    final skipStockRestore = kot.ticketType == 'CANCEL';
     for (final kotItem in kot.items) {
       int qtyToRestore = kotItem.quantity;
       int deductionPerUnit = 1;
+      String? matchedProdId;
+      final kotItemLower = kotItem.name.trim().toLowerCase();
 
-      if (bill != null && bill.isOpen) {
+      if (bill != null && bill.isOpen && !skipStockRestore) {
         for (var i = remainingBillItems.length - 1; i >= 0; i--) {
           final m = remainingBillItems[i];
-          if ((m['name']?.toString() ?? '') == kotItem.name) {
+          final rawName = (m['name']?.toString() ?? '').trim();
+          final opt = (m['selectedOption']?.toString() ?? '').trim();
+          final displayLine = opt.isNotEmpty ? '$rawName ($opt)' : rawName;
+          if (rawName.toLowerCase() == kotItemLower ||
+              displayLine.toLowerCase() == kotItemLower) {
+            matchedProdId = m['productId']?.toString();
             deductionPerUnit =
                 (m['deductionPerUnit'] as num?)?.toInt() ?? deductionPerUnit;
             final lineQty = (m['quantity'] as num?)?.toInt() ?? 1;
             if (lineQty <= qtyToRestore) {
               remainingBillItems.removeAt(i);
             } else {
-              remainingBillItems[i] = {
-                ...m,
-                'quantity': lineQty - qtyToRestore,
-              };
+              final nextQty = lineQty - qtyToRestore;
+              final updatedLine = <String, dynamic>{...m, 'quantity': nextQty};
+              final linePrice =
+                  (updatedLine['price'] as num?)?.toDouble() ?? 0.0;
+              if (updatedLine['alcoholAmount'] != null && lineQty > 0) {
+                final perUnitAlc =
+                    ((updatedLine['alcoholAmount'] as num).toDouble()) /
+                        lineQty;
+                updatedLine['alcoholAmount'] = _r2(perUnitAlc * nextQty);
+              } else if (_isAlcoholItemMap(updatedLine)) {
+                updatedLine['alcoholAmount'] = _r2(linePrice * nextQty);
+              }
+              remainingBillItems[i] = updatedLine;
             }
             break;
           }
         }
       }
 
-      final pIdx = _products.indexWhere(
-        (p) =>
-            kotItem.name == p.name || kotItem.name.startsWith('${p.name} ('),
+      if (skipStockRestore) continue;
+      final pIdx = _findProductIndexByLine(
+        productId: matchedProdId,
+        itemName: kotItem.name,
       );
       if (pIdx >= 0) {
         final p = _products[pIdx];
-        if (deductionPerUnit == 1 && p.unit == 'ml') {
-          final lower = kotItem.name.toLowerCase();
-          if (lower.contains('750ml') || lower.contains('full bottle')) {
-            deductionPerUnit = 750;
-          } else if (lower.contains('90ml')) {
-            deductionPerUnit = 90;
-          } else if (lower.contains('60ml')) {
-            deductionPerUnit = 60;
-          } else {
-            deductionPerUnit = p.deductionPerUnit;
-          }
-        }
+        deductionPerUnit = _resolveDeductionPerUnit(
+          p,
+          kotItem.name,
+          lineDeduction: deductionPerUnit,
+        );
         final restoredAmount = qtyToRestore * deductionPerUnit;
         _products[pIdx] = p.copyWith(
           stockLeft: p.stockLeft + restoredAmount,
@@ -3197,6 +3751,10 @@ class POSStore extends ChangeNotifier {
     if (bill != null && bill.isOpen) {
       if (remainingBillItems.isEmpty) {
         _orders.removeAt(billIdx);
+        final delList = offlineSync.loadStringList('deleted_order_ids') ?? <String>[];
+        if (!delList.contains(bill.id)) {
+          await offlineSync.saveStringList('deleted_order_ids', [...delList, bill.id]);
+        }
         await offlineSync.deleteOrder(bill.id);
         await historyApi.deleteOrder(bill.id);
         await ApiService().deletePosOrder(bill.id);
@@ -3254,9 +3812,6 @@ class POSStore extends ChangeNotifier {
       }
 
       _kots[idx].status = next;
-      await offlineSync.saveKOT(_kots[idx]);
-      await historyApi.upsertKOT(_kots[idx]);
-
       if (next == KOTStatus.ready) {
         addNotification(
           'KOT Ready (${_kots[idx].destination})',
@@ -3264,8 +3819,10 @@ class POSStore extends ChangeNotifier {
           'kot',
         );
       }
-
       notifyListeners();
+
+      await offlineSync.saveKOT(_kots[idx]);
+      await historyApi.upsertKOT(_kots[idx]);
       return true;
     } finally {
       _advancingKotIds.remove(kotId);
@@ -3328,9 +3885,10 @@ class POSStore extends ChangeNotifier {
   }
 
   Future<bool> recallLastServedKOT({String? destination}) async {
+    final destUpper = destination?.toUpperCase();
     final idx = _kots.indexWhere((k) =>
         k.status == KOTStatus.served &&
-        (destination == null || k.destination == destination));
+        (destUpper == null || k.destination.toUpperCase() == destUpper));
     if (idx < 0) return false;
     _kots[idx].status = KOTStatus.ready;
     await offlineSync.saveKOT(_kots[idx]);
@@ -3848,6 +4406,13 @@ class POSStore extends ChangeNotifier {
   }
 
   Future<String?> addReservation(TableReservation res) async {
+    final cap = tableCapacity(res.tableNumber);
+    if (res.partySize <= 0) {
+      return 'Party size must be at least 1 guest.';
+    }
+    if (res.partySize > cap) {
+      return '${res.tableNumber} supports a maximum of $cap ${cap == 1 ? 'seat' : 'seats'} (requested ${res.partySize}). Choose a larger table or split booking.';
+    }
     final conflict = findReservationConflict(res);
     if (conflict != null) return conflict;
     _reservations.insert(0, res);
@@ -4079,7 +4644,8 @@ class POSStore extends ChangeNotifier {
 
   // ==================== SHIFT & CASH DRAWER (Z-REPORT) ====================
   ({double cash, double upi, double card, double room}) computeLiveShiftTotals(
-      ShiftRecord shift) {
+      ShiftRecord shift,
+      {String sectionFilter = 'all'}) {
     final endTime = shift.closedAt ?? DateTime.now();
     double cash = 0.0;
     double upi = 0.0;
@@ -4088,24 +4654,39 @@ class POSStore extends ChangeNotifier {
 
     for (final o in _orders) {
       if (!o.isPaid) continue;
+      if ((o.total - o.refundedAmount) <= 0.01) continue;
       if (o.createdAt.isBefore(shift.openedAt) || o.createdAt.isAfter(endTime)) {
         continue;
       }
-      final netRatio = o.total > 0
-          ? ((o.total - o.refundedAmount).clamp(0.0, o.total) / o.total)
-          : 1.0;
+      final double netFull = (o.total - o.refundedAmount).clamp(0.0, o.total);
+      double secScale = 1.0;
+      if (sectionFilter != 'all') {
+        final hasBar = o.items.any((i) => isBarOrderItem(i, o.section));
+        final hasRest = o.items.any((i) => !isBarOrderItem(i, o.section));
+        final matches = sectionFilter == 'bar'
+            ? (hasBar || (o.items.isEmpty && o.section == 'bar'))
+            : (hasRest || (o.items.isEmpty && o.section == 'restaurant'));
+        if (!matches) continue;
+        final split = computeSectionBreakdown(o);
+        final secTarget = sectionFilter == 'bar' ? split.barTotal : split.kitchenTotal;
+        if (secTarget <= 0.005) continue;
+        secScale = netFull > 0 ? (secTarget / netFull) : 1.0;
+      }
+      final netRatio = o.total > 0 ? (netFull / o.total) : 1.0;
+      final payRatio = netRatio * secScale;
       if (o.paymentSplits.isNotEmpty) {
-        cash += (o.paymentSplits['Cash'] ?? 0.0) * netRatio;
-        upi += (o.paymentSplits['UPI'] ?? 0.0) * netRatio;
-        card += (o.paymentSplits['Card'] ?? 0.0) * netRatio;
+        cash += (o.paymentSplits['Cash'] ?? 0.0) * payRatio;
+        upi += (o.paymentSplits['UPI'] ?? 0.0) * payRatio;
+        card += (o.paymentSplits['Card'] ?? 0.0) * payRatio;
+        room += (o.paymentSplits['Room Charge'] ?? 0.0) * payRatio;
       } else if (o.paymentMethod.contains('Cash')) {
-        cash += o.total * netRatio;
+        cash += o.total * payRatio;
       } else if (o.paymentMethod.contains('UPI')) {
-        upi += o.total * netRatio;
+        upi += o.total * payRatio;
       } else if (o.paymentMethod.contains('Card')) {
-        card += o.total * netRatio;
+        card += o.total * payRatio;
       } else if (o.paymentMethod == 'Room Charge') {
-        room += o.total * netRatio;
+        room += o.total * payRatio;
       }
     }
     return (
@@ -4544,5 +5125,10 @@ class POSStore extends ChangeNotifier {
           ],
         ),
         Product(id: '61', name: 'Fish Curry', price: 210, category: 'Fish', section: 'restaurant', type: 'kitchen', isVeg: false, stockLeft: 30, maxStock: 60, unit: 'pcs', deductionPerUnit: 1),
+
+        // Juice Menu
+        Product(id: '77', name: 'Lime Juice', price: 50, category: 'Juice Menu', section: 'restaurant', type: 'kitchen', isVeg: true, stockLeft: 60, maxStock: 100, unit: 'pcs', deductionPerUnit: 1),
+        Product(id: '78', name: 'Pineapple Juice', price: 70, category: 'Juice Menu', section: 'restaurant', type: 'kitchen', isVeg: true, stockLeft: 50, maxStock: 100, unit: 'pcs', deductionPerUnit: 1),
+        Product(id: '79', name: 'Watermelon Juice', price: 70, category: 'Juice Menu', section: 'restaurant', type: 'kitchen', isVeg: true, stockLeft: 50, maxStock: 100, unit: 'pcs', deductionPerUnit: 1),
       ];
 }

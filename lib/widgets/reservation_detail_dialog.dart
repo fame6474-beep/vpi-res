@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../models/models.dart';
 import '../services/api_service.dart';
+import '../services/audit_service.dart';
 import '../services/auth_service.dart';
 import '../services/config_service.dart';
 import '../services/pdf_service.dart';
@@ -327,15 +328,16 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
   }
 
   void _onSelectRoom(Room rm) {
+    if (_res.status.toUpperCase() != 'CONFIRMED') return;
     setState(() {
       _selectedRoomNumber = rm.roomNumber;
       _selectedRoomType = rm.roomTypeName;
     });
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('Assigned Room ${rm.roomNumber} (${rm.roomTypeName}) for check-in.'),
+        content: Text('Selected Room ${rm.roomNumber} (${rm.roomTypeName}) for check-in.'),
         duration: const Duration(seconds: 2),
-        backgroundColor: const Color(0xFF15803D),
+        backgroundColor: rm.roomNumber == _res.roomNumber ? const Color(0xFF15803D) : const Color(0xFFD97706),
       ),
     );
   }
@@ -827,6 +829,58 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
       return;
     }
 
+    final previousRoom = _res.roomNumber;
+    if (previousRoom.isNotEmpty && targetRoom != previousRoom) {
+      final confirmedChange = await showDialog<bool>(
+        context: context,
+        builder: (cCtx) => AlertDialog(
+          backgroundColor: Colors.white,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Row(
+            children: [
+              Icon(Icons.warning_amber_rounded, color: Color(0xFFD97706), size: 22),
+              SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Confirm Room Change for Check-In',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+                ),
+              ),
+            ],
+          ),
+          content: Text(
+            'This booking (#${_res.reservationNumber}) was originally assigned to Room $previousRoom, but Room $targetRoom is currently selected.\n\nDo you want to check in ${_res.guestName} into Room $targetRoom instead of Room $previousRoom?',
+            style: const TextStyle(fontSize: 13, color: Color(0xFF334155)),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(cCtx, false),
+              child: Text('Keep Room $previousRoom', style: const TextStyle(color: Color(0xFF004AC6), fontWeight: FontWeight.w600)),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(cCtx, true),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFD97706),
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              ),
+              child: Text('Check-In to Room $targetRoom'),
+            ),
+          ],
+        ),
+      );
+      if (confirmedChange != true) {
+        if (mounted) {
+          setState(() {
+            _selectedRoomNumber = previousRoom;
+            _selectedRoomType = _res.roomTypeName;
+          });
+        }
+        return;
+      }
+    }
+    if (!mounted) return;
+
     setState(() => _loading = true);
     final targetType = _selectedRoomType.isNotEmpty ? _selectedRoomType : _res.roomTypeName;
     final resp = await _api.checkInGuest(
@@ -837,6 +891,20 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
       roomId: targetRoom,
       roomTypeName: targetType,
     );
+    if (resp['success'] == true) {
+      final actor = _auth.currentUser;
+      final changedNote = (previousRoom.isNotEmpty && targetRoom != previousRoom)
+          ? ' (reassigned from Room $previousRoom)'
+          : '';
+      await AuditService().logEvent(
+        actor: '${actor.name} (${actor.roleCode})',
+        action: 'GUEST_CHECK_IN',
+        category: 'CHECKIN',
+        entity: 'Room $targetRoom • #${_res.reservationNumber}',
+        desc: 'Checked in ${_res.guestName} into Room $targetRoom ($targetType)$changedNote.',
+      );
+    }
+    if (!mounted) return;
     setState(() {
       _loading = false;
       if (resp['success'] == true) {
@@ -877,41 +945,266 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
 
   Future<void> _executeCheckOut() async {
     setState(() => _loading = true);
+    final fresh = await _api.getFreshReservation(_res);
+    if (!mounted) return;
+    setState(() {
+      _res = fresh;
+      _extraCharges = List<Map<String, dynamic>>.from(fresh.extraCharges);
+    });
+
+    final double unpaidRoom =
+        fresh.paymentStatus == 'PAID' ? 0.0 : fresh.totalAmount;
+    final double unpaidExtras = fresh.unpaidExtraChargesTotal;
+    final double dueNow = unpaidRoom + unpaidExtras;
+
+    String collectMethod = 'UPI';
+    bool confirmed = dueNow <= 0.01;
+    if (dueNow > 0.01) {
+      setState(() => _loading = false);
+      final proceed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setDlg) => AlertDialog(
+            backgroundColor: Colors.white,
+            title: const Row(
+              children: [
+                Icon(Icons.payments_outlined, color: Color(0xFFB45309)),
+                SizedBox(width: 8),
+                Text('Settle Unpaid Folio Balance',
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+              ],
+            ),
+            content: SizedBox(
+              width: 380,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFEF3C7),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xFFFDE68A)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Balance Due at Check-Out: ${_currency.format(dueNow)}',
+                          style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF92400E)),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Room: ${fresh.paymentStatus == 'PAID' ? 'Paid' : _currency.format(unpaidRoom)} • POS / Extras Due: ${_currency.format(unpaidExtras)}',
+                          style: const TextStyle(
+                              fontSize: 11.5, color: Color(0xFF78350F)),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text('Collection Mode:',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: ['UPI', 'Cash', 'Card', 'Bank Transfer'].map((m) {
+                      final sel = collectMethod == m;
+                      return ChoiceChip(
+                        label: Text(m),
+                        selected: sel,
+                        onSelected: (_) => setDlg(() => collectMethod = m),
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 8),
+                  CheckboxListTile(
+                    value: confirmed,
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    onChanged: (v) => setDlg(() => confirmed = v == true),
+                    title: Text(
+                      'Confirmed ${_currency.format(dueNow)} collected via $collectMethod',
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel'),
+              ),
+              ElevatedButton(
+                onPressed: confirmed ? () => Navigator.pop(ctx, true) : null,
+                style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF0F172A),
+                    foregroundColor: Colors.white),
+                child: Text('Collect ${_currency.format(dueNow)} & Check-Out'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (proceed != true || !mounted) return;
+      setState(() => _loading = true);
+    }
+
+    final settledExtras = _extraCharges.map((c) {
+      final copy = Map<String, dynamic>.from(c);
+      copy['settled'] = true;
+      if (c['settled'] != true && dueNow > 0.01) {
+        copy['collectedMethod'] = collectMethod;
+      }
+      return copy;
+    }).toList();
+
     final resp = await _api.checkOutGuest(
       reservationId: _res.id,
       paymentStatus: 'PAID',
+      additionalCharges: fresh.extraChargesTotal,
+      extraCharges: settledExtras,
+      checkoutNotes: dueNow > 0.01
+          ? 'Collected ${_currency.format(dueNow)} via $collectMethod at Check-Out'
+          : null,
     );
+    if (resp['success'] == true) {
+      final actor = _auth.currentUser;
+      await AuditService().logEvent(
+        actor: '${actor.name} (${actor.roleCode})',
+        action: 'GUEST_CHECK_OUT',
+        category: 'CHECKIN',
+        entity: 'Room ${_res.roomNumber} • #${_res.reservationNumber}',
+        desc: 'Checked out ${_res.guestName} from Room ${_res.roomNumber} (Status: PAID${dueNow > 0.01 ? ', Collected ${_currency.format(dueNow)} via $collectMethod' : ''}).',
+      );
+    }
+    if (!mounted) return;
     setState(() {
       _loading = false;
       if (resp['success'] == true) {
-        _res = Reservation(
-          id: _res.id,
-          reservationNumber: _res.reservationNumber,
-          guestName: _res.guestName,
-          guestEmail: _res.guestEmail,
-          guestPhone: _res.guestPhone,
-          adults: _res.adults,
-          children: _res.children,
-          checkInDate: _res.checkInDate,
-          checkOutDate: _res.checkOutDate,
+        _extraCharges = settledExtras;
+        _res = _res.copyWith(
           status: 'CHECKED_OUT',
-          totalAmount: _res.totalAmount,
           paymentStatus: 'PAID',
-          otaReservationId: _res.otaReservationId,
-          specialRequests: _res.specialRequests,
-          roomNumber: _res.roomNumber,
-          roomTypeName: _res.roomTypeName,
-          channelName: _res.channelName,
-          channelCode: _res.channelCode,
-          idScanType: _res.idScanType,
-          idProofNumber: _res.idProofNumber,
-          idScanUrl: _res.idScanUrl,
-          idVerified: _res.idVerified,
+          additionalCharges: fresh.extraChargesTotal,
+          extraCharges: settledExtras,
         );
         _message = 'Check-out completed! Room marked Dirty for housekeeping turnover.';
         widget.onRefresh();
       } else {
         _message = 'Check-out failed: ${resp['error'] ?? 'Error'}';
+      }
+    });
+  }
+
+  Future<void> _openEditHeadcountDialog() async {
+    int tempAdults = _res.adults;
+    int tempChildren = _res.children;
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          backgroundColor: Colors.white,
+          title: const Text('Edit Room Guest Headcount',
+              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+          content: SizedBox(
+            width: 320,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text('Adults (12+ yrs)',
+                        style: TextStyle(fontWeight: FontWeight.w600)),
+                    Row(
+                      children: [
+                        IconButton(
+                          tooltip: 'Decrease adults',
+                          onPressed: tempAdults > 1
+                              ? () => setDlg(() => tempAdults--)
+                              : null,
+                          icon: const Icon(Icons.remove_circle_outline),
+                        ),
+                        Text('$tempAdults',
+                            style: const TextStyle(
+                                fontSize: 15, fontWeight: FontWeight.bold)),
+                        IconButton(
+                          tooltip: 'Increase adults',
+                          onPressed: tempAdults < 20
+                              ? () => setDlg(() => tempAdults++)
+                              : null,
+                          icon: const Icon(Icons.add_circle_outline),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text('Children (0-11 yrs)',
+                        style: TextStyle(fontWeight: FontWeight.w600)),
+                    Row(
+                      children: [
+                        IconButton(
+                          tooltip: 'Decrease children',
+                          onPressed: tempChildren > 0
+                              ? () => setDlg(() => tempChildren--)
+                              : null,
+                          icon: const Icon(Icons.remove_circle_outline),
+                        ),
+                        Text('$tempChildren',
+                            style: const TextStyle(
+                                fontSize: 15, fontWeight: FontWeight.bold)),
+                        IconButton(
+                          tooltip: 'Increase children',
+                          onPressed: tempChildren < 20
+                              ? () => setDlg(() => tempChildren++)
+                              : null,
+                          icon: const Icon(Icons.add_circle_outline),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF2563EB),
+                  foregroundColor: Colors.white),
+              child: const Text('Save Headcount'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (saved != true || !mounted) return;
+    setState(() => _loading = true);
+    final ok = await _api.updateReservationHeadcount(_res.id, tempAdults, tempChildren);
+    if (!mounted) return;
+    setState(() {
+      _loading = false;
+      if (ok) {
+        _res = _res.copyWith(adults: tempAdults, children: tempChildren);
+        _message = 'Updated headcount to $tempAdults Adult(s), $tempChildren Child(ren).';
+        widget.onRefresh();
+      } else {
+        _message = 'Failed to update headcount.';
       }
     });
   }
@@ -2848,8 +3141,8 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
                           const SizedBox(height: 2),
                           Text(
                             isConfirmed
-                                ? 'Select available room below to finalize check-in. Room inventory is verified in real-time.'
-                                : 'Assigned room for this booking. Tap any available room to change room assignment.',
+                                ? 'Select available room below to finalize check-in. Room changes from booked Room ${_res.roomNumber} require confirmation.'
+                                : 'Assigned room for this booking (locked after check-in).',
                             style: const TextStyle(fontSize: 10.5, color: Color(0xFF64748B)),
                           ),
                         ],
@@ -2895,6 +3188,43 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
             ],
           ),
           const SizedBox(height: 14),
+          if (isConfirmed && _res.roomNumber.isNotEmpty && assignedNum != _res.roomNumber) ...[
+            Container(
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFEF3C7),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: const Color(0xFFF59E0B)),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.swap_horiz, size: 16, color: Color(0xFFB45309)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Room changed from booked Room ${_res.roomNumber} to Room $assignedNum (pending confirmation on check-in).',
+                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF92400E)),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () {
+                      setState(() {
+                        _selectedRoomNumber = _res.roomNumber;
+                        _selectedRoomType = _res.roomTypeName;
+                      });
+                    },
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    child: Text('Reset to ${_res.roomNumber}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFFB45309))),
+                  ),
+                ],
+              ),
+            ),
+          ],
 
           // Room chips grid
           if (displayRooms.isEmpty)
@@ -2976,7 +3306,7 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
                 return Material(
                   color: Colors.transparent,
                   child: InkWell(
-                    onTap: (!isAvailable && !isSelected) ? null : () => _onSelectRoom(rm),
+                    onTap: (!isConfirmed || (!isAvailable && !isSelected)) ? null : () => _onSelectRoom(rm),
                     borderRadius: BorderRadius.circular(10),
                     child: Container(
                       width: 135,
@@ -3122,7 +3452,34 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
                   'Room ${_selectedRoomNumber.isNotEmpty ? _selectedRoomNumber : _res.roomNumber}',
                   Icons.meeting_room_outlined,
                 ),
-                _infoCard(colWidth, 'Guests Headcount', '${_res.adults} Adult(s), ${_res.children} Child(ren)', Icons.group_outlined),
+                _infoCard(
+                  colWidth,
+                  'Guests Headcount',
+                  '${_res.adults} Adult(s), ${_res.children} Child(ren)',
+                  Icons.group_outlined,
+                  action: (_res.status.toUpperCase() != 'CANCELLED')
+                      ? InkWell(
+                          onTap: _loading ? null : _openEditHeadcountDialog,
+                          borderRadius: BorderRadius.circular(6),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFEEF2FF),
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(color: const Color(0xFFC7D2FE)),
+                            ),
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.edit, size: 10, color: Color(0xFF4F46E5)),
+                                SizedBox(width: 2),
+                                Text('Edit', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: Color(0xFF4F46E5))),
+                              ],
+                            ),
+                          ),
+                        )
+                      : null,
+                ),
                 _infoCard(colWidth, 'Contact Email', _res.guestEmail.isNotEmpty ? _res.guestEmail : 'None provided', Icons.email_outlined),
                 _infoCard(colWidth, 'Phone Number', _res.guestPhone ?? 'None provided', Icons.phone_outlined),
                 _infoCard(colWidth, 'External OTA ID', _res.otaReservationId ?? 'Direct Booking', Icons.travel_explore),

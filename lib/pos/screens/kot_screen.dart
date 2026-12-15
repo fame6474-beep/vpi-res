@@ -79,7 +79,11 @@ class _KOTScreenState extends State<KOTScreen> {
         .toList();
     final showBar = effectiveLane == 'both' || effectiveLane == 'bar';
     final showKitchen = effectiveLane == 'both' || effectiveLane == 'kitchen';
-    final hasServed = store.kots.any((k) => k.status == KOTStatus.served);
+    final hasServed = store.kots.any((k) =>
+        k.status == KOTStatus.served &&
+        (effectiveLane == 'both' ||
+            (effectiveLane == 'bar' && k.destination == 'BAR') ||
+            (effectiveLane == 'kitchen' && k.destination == 'KITCHEN')));
 
     return Padding(
       padding: const EdgeInsets.all(24),
@@ -116,26 +120,53 @@ class _KOTScreenState extends State<KOTScreen> {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   if (canBar && canRest)
-                    SegmentedButton<String>(
-                      segments: const [
-                        ButtonSegment(value: 'auto', label: Text('Role View')),
-                        ButtonSegment(value: 'both', label: Text('Both')),
-                        ButtonSegment(value: 'bar', label: Text('Bar')),
-                        ButtonSegment(value: 'kitchen', label: Text('Kitchen')),
-                      ],
-                      selected: {_laneFilter},
-                      onSelectionChanged: (s) =>
-                          setState(() => _laneFilter = s.first),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: SegmentedButton<String>(
+                        segments: const [
+                          ButtonSegment(
+                              value: 'auto',
+                              label: Text('Role View',
+                                  softWrap: false, maxLines: 1)),
+                          ButtonSegment(
+                              value: 'both',
+                              label:
+                                  Text('Both', softWrap: false, maxLines: 1)),
+                          ButtonSegment(
+                              value: 'bar',
+                              label: Text('Bar', softWrap: false, maxLines: 1)),
+                          ButtonSegment(
+                              value: 'kitchen',
+                              label: Text('Kitchen',
+                                  softWrap: false, maxLines: 1)),
+                        ],
+                        selected: {_laneFilter},
+                        onSelectionChanged: (s) =>
+                            setState(() => _laneFilter = s.first),
+                      ),
                     ),
-                  SegmentedButton<String>(
-                    segments: const [
-                      ButtonSegment(value: 'active', label: Text('Active')),
-                      ButtonSegment(value: 'completed', label: Text('Served')),
-                      ButtonSegment(value: 'all', label: Text('All')),
-                    ],
-                    selected: {_viewFilter},
-                    onSelectionChanged: (s) =>
-                        setState(() => _viewFilter = s.first),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: SegmentedButton<String>(
+                      segments: const [
+                        ButtonSegment(
+                            value: 'active',
+                            label:
+                                Text('Active', softWrap: false, maxLines: 1)),
+                        ButtonSegment(
+                            value: 'completed',
+                            label:
+                                Text('Served', softWrap: false, maxLines: 1)),
+                        ButtonSegment(
+                            value: 'all',
+                            label: Text('All', softWrap: false, maxLines: 1)),
+                      ],
+                      selected: {_viewFilter},
+                      onSelectionChanged: (s) =>
+                          setState(() => _viewFilter = s.first),
+                    ),
                   ),
                   FilterChip(
                     avatar: Icon(
@@ -420,8 +451,10 @@ class _KOTLane extends StatelessWidget {
                                     color: Color(0xFF111827),
                                   ),
                                 ),
-                                Row(
-                                  mainAxisSize: MainAxisSize.min,
+                                Wrap(
+                                  spacing: 4,
+                                  runSpacing: 4,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
                                   children: [
                                     if (kot.ticketType != 'NEW')
                                       Container(

@@ -10,6 +10,7 @@ import 'security_service.dart';
 class ApiService {
   // Production Cloud Realtime Database (100% online multi-device synchronization)
   static const String firebaseUrl = 'https://hotel-varkala-park-pms-default-rtdb.asia-southeast1.firebasedatabase.app';
+  static const String firebaseWebApiKey = String.fromEnvironment('FIREBASE_WEB_API_KEY');
   static String get baseUrl {
     if (kIsWeb) {
       final origin = Uri.base.origin;
@@ -18,6 +19,81 @@ class ApiService {
     return '';
   }
   static String? authToken;
+
+  static bool get hasFirebaseIdToken =>
+      authToken != null && authToken!.isNotEmpty && !authToken!.startsWith('fbt_');
+
+  static void setAuthToken(String? token) {
+    authToken = token;
+    OfflineSyncService.firebaseIdToken = hasFirebaseIdToken ? token : null;
+  }
+
+  static Uri rtdbUri(String rawUrl) {
+    final uri = Uri.parse(rawUrl);
+    if (!hasFirebaseIdToken || uri.queryParameters.containsKey('auth')) {
+      return uri;
+    }
+    return uri.replace(
+      queryParameters: {
+        ...uri.queryParameters,
+        'auth': authToken!,
+      },
+    );
+  }
+
+  static Future<String?> signInFirebaseRest({
+    String? email,
+    String? password,
+  }) async {
+    if (firebaseWebApiKey.isEmpty) return null;
+    try {
+      if (email != null &&
+          email.contains('@') &&
+          password != null &&
+          password.isNotEmpty) {
+        final uri = Uri.parse(
+          'https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=$firebaseWebApiKey',
+        );
+        final res = await http
+            .post(
+              uri,
+              headers: {'Content-Type': 'application/json'},
+              body: jsonEncode({
+                'email': email.trim(),
+                'password': password,
+                'returnSecureToken': true,
+              }),
+            )
+            .timeout(const Duration(seconds: 5));
+        if (res.statusCode == 200) {
+          final tok = jsonDecode(res.body)['idToken']?.toString();
+          if (tok != null && tok.isNotEmpty) {
+            setAuthToken(tok);
+            return tok;
+          }
+        }
+      }
+      // Fallback to Firebase Anonymous Auth session when configured in Console
+      final anonUri = Uri.parse(
+        'https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=$firebaseWebApiKey',
+      );
+      final anonRes = await http
+          .post(
+            anonUri,
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({'returnSecureToken': true}),
+          )
+          .timeout(const Duration(seconds: 5));
+      if (anonRes.statusCode == 200) {
+        final tok = jsonDecode(anonRes.body)['idToken']?.toString();
+        if (tok != null && tok.isNotEmpty) {
+          setAuthToken(tok);
+          return tok;
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
   static String configuredCheckOutTime = '11:00';
   static bool _runningAutoCheckOut = false;
   static void Function(Room updatedRoom)? onRoomUpdated;
@@ -97,13 +173,13 @@ class ApiService {
 
   Future<bool> resetTestData() async {
     try {
-      await http.delete(Uri.parse('$firebaseUrl/test_env_integrated/reservations.json'));
-      await http.delete(Uri.parse('$firebaseUrl/test_env_integrated/guests.json'));
-      await http.delete(Uri.parse('$firebaseUrl/test_env_integrated/scans.json'));
+      await http.delete(rtdbUri('$firebaseUrl/test_env_integrated/reservations.json'));
+      await http.delete(rtdbUri('$firebaseUrl/test_env_integrated/guests.json'));
+      await http.delete(rtdbUri('$firebaseUrl/test_env_integrated/scans.json'));
 
       final rooms = fallbackRooms.map((r) => r.toJson()).toList();
       await http.put(
-        Uri.parse('$firebaseUrl/test_env_integrated/rooms.json'),
+        rtdbUri('$firebaseUrl/test_env_integrated/rooms.json'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode(rooms),
       );
@@ -127,23 +203,23 @@ class ApiService {
         ...authHeaders(),
       };
 
-  // In-memory fallback dataset for seamless offline / instant preview
+  // In-memory fallback dataset synced with live property configuration
   static final List<Room> fallbackRooms = [
     Room(id: 'r101', roomNumber: '101', floor: 1, status: 'CLEAN', roomTypeName: 'Deluxe Non-AC Room', basePrice: 1700),
-    Room(id: 'r102', roomNumber: '102', floor: 1, status: 'CLEAN', roomTypeName: 'Deluxe Non-AC Room', basePrice: 1700),
-    Room(id: 'r104', roomNumber: '104', floor: 1, status: 'CLEAN', roomTypeName: 'Deluxe Non-AC Room', basePrice: 1700),
-    Room(id: 'r105', roomNumber: '105', floor: 1, status: 'CLEAN', roomTypeName: 'Deluxe Non-AC Room', basePrice: 1700),
-    Room(id: 'r106', roomNumber: '106', floor: 1, status: 'CLEAN', roomTypeName: 'Deluxe Non-AC Room', basePrice: 1700),
-    Room(id: 'r107', roomNumber: '107', floor: 1, status: 'CLEAN', roomTypeName: 'Deluxe Non-AC Room (Disabled / Accessible)', basePrice: 1700),
+    Room(id: 'r102', roomNumber: '102', floor: 1, status: 'CLEAN', roomTypeCode: 'DELUXE_AC', roomTypeId: 'cat_ac', roomTypeName: 'Deluxe AC Room', basePrice: 2000),
+    Room(id: 'r104', roomNumber: '104', floor: 1, status: 'CLEAN', roomTypeCode: 'DELUXE_AC', roomTypeId: 'cat_ac', roomTypeName: 'Deluxe AC Room', basePrice: 2000),
+    Room(id: 'r105', roomNumber: '105', floor: 1, status: 'CLEAN', roomTypeCode: 'DELUXE_AC', roomTypeId: 'cat_ac', roomTypeName: 'Deluxe AC Room', basePrice: 2000),
+    Room(id: 'r106', roomNumber: '106', floor: 1, status: 'CLEAN', roomTypeCode: 'DELUXE_AC', roomTypeId: 'cat_ac', roomTypeName: 'Deluxe AC Room', basePrice: 2000),
+    Room(id: 'r107', roomNumber: '107', floor: 1, status: 'MAINTENANCE', roomTypeCode: 'DELUXE_AC', roomTypeId: 'cat_ac', roomTypeName: 'Deluxe AC Room', basePrice: 2000),
     Room(id: 'r201', roomNumber: '201', floor: 2, status: 'CLEAN', roomTypeName: 'Deluxe AC Room', basePrice: 2000),
     Room(id: 'r202', roomNumber: '202', floor: 2, status: 'CLEAN', roomTypeName: 'Deluxe AC Room', basePrice: 2000),
     Room(id: 'r203', roomNumber: '203', floor: 2, status: 'CLEAN', roomTypeName: 'Deluxe AC Room', basePrice: 2000),
     Room(id: 'r204', roomNumber: '204', floor: 2, status: 'CLEAN', roomTypeName: 'Deluxe AC Room', basePrice: 2000),
-    Room(id: 'r205', roomNumber: '205', floor: 2, status: 'CLEAN', roomTypeName: 'Deluxe AC Room', basePrice: 2000),
-    Room(id: 'r206', roomNumber: '206', floor: 2, status: 'CLEAN', roomTypeName: 'Deluxe AC Room', basePrice: 2000),
+    Room(id: 'r205', roomNumber: '205', floor: 2, status: 'CLEAN', roomTypeCode: 'DELUXE_NON_AC', roomTypeId: 'cat_non_ac', roomTypeName: 'Deluxe Non-AC Room', basePrice: 1700),
+    Room(id: 'r206', roomNumber: '206', floor: 2, status: 'MAINTENANCE', roomTypeName: 'Deluxe AC Room', basePrice: 2000),
     Room(id: 'r207', roomNumber: '207', floor: 2, status: 'CLEAN', roomTypeName: 'Deluxe AC Room', basePrice: 2000),
     Room(id: 'r208', roomNumber: '208', floor: 2, status: 'CLEAN', roomTypeName: 'Deluxe AC Room', basePrice: 2000),
-    Room(id: 'r209', roomNumber: '209', floor: 2, status: 'CLEAN', roomTypeName: 'Deluxe AC Room', basePrice: 2000),
+    Room(id: 'r209', roomNumber: '209', floor: 2, status: 'CLEAN', roomTypeCode: 'DELUXE_NON_AC', roomTypeId: 'cat_non_ac', roomTypeName: 'Deluxe Non-AC Room', basePrice: 1700),
   ];
 
   static final List<Reservation> fallbackReservations = [];
@@ -157,7 +233,7 @@ class ApiService {
       description: 'Air-conditioned deluxe room overlooking the cliffside garden with private balcony, king bed, and modern ensuite amenities.',
       price: 2000,
       maxOccupancy: 2,
-      totalUnits: 9,
+      totalUnits: 10,
       imageUrl: 'https://images.unsplash.com/photo-1590490360182-c33d57733427?auto=format&fit=crop&w=800&q=80',
       amenities: ['Air Conditioning', 'King Bed', 'Free Wi-Fi', 'Hot Shower', 'Balcony'],
     ),
@@ -167,7 +243,7 @@ class ApiService {
       description: 'Naturally ventilated deluxe room with ceiling fans, breezy veranda, plush king bedding, and serene atmosphere.',
       price: 1700,
       maxOccupancy: 2,
-      totalUnits: 6,
+      totalUnits: 3,
       imageUrl: 'https://images.unsplash.com/photo-1566073771259-6a8506099945?auto=format&fit=crop&w=800&q=80',
       amenities: ['Ceiling Fan', 'King Bed', 'Free Wi-Fi', 'Hot Shower', 'Veranda'],
     ),
@@ -176,24 +252,43 @@ class ApiService {
   Future<List<Room>> getRooms() async {
     // 1. Try Firebase Cloud Realtime Database (100% online)
     try {
-      final res = await http.get(Uri.parse('$_dbBase/rooms.json')).timeout(const Duration(seconds: 4));
+      final res = await http.get(rtdbUri('$_dbBase/rooms.json')).timeout(const Duration(seconds: 4));
       if (res.statusCode == 200 && res.body.isNotEmpty && res.body != 'null') {
         final decoded = jsonDecode(res.body);
+        const ignoredMetaKeys = {
+          'count',
+          'isfixedsize',
+          'isreadonly',
+          'issynchronized',
+          'length',
+          'longlength',
+          'rank',
+          'syncroot',
+        };
         List<Room> rooms = [];
         if (decoded is List) {
           for (final item in decoded) {
             if (item is Map) {
-              rooms.add(Room.fromJson(Map<String, dynamic>.from(item)));
+              final r = Room.fromJson(Map<String, dynamic>.from(item));
+              if (r.roomNumber.trim().isNotEmpty &&
+                  !ignoredMetaKeys.contains(r.id.trim().toLowerCase())) {
+                rooms.add(r);
+              }
             }
           }
         } else if (decoded is Map) {
           decoded.forEach((k, v) {
             if (v is Map) {
+              final keyStr = k.toString();
+              if (ignoredMetaKeys.contains(keyStr.trim().toLowerCase())) return;
               final m = Map<String, dynamic>.from(v);
               if (m['id'] == null || m['id'].toString().isEmpty) {
-                m['id'] = k.toString();
+                m['id'] = keyStr;
               }
-              rooms.add(Room.fromJson(m));
+              final r = Room.fromJson(m);
+              if (r.roomNumber.trim().isNotEmpty) {
+                rooms.add(r);
+              }
             }
           });
         }
@@ -271,7 +366,7 @@ class ApiService {
   Future<List<Reservation>> getReservations() async {
     // 1. Try Firebase Cloud Realtime Database (100% online)
     try {
-      final res = await http.get(Uri.parse('$_dbBase/reservations.json')).timeout(const Duration(seconds: 4));
+      final res = await http.get(rtdbUri('$_dbBase/reservations.json')).timeout(const Duration(seconds: 4));
       if (res.statusCode == 200) {
         if (res.body.isEmpty || res.body == 'null') {
           // Explicitly zero reservations in cloud
@@ -354,7 +449,7 @@ class ApiService {
     try {
       final response = await http
           .put(
-            Uri.parse('$_dbBase/reservations/$cleanId.json'),
+            rtdbUri('$_dbBase/reservations/$cleanId.json'),
             headers: {'Content-Type': 'application/json'},
             body: jsonEncode(updatedRes.toJson()),
           )
@@ -418,7 +513,7 @@ class ApiService {
     try {
       final res = await http
           .patch(
-            Uri.parse('$_dbBase/guests/$cleanId.json'),
+            rtdbUri('$_dbBase/guests/$cleanId.json'),
             headers: {'Content-Type': 'application/json'},
             body: jsonEncode({'currentStatus': currentStatus}),
           )
@@ -441,9 +536,10 @@ class ApiService {
 
   static PastStay _buildPastStayFromReservation(Reservation res) {
     final rate = configuredGstPercent / 100.0;
-    final gross = res.totalAmount;
-    final net = rate > 0 ? (gross / (1 + rate)).roundToDouble() : gross;
-    final gst = (gross - net).roundToDouble();
+    final roomGross = res.totalAmount;
+    final net = rate > 0 ? (roomGross / (1 + rate)).roundToDouble() : roomGross;
+    final gst = (roomGross - net).roundToDouble();
+    final misc = res.extraChargesTotal;
     return PastStay(
       reservationNumber: res.reservationNumber,
       checkInDate: res.checkInDate,
@@ -452,8 +548,9 @@ class ApiService {
       roomTypeName: res.roomTypeName,
       channel: res.channelName,
       roomTariff: net,
+      miscCharges: misc,
       gstAmount: gst,
-      totalAmount: gross,
+      totalAmount: res.grandTotal,
       paymentStatus: res.paymentStatus,
       status: res.status,
       staffNotes: res.specialRequests,
@@ -500,7 +597,7 @@ class ApiService {
           .fold<int>(0, (sum, r) => sum + _calculateNights(r.checkInDate, r.checkOutDate));
       final lifetimeSpend = guestBookings
           .where((r) => r.status != 'CANCELLED')
-          .fold<double>(0.0, (sum, r) => sum + r.totalAmount);
+          .fold<double>(0.0, (sum, r) => sum + r.grandTotal);
 
       final cleanId = guestId.replaceAll(RegExp(r'[.#$\[\]]'), '_');
       final patchPayload = {
@@ -524,7 +621,7 @@ class ApiService {
 
       await http
           .patch(
-            Uri.parse('$_dbBase/guests/$cleanId.json'),
+            rtdbUri('$_dbBase/guests/$cleanId.json'),
             headers: {'Content-Type': 'application/json'},
             body: jsonEncode(patchPayload),
           )
@@ -553,7 +650,7 @@ class ApiService {
         vipTier: 'Standard',
         totalStays: 1,
         totalNights: nights,
-        lifetimeSpend: res.totalAmount,
+        lifetimeSpend: res.grandTotal,
         currentStatus: mapReservationStatusToGuestStatus(res.status),
         lastStayDates: '${res.checkInDate} to ${res.checkOutDate}',
         lastRoom: res.roomNumber,
@@ -590,7 +687,7 @@ class ApiService {
     try {
       await http
           .patch(
-            Uri.parse('$_dbBase/reservations/$reservationId.json'),
+            rtdbUri('$_dbBase/reservations/$reservationId.json'),
             headers: {'Content-Type': 'application/json'},
             body: jsonEncode(payload),
           )
@@ -630,7 +727,7 @@ class ApiService {
     final cleanId = fallback.id.replaceAll('#', '').replaceAll(' ', '_');
     try {
       final res = await http
-          .get(Uri.parse('$_dbBase/reservations/$cleanId.json'))
+          .get(rtdbUri('$_dbBase/reservations/$cleanId.json'))
           .timeout(const Duration(seconds: 3));
       if (res.statusCode == 200 && res.body.isNotEmpty && res.body != 'null') {
         final decoded = jsonDecode(res.body);
@@ -664,7 +761,7 @@ class ApiService {
     try {
       await http
           .patch(
-            Uri.parse('$_dbBase/reservations/$reservationId.json'),
+            rtdbUri('$_dbBase/reservations/$reservationId.json'),
             headers: {'Content-Type': 'application/json'},
             body: jsonEncode(payload),
           )
@@ -682,7 +779,7 @@ class ApiService {
         );
       } else {
         try {
-          final rRes = await http.get(Uri.parse('$_dbBase/reservations/$reservationId.json')).timeout(const Duration(seconds: 3));
+          final rRes = await http.get(rtdbUri('$_dbBase/reservations/$reservationId.json')).timeout(const Duration(seconds: 3));
           if (rRes.statusCode == 200 && rRes.body.isNotEmpty && rRes.body != 'null') {
             final decoded = jsonDecode(rRes.body);
             if (decoded is Map) {
@@ -743,7 +840,7 @@ class ApiService {
     try {
       await http
           .patch(
-            Uri.parse('$_dbBase/reservations/$cleanId.json'),
+            rtdbUri('$_dbBase/reservations/$cleanId.json'),
             headers: {'Content-Type': 'application/json'},
             body: jsonEncode(payload),
           )
@@ -814,7 +911,7 @@ class ApiService {
     try {
       await http
           .patch(
-            Uri.parse('$_dbBase/reservations/$cleanId.json'),
+            rtdbUri('$_dbBase/reservations/$cleanId.json'),
             headers: {'Content-Type': 'application/json'},
             body: jsonEncode(payload),
           )
@@ -876,7 +973,7 @@ class ApiService {
     try {
       await http
           .patch(
-            Uri.parse('$_dbBase/reservations/$cleanId.json'),
+            rtdbUri('$_dbBase/reservations/$cleanId.json'),
             headers: {'Content-Type': 'application/json'},
             body: jsonEncode(payload),
           )
@@ -948,7 +1045,7 @@ class ApiService {
 
     try {
       await http.patch(
-        Uri.parse('$_dbBase/reservations/$cleanCurrentId.json'),
+        rtdbUri('$_dbBase/reservations/$cleanCurrentId.json'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({'groupId': grpId}),
       ).timeout(const Duration(seconds: 4));
@@ -956,7 +1053,7 @@ class ApiService {
 
     try {
       await http.patch(
-        Uri.parse('$_dbBase/reservations/$cleanTargetId.json'),
+        rtdbUri('$_dbBase/reservations/$cleanTargetId.json'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({'groupId': grpId}),
       ).timeout(const Duration(seconds: 4));
@@ -994,7 +1091,7 @@ class ApiService {
     final cleanCurrentId = currentReservation.id.replaceAll('#', '').replaceAll(' ', '_');
     try {
       await http.patch(
-        Uri.parse('$_dbBase/reservations/$cleanCurrentId.json'),
+        rtdbUri('$_dbBase/reservations/$cleanCurrentId.json'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({'groupId': grpId}),
       ).timeout(const Duration(seconds: 4));
@@ -1009,7 +1106,7 @@ class ApiService {
       final cleanTargetId = target.id.replaceAll('#', '').replaceAll(' ', '_');
       try {
         await http.patch(
-          Uri.parse('$_dbBase/reservations/$cleanTargetId.json'),
+          rtdbUri('$_dbBase/reservations/$cleanTargetId.json'),
           headers: {'Content-Type': 'application/json'},
           body: jsonEncode({'groupId': grpId}),
         ).timeout(const Duration(seconds: 4));
@@ -1035,7 +1132,7 @@ class ApiService {
     final cleanId = reservation.id.replaceAll('#', '').replaceAll(' ', '_');
     try {
       await http.patch(
-        Uri.parse('$_dbBase/reservations/$cleanId.json'),
+        rtdbUri('$_dbBase/reservations/$cleanId.json'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({'groupId': 'SEPARATE'}),
       ).timeout(const Duration(seconds: 4));
@@ -1057,7 +1154,7 @@ class ApiService {
       final cleanId = res.id.replaceAll('#', '').replaceAll(' ', '_');
       try {
         await http.patch(
-          Uri.parse('$_dbBase/reservations/$cleanId.json'),
+          rtdbUri('$_dbBase/reservations/$cleanId.json'),
           headers: {'Content-Type': 'application/json'},
           body: jsonEncode({'groupId': 'SEPARATE'}),
         ).timeout(const Duration(seconds: 4));
@@ -1099,7 +1196,7 @@ class ApiService {
     try {
       await http
           .patch(
-            Uri.parse('$_dbBase/reservations/$reservationId.json'),
+            rtdbUri('$_dbBase/reservations/$reservationId.json'),
             headers: {'Content-Type': 'application/json'},
             body: jsonEncode(payload),
           )
@@ -1144,7 +1241,7 @@ class ApiService {
     try {
       await http
           .patch(
-            Uri.parse('$_dbBase/reservations/$reservationId.json'),
+            rtdbUri('$_dbBase/reservations/$reservationId.json'),
             headers: {'Content-Type': 'application/json'},
             body: jsonEncode(payload),
           )
@@ -1184,7 +1281,7 @@ class ApiService {
 
     try {
       final res = await http.delete(
-        Uri.parse('$_dbBase/reservations/$cleanId.json'),
+        rtdbUri('$_dbBase/reservations/$cleanId.json'),
         headers: {'Content-Type': 'application/json'},
       ).timeout(const Duration(seconds: 4));
 
@@ -1232,14 +1329,15 @@ class ApiService {
           basePrice: room.basePrice,
         );
         rooms[idx] = updatedRoom;
+        final cleanPayload = rooms.map((r) => r.toJson()).toList();
         await http
-            .patch(
-              Uri.parse('$_dbBase/rooms/$idx.json'),
+            .put(
+              rtdbUri('$_dbBase/rooms.json'),
               headers: {'Content-Type': 'application/json'},
-              body: jsonEncode({'status': status}),
+              body: jsonEncode(cleanPayload),
             )
             .timeout(const Duration(seconds: 4));
-        await OfflineSyncService().saveCache('rooms', rooms.map((r) => r.toJson()).toList());
+        await OfflineSyncService().saveCache('rooms', cleanPayload);
         onRoomUpdated?.call(updatedRoom);
         RealtimeService().triggerSyncPulse();
         return true;
@@ -1250,7 +1348,7 @@ class ApiService {
 
   Future<List<GuestProfile>> getGuests() async {
     try {
-      final res = await http.get(Uri.parse('$_dbBase/guests.json')).timeout(const Duration(seconds: 4));
+      final res = await http.get(rtdbUri('$_dbBase/guests.json')).timeout(const Duration(seconds: 4));
       if (res.statusCode == 200) {
         if (res.body.isEmpty || res.body == 'null') {
           // Explicitly zero guests in cloud
@@ -1297,7 +1395,7 @@ class ApiService {
 
     try {
       final res = await http.delete(
-        Uri.parse('$_dbBase/guests/$cleanId.json'),
+        rtdbUri('$_dbBase/guests/$cleanId.json'),
         headers: {'Content-Type': 'application/json'},
       ).timeout(const Duration(seconds: 4));
       RealtimeService().triggerSyncPulse();
@@ -1312,7 +1410,7 @@ class ApiService {
     await OfflineSyncService().saveCache('guests', []);
     try {
       await http.delete(
-        Uri.parse('$_dbBase/guests.json'),
+        rtdbUri('$_dbBase/guests.json'),
         headers: {'Content-Type': 'application/json'},
       ).timeout(const Duration(seconds: 4));
       RealtimeService().triggerSyncPulse();
@@ -1342,7 +1440,7 @@ class ApiService {
     String? guestName,
   }) async {
     try {
-      final res = await http.get(Uri.parse('$_dbBase/scans.json')).timeout(const Duration(seconds: 4));
+      final res = await http.get(rtdbUri('$_dbBase/scans.json')).timeout(const Duration(seconds: 4));
       if (res.statusCode == 200 && res.body.isNotEmpty && res.body != 'null') {
         final decoded = jsonDecode(res.body);
         List<GuestKycDocument> scans = [];
@@ -1398,7 +1496,7 @@ class ApiService {
     try {
       await http
           .put(
-            Uri.parse('$_dbBase/guests/$cleanId.json'),
+            rtdbUri('$_dbBase/guests/$cleanId.json'),
             headers: {'Content-Type': 'application/json'},
             body: jsonEncode(guest.toJson()),
           )
@@ -1411,7 +1509,7 @@ class ApiService {
     final cleanId = reservationId.replaceAll('#', '').replaceAll(' ', '_');
     try {
       await http.patch(
-        Uri.parse('$_dbBase/reservations/$cleanId.json'),
+        rtdbUri('$_dbBase/reservations/$cleanId.json'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({'photoUrl': photoUrl}),
       ).timeout(const Duration(seconds: 4));
@@ -1429,7 +1527,7 @@ class ApiService {
       final guestId = 'gst_${guestName.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '_')}';
       try {
         await http.patch(
-          Uri.parse('$_dbBase/guests/$guestId.json'),
+          rtdbUri('$_dbBase/guests/$guestId.json'),
           headers: {'Content-Type': 'application/json'},
           body: jsonEncode({'photoUrl': photoUrl}),
         ).timeout(const Duration(seconds: 4));
@@ -1464,7 +1562,7 @@ class ApiService {
     };
     try {
       await http.patch(
-        Uri.parse('$_dbBase/reservations/$cleanId.json'),
+        rtdbUri('$_dbBase/reservations/$cleanId.json'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode(payload),
       ).timeout(const Duration(seconds: 4));
@@ -1495,7 +1593,7 @@ class ApiService {
     };
     try {
       await http.patch(
-        Uri.parse('$_dbBase/reservations/$cleanId.json'),
+        rtdbUri('$_dbBase/reservations/$cleanId.json'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode(payload),
       ).timeout(const Duration(seconds: 4));
@@ -1514,7 +1612,7 @@ class ApiService {
   Future<bool> updateGuestPhoto(String guestId, String photoUrl, {String? reservationId}) async {
     try {
       await http.patch(
-        Uri.parse('$_dbBase/guests/$guestId.json'),
+        rtdbUri('$_dbBase/guests/$guestId.json'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({'photoUrl': photoUrl}),
       ).timeout(const Duration(seconds: 4));
@@ -1529,7 +1627,7 @@ class ApiService {
       final cleanResId = reservationId.replaceAll('#', '').replaceAll(' ', '_');
       try {
         await http.patch(
-          Uri.parse('$_dbBase/reservations/$cleanResId.json'),
+          rtdbUri('$_dbBase/reservations/$cleanResId.json'),
           headers: {'Content-Type': 'application/json'},
           body: jsonEncode({'photoUrl': photoUrl}),
         ).timeout(const Duration(seconds: 4));
@@ -1552,7 +1650,7 @@ class ApiService {
     try {
       await http
           .patch(
-            Uri.parse('$_dbBase/reservations/$cleanId.json'),
+            rtdbUri('$_dbBase/reservations/$cleanId.json'),
             headers: {'Content-Type': 'application/json'},
             body: jsonEncode({'extraCharges': charges}),
           )
@@ -1565,6 +1663,37 @@ class ApiService {
     if (idx != -1) {
       fallbackReservations[idx] =
           fallbackReservations[idx].copyWith(extraCharges: List<Map<String, dynamic>>.from(charges));
+    }
+    await OfflineSyncService().saveCache(
+      'reservations',
+      fallbackReservations.map((r) => r.toJson()).toList(),
+    );
+    RealtimeService().triggerSyncPulse();
+    return true;
+  }
+
+  Future<bool> updateReservationHeadcount(
+    String reservationId,
+    int adults,
+    int children,
+  ) async {
+    final cleanId = reservationId.replaceAll('#', '').replaceAll(' ', '_');
+    try {
+      await http
+          .patch(
+            rtdbUri('$_dbBase/reservations/$cleanId.json'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({'adults': adults, 'children': children}),
+          )
+          .timeout(const Duration(seconds: 4));
+    } catch (_) {}
+
+    final idx = fallbackReservations.indexWhere(
+      (r) => r.id == reservationId || r.reservationNumber == reservationId,
+    );
+    if (idx != -1) {
+      fallbackReservations[idx] =
+          fallbackReservations[idx].copyWith(adults: adults, children: children);
     }
     await OfflineSyncService().saveCache(
       'reservations',
@@ -1610,7 +1739,11 @@ class ApiService {
         'settled': false,
       });
     }
-    return saveReservationExtraCharges(target.id, updatedCharges);
+    final ok = await saveReservationExtraCharges(target.id, updatedCharges);
+    if (ok) {
+      await _syncGuestStatusAfterReservationChange(target.id);
+    }
+    return ok;
   }
 
   Future<bool> removePosChargeFromRoom({
@@ -1674,7 +1807,7 @@ class ApiService {
       try {
         await http
             .put(
-              Uri.parse('$_dbBase/reservations/$cleanId.json'),
+              rtdbUri('$_dbBase/reservations/$cleanId.json'),
               headers: {'Content-Type': 'application/json'},
               body: jsonEncode(r.toJson()),
             )
@@ -1687,7 +1820,7 @@ class ApiService {
       try {
         await http
             .put(
-              Uri.parse('$_dbBase/guests/$cleanId.json'),
+              rtdbUri('$_dbBase/guests/$cleanId.json'),
               headers: {'Content-Type': 'application/json'},
               body: jsonEncode(g.toJson()),
             )
@@ -1723,7 +1856,7 @@ class ApiService {
 
   Future<Map<String, dynamic>> getSettings() async {
     try {
-      final res = await http.get(Uri.parse('$_dbBase/settings.json')).timeout(const Duration(seconds: 4));
+      final res = await http.get(rtdbUri('$_dbBase/settings.json')).timeout(const Duration(seconds: 4));
       if (res.statusCode == 200 && res.body.isNotEmpty && res.body != 'null') {
         final decoded = jsonDecode(res.body) as Map<String, dynamic>;
         await OfflineSyncService().saveCache('settings', decoded);
@@ -1748,7 +1881,7 @@ class ApiService {
     try {
       await http
           .patch(
-            Uri.parse('$_dbBase/settings.json'),
+            rtdbUri('$_dbBase/settings.json'),
             headers: {'Content-Type': 'application/json'},
             body: jsonEncode(updates),
           )
@@ -1879,7 +2012,7 @@ class ApiService {
       });
       await http
           .put(
-            Uri.parse('$_dbBase/rooms.json'),
+            rtdbUri('$_dbBase/rooms.json'),
             headers: {'Content-Type': 'application/json'},
             body: jsonEncode(rooms.map((r) => r.toJson()).toList()),
           )
@@ -1984,7 +2117,7 @@ class ApiService {
   Future<List<OtaChannel>> getChannelIntegrations() async {
     try {
       final res = await http
-          .get(Uri.parse('$_dbBase/channel_integrations.json'))
+          .get(rtdbUri('$_dbBase/channel_integrations.json'))
           .timeout(const Duration(seconds: 4));
       if (res.statusCode == 200 && res.body.isNotEmpty && res.body != 'null') {
         final decoded = jsonDecode(res.body);
@@ -2017,7 +2150,7 @@ class ApiService {
     try {
       await http
           .put(
-            Uri.parse('$_dbBase/channel_integrations.json'),
+            rtdbUri('$_dbBase/channel_integrations.json'),
             headers: {'Content-Type': 'application/json'},
             body: jsonEncode(jsonList),
           )
@@ -2108,7 +2241,7 @@ class ApiService {
       final sw = Stopwatch()..start();
       try {
         final res = await http
-            .get(Uri.parse('$_dbBase/settings.json?shallow=true'))
+            .get(rtdbUri('$_dbBase/settings.json?shallow=true'))
             .timeout(const Duration(seconds: 4));
         sw.stop();
         if (res.statusCode == 200) {
@@ -2186,7 +2319,7 @@ class ApiService {
   Future<List<Map<String, dynamic>>> getStaff() async {
     // 1. Try Firebase Cloud Realtime Database (100% online)
     try {
-      final res = await http.get(Uri.parse('$_dbBase/staff.json')).timeout(const Duration(seconds: 4));
+      final res = await http.get(rtdbUri('$_dbBase/staff.json')).timeout(const Duration(seconds: 4));
       if (res.statusCode == 200 && res.body.isNotEmpty && res.body != 'null') {
         final decoded = jsonDecode(res.body);
         if (decoded is List) {
@@ -2263,7 +2396,7 @@ class ApiService {
       final hashedPw = sec.isHashed(rawPw) ? rawPw : sec.hashSecret(rawPw);
       try {
         await http.put(
-          Uri.parse('$_dbBase/passwords/$cleanKey.json'),
+          rtdbUri('$_dbBase/passwords/$cleanKey.json'),
           headers: {'Content-Type': 'application/json'},
           body: jsonEncode(hashedPw),
         ).timeout(const Duration(seconds: 4));
@@ -2290,7 +2423,7 @@ class ApiService {
 
     try {
       await http.put(
-        Uri.parse('$_dbBase/staff.json'),
+        rtdbUri('$_dbBase/staff.json'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode(currentStaff),
       ).timeout(const Duration(seconds: 4));
@@ -2305,7 +2438,7 @@ class ApiService {
       final currentStaff = await getStaff();
       currentStaff.removeWhere((s) => s['id'] == id);
       await http.put(
-        Uri.parse('$_dbBase/staff.json'),
+        rtdbUri('$_dbBase/staff.json'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode(currentStaff),
       ).timeout(const Duration(seconds: 4));
@@ -2363,47 +2496,52 @@ class ApiService {
       }
     }
 
-    // 2. Upload to Google Cloud Storage (Bucket: hotel-varkala-park-pms-scans)
+    // 2. Upload to Google Cloud Storage (only when authenticated with a non-localhost GCP/Firebase ID token)
     final storageFileName = '${scanId}_$cleanFileName';
-    try {
-      final encodedPath = Uri.encodeComponent('scans/$storageFileName');
-      final uploadUrl = Uri.parse(
-        'https://storage.googleapis.com/upload/storage/v1/b/hotel-varkala-park-pms-scans/o?uploadType=media&name=$encodedPath',
-      );
+    if (!isLocalhost && hasFirebaseIdToken) {
+      try {
+        final encodedPath = Uri.encodeComponent('scans/$storageFileName');
+        final uploadUrl = Uri.parse(
+          'https://storage.googleapis.com/upload/storage/v1/b/hotel-varkala-park-pms-scans/o?uploadType=media&name=$encodedPath',
+        );
 
-      final gcsResp = await http.post(
-        uploadUrl,
-        headers: {'Content-Type': mime},
-        body: uploadBytes,
-      ).timeout(const Duration(seconds: 15));
+        final gcsResp = await http.post(
+          uploadUrl,
+          headers: {
+            'Content-Type': mime,
+            ...authHeaders(),
+          },
+          body: uploadBytes,
+        ).timeout(const Duration(seconds: 15));
 
-      if (gcsResp.statusCode == 200) {
-        final encodedFile = Uri.encodeComponent(storageFileName);
-        final publicUrl = 'https://storage.googleapis.com/hotel-varkala-park-pms-scans/scans/$encodedFile';
-        final record = {
-          'id': scanId,
-          'reservationId': reservationId,
-          'docType': docType,
-          'fileName': cleanFileName,
-          'provider': 'GOOGLE_CLOUD_STORAGE',
-          'url': publicUrl,
-          'guestName': guestName,
-          'guestEmail': guestEmail,
-          'createdAt': DateTime.now().toIso8601String(),
-        };
+        if (gcsResp.statusCode == 200) {
+          final encodedFile = Uri.encodeComponent(storageFileName);
+          final publicUrl = 'https://storage.googleapis.com/hotel-varkala-park-pms-scans/scans/$encodedFile';
+          final record = {
+            'id': scanId,
+            'reservationId': reservationId,
+            'docType': docType,
+            'fileName': cleanFileName,
+            'provider': 'GOOGLE_CLOUD_STORAGE',
+            'url': publicUrl,
+            'guestName': guestName,
+            'guestEmail': guestEmail,
+            'createdAt': DateTime.now().toIso8601String(),
+          };
 
-        try {
-          await http.put(
-            Uri.parse('$_dbBase/scans/$scanId.json'),
-            headers: {'Content-Type': 'application/json'},
-            body: jsonEncode(record),
-          ).timeout(const Duration(seconds: 5));
-        } catch (_) {}
+          try {
+            await http.put(
+              rtdbUri('$_dbBase/scans/$scanId.json'),
+              headers: {'Content-Type': 'application/json'},
+              body: jsonEncode(record),
+            ).timeout(const Duration(seconds: 5));
+          } catch (_) {}
 
-        return {'success': true, 'url': publicUrl, 'id': scanId};
+          return {'success': true, 'url': publicUrl, 'id': scanId};
+        }
+      } catch (_) {
+        // Cloud Storage upload error, proceed to offline/dataUri fallback below
       }
-    } catch (_) {
-      // Cloud Storage upload error, proceed to offline/dataUri fallback below
     }
 
     // 3. Fallback to Data URI if Cloud Storage is unreachable (offline resiliency)
@@ -2424,7 +2562,7 @@ class ApiService {
 
     try {
       await http.put(
-        Uri.parse('$_dbBase/scans/$scanId.json'),
+        rtdbUri('$_dbBase/scans/$scanId.json'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode(record),
       ).timeout(const Duration(seconds: 8));
@@ -2436,7 +2574,7 @@ class ApiService {
 
   Future<List<Map<String, dynamic>>> getNotifications() async {
     try {
-      final res = await http.get(Uri.parse('$_dbBase/notifications.json')).timeout(const Duration(seconds: 3));
+      final res = await http.get(rtdbUri('$_dbBase/notifications.json')).timeout(const Duration(seconds: 3));
       if (res.statusCode == 200 && res.body.isNotEmpty && res.body != 'null') {
         final data = jsonDecode(res.body);
         if (data is List) {
@@ -2456,7 +2594,7 @@ class ApiService {
     }
     final sec = SecurityService();
     try {
-      final res = await http.get(Uri.parse('$_dbBase/passwords/$cleanId.json')).timeout(const Duration(seconds: 4));
+      final res = await http.get(rtdbUri('$_dbBase/passwords/$cleanId.json')).timeout(const Duration(seconds: 4));
       String? expectedStored;
       if (res.statusCode == 200 && res.body.isNotEmpty && res.body != 'null') {
         expectedStored = jsonDecode(res.body)?.toString();
@@ -2479,7 +2617,7 @@ class ApiService {
         if (fromCloud && !sec.isHashed(expectedStored)) {
           try {
             await http.put(
-              Uri.parse('$_dbBase/passwords/$cleanId.json'),
+              rtdbUri('$_dbBase/passwords/$cleanId.json'),
               headers: {'Content-Type': 'application/json'},
               body: jsonEncode(sec.hashSecret(password)),
             ).timeout(const Duration(seconds: 3));
@@ -2503,9 +2641,15 @@ class ApiService {
                     : (cleanId == 'superadmin' ? 'SUPER_ADMIN' : 'FRONT_DESK')),
           },
         );
+        final fbTok = await signInFirebaseRest(
+          email: staff['email']?.toString(),
+          password: password,
+        );
+        final sessionTok = fbTok ?? 'fbt_${DateTime.now().millisecondsSinceEpoch}';
+        setAuthToken(sessionTok);
         return {
           'success': true,
-          'token': 'fbt_${DateTime.now().millisecondsSinceEpoch}',
+          'token': sessionTok,
           'user': staff,
         };
       } else {
@@ -2527,7 +2671,7 @@ class ApiService {
     final hashed = sec.isHashed(newPassword) ? newPassword : sec.hashSecret(newPassword);
     try {
       await http.put(
-        Uri.parse('$_dbBase/passwords/$cleanId.json'),
+        rtdbUri('$_dbBase/passwords/$cleanId.json'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode(hashed),
       ).timeout(const Duration(seconds: 4));
@@ -2542,7 +2686,7 @@ class ApiService {
   Future<List<Map<String, dynamic>>> getPosOrders() async {
     try {
       final res = await http
-          .get(Uri.parse('$_dbBase/pos_orders.json'))
+          .get(rtdbUri('$_dbBase/pos_orders.json'))
           .timeout(const Duration(seconds: 4));
       if (res.statusCode == 200 && res.body.isNotEmpty && res.body != 'null') {
         final decoded = jsonDecode(res.body);
@@ -2570,7 +2714,7 @@ class ApiService {
     try {
       await http
           .put(
-            Uri.parse('$_dbBase/pos_orders/$cleanId.json'),
+            rtdbUri('$_dbBase/pos_orders/$cleanId.json'),
             headers: {'Content-Type': 'application/json'},
             body: jsonEncode(orderMap),
           )
@@ -2583,7 +2727,7 @@ class ApiService {
     if (cleanId.isEmpty) return;
     try {
       await http
-          .delete(Uri.parse('$_dbBase/pos_orders/$cleanId.json'))
+          .delete(rtdbUri('$_dbBase/pos_orders/$cleanId.json'))
           .timeout(const Duration(seconds: 4));
     } catch (_) {}
   }
@@ -2591,7 +2735,7 @@ class ApiService {
   Future<Map<String, dynamic>?> getPosStoreProfile() async {
     try {
       final res = await http
-          .get(Uri.parse('$_dbBase/pos_store_profile.json'))
+          .get(rtdbUri('$_dbBase/pos_store_profile.json'))
           .timeout(const Duration(seconds: 4));
       if (res.statusCode == 200 && res.body.isNotEmpty && res.body != 'null') {
         final decoded = jsonDecode(res.body);
@@ -2607,7 +2751,7 @@ class ApiService {
     try {
       await http
           .put(
-            Uri.parse('$_dbBase/pos_store_profile.json'),
+            rtdbUri('$_dbBase/pos_store_profile.json'),
             headers: {'Content-Type': 'application/json'},
             body: jsonEncode(profileMap),
           )
@@ -2618,7 +2762,7 @@ class ApiService {
   Future<List<Map<String, dynamic>>> getPosShifts() async {
     try {
       final res = await http
-          .get(Uri.parse('$_dbBase/pos_shifts.json'))
+          .get(rtdbUri('$_dbBase/pos_shifts.json'))
           .timeout(const Duration(seconds: 4));
       if (res.statusCode == 200 && res.body.isNotEmpty && res.body != 'null') {
         final decoded = jsonDecode(res.body);
@@ -2646,7 +2790,7 @@ class ApiService {
     try {
       await http
           .put(
-            Uri.parse('$_dbBase/pos_shifts/$cleanId.json'),
+            rtdbUri('$_dbBase/pos_shifts/$cleanId.json'),
             headers: {'Content-Type': 'application/json'},
             body: jsonEncode(shiftMap),
           )

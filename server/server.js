@@ -5,6 +5,30 @@ const path = require('path');
 const url = require('url');
 const crypto = require('crypto');
 
+// Load local .env next to server.js if present (never overrides explicit env vars)
+(() => {
+  try {
+    const envPath = path.join(__dirname, '.env');
+    if (fs.existsSync(envPath)) {
+      const lines = fs.readFileSync(envPath, 'utf8').split(/\r?\n/);
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith('#')) continue;
+        const eq = trimmed.indexOf('=');
+        if (eq <= 0) continue;
+        const k = trimmed.slice(0, eq).trim();
+        let v = trimmed.slice(eq + 1).trim();
+        if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
+          v = v.slice(1, -1);
+        }
+        if (k && !(k in process.env)) {
+          process.env[k] = v;
+        }
+      }
+    }
+  } catch (_) {}
+})();
+
 const PORT = process.env.PORT || 5001;
 const HOST = process.env.HOST || '127.0.0.1';
 const LOCAL_API_TOKEN = process.env.LOCAL_API_TOKEN || '';
@@ -93,7 +117,8 @@ const CSP_HEADER = [
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "img-src 'self' data: blob: https://storage.googleapis.com https://images.unsplash.com",
   "font-src 'self' data: https://fonts.gstatic.com",
-  "connect-src 'self' https://hotel-varkala-park-pms-default-rtdb.asia-southeast1.firebasedatabase.app https://generativelanguage.googleapis.com https://storage.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com",
+  "media-src 'self' blob:",
+  "connect-src 'self' data: blob: https://www.gstatic.com https://fonts.gstatic.com https://images.unsplash.com https://hotel-varkala-park-pms-default-rtdb.asia-southeast1.firebasedatabase.app https://generativelanguage.googleapis.com https://storage.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com",
   "frame-src 'self' blob:",
   "object-src 'self' blob:",
   "base-uri 'self'",
@@ -193,11 +218,10 @@ function parseJsonBody(req) {
   });
 }
 
-function forwardGeminiRequest(apiKey, payload) {
+function postGeminiModel(model, apiKey, serialized) {
   return new Promise((resolve, reject) => {
-    const serialized = JSON.stringify(payload);
     const req = https.request(
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
       {
         method: 'POST',
         headers: {
@@ -227,6 +251,17 @@ function forwardGeminiRequest(apiKey, payload) {
     req.write(serialized);
     req.end();
   });
+}
+
+async function forwardGeminiRequest(apiKey, payload) {
+  const serialized = JSON.stringify(payload);
+  const models = ['gemini-3.5-flash-lite', 'gemini-2.5-flash'];
+  let last = { statusCode: 502, body: { error: 'Upstream Gemini request failed' } };
+  for (const model of models) {
+    last = await postGeminiModel(model, apiKey, serialized);
+    if (last.statusCode !== 404) return last;
+  }
+  return last;
 }
 
 function upsertById(filePath, incomingItems) {
@@ -263,6 +298,7 @@ async function handleApiRoute(req, res, pathname) {
         uptimeSec: Math.round(process.uptime()),
         ordersCount: orders.length,
         kotsCount: kots.length,
+        geminiConfigured: Boolean((process.env.GEMINI_API_KEY || '').trim()),
         vaultSavedAt: vault?.savedAt || null,
         vaultChecksum: vault?.serverChecksum || null
       });
@@ -429,7 +465,11 @@ const server = http.createServer(async (req, res) => {
     const baseName = path.basename(filePath);
     const contentType = MIME_TYPES[ext] || 'application/octet-stream';
     const cacheHeader =
-      ext === '.html' || baseName === 'flutter_bootstrap.js'
+      ext === '.html' ||
+      baseName === 'flutter_bootstrap.js' ||
+      baseName === 'main.dart.js' ||
+      baseName === 'version.json' ||
+      baseName === 'flutter_service_worker.js'
         ? 'no-cache, no-store, must-revalidate'
         : 'public, max-age=86400';
 

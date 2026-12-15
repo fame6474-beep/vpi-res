@@ -116,9 +116,13 @@ class _BillingScreenState extends State<BillingScreen> {
 
     final filteredOrders = store.orders.where((o) {
       if (!_matchesDate(o.createdAt)) return false;
-      if (effectiveSectionFilter != 'All' &&
-          o.section != effectiveSectionFilter) {
-        return false;
+      if (effectiveSectionFilter != 'All') {
+        final hasBar = o.items.any((i) => store.isBarOrderItem(i, o.section));
+        final hasRest = o.items.any((i) => !store.isBarOrderItem(i, o.section));
+        final bool match = effectiveSectionFilter == 'bar'
+            ? (hasBar || (o.items.isEmpty && o.section == 'bar'))
+            : (hasRest || (o.items.isEmpty && o.section == 'restaurant'));
+        if (!match) return false;
       }
       if (_paymentFilter != 'All') {
         if (_paymentFilter == 'Open Tabs') {
@@ -368,23 +372,29 @@ class _BillingScreenState extends State<BillingScreen> {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               if (canBar && canRest)
-                SegmentedButton<String>(
-                  segments: const [
-                    ButtonSegment(value: 'All', label: Text('All Bills')),
-                    ButtonSegment(
-                      value: 'bar',
-                      icon: Icon(Icons.local_bar, size: 18),
-                      label: Text('Bar'),
-                    ),
-                    ButtonSegment(
-                      value: 'restaurant',
-                      icon: Icon(Icons.restaurant, size: 18),
-                      label: Text('Restaurant'),
-                    ),
-                  ],
-                  selected: {_sectionFilter},
-                  onSelectionChanged: (s) =>
-                      setState(() => _sectionFilter = s.first),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: SegmentedButton<String>(
+                    segments: const [
+                      ButtonSegment(
+                          value: 'All',
+                          label: Text('All Bills', softWrap: false, maxLines: 1)),
+                      ButtonSegment(
+                        value: 'bar',
+                        icon: Icon(Icons.local_bar, size: 18),
+                        label: Text('Bar', softWrap: false, maxLines: 1),
+                      ),
+                      ButtonSegment(
+                        value: 'restaurant',
+                        icon: Icon(Icons.restaurant, size: 18),
+                        label: Text('Restaurant', softWrap: false, maxLines: 1),
+                      ),
+                    ],
+                    selected: {_sectionFilter},
+                    onSelectionChanged: (s) =>
+                        setState(() => _sectionFilter = s.first),
+                  ),
                 ),
               Wrap(
                 spacing: 8,
@@ -616,6 +626,52 @@ class _BillCard extends StatelessWidget {
                           color: Color(0xFF111827),
                         ),
                       ),
+                      if (order.venueName.isNotEmpty)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF1F5F9),
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(color: const Color(0xFF94A3B8)),
+                          ),
+                          child: Text(
+                            order.venueName,
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF334155),
+                            ),
+                          ),
+                        ),
+                      Builder(
+                        builder: (context) {
+                          final store = context.read<POSStore>();
+                          final hasB = order.items.any(
+                              (i) => store.isBarOrderItem(i, order.section));
+                          final hasR = order.items.any(
+                              (i) => !store.isBarOrderItem(i, order.section));
+                          if (!(hasB && hasR)) return const SizedBox.shrink();
+                          return Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 7, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFEDE9FE),
+                              borderRadius: BorderRadius.circular(6),
+                              border:
+                                  Border.all(color: const Color(0xFF7C3AED)),
+                            ),
+                            child: const Text(
+                              'BAR+REST',
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF5B21B6),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
                       Container(
                         padding: const EdgeInsets.symmetric(
                             horizontal: 9, vertical: 3),
@@ -727,6 +783,41 @@ class _BillCard extends StatelessWidget {
                     color: Color(0xFF374151),
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                InkWell(
+                  onTap: () {
+                    final store = context.read<POSStore>();
+                    PdfExportService.printReceipt(
+                      order,
+                      profile: store.storeProfile,
+                    );
+                  },
+                  borderRadius: BorderRadius.circular(8),
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF1F5F9),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: const Color(0xFF64748B)),
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.print, size: 14, color: Color(0xFF1E293B)),
+                        SizedBox(width: 4),
+                        Text(
+                          'Print',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF1E293B),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ],
@@ -1113,123 +1204,119 @@ class _ReceiptInspectorPane extends StatelessWidget {
       ),
       child: Column(
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 8,
             children: [
-              Expanded(
-                child: Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        'Bill ${order.id}',
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 19,
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'Bill ${order.id}',
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFF111827),
+                    ),
+                  ),
+                  if (order.isCancelled) ...[
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFEE2E2),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: const Color(0xFFC62828)),
+                      ),
+                      child: const Text(
+                        'CANCELLED',
+                        style: TextStyle(
+                          fontSize: 11,
                           fontWeight: FontWeight.w800,
-                          color: Color(0xFF111827),
+                          color: Color(0xFFB91C1C),
                         ),
                       ),
                     ),
-                    if (order.isCancelled) ...[
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFFEE2E2),
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(color: const Color(0xFFC62828)),
-                        ),
-                        child: const Text(
-                          'CANCELLED',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w800,
-                            color: Color(0xFFB91C1C),
-                          ),
-                        ),
-                      ),
-                    ],
                   ],
-                ),
+                ],
               ),
-              Row(
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   if (order.isOpen) ...[
                     OutlinedButton.icon(
                       style: OutlinedButton.styleFrom(
-                        minimumSize: const Size(0, 42),
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        minimumSize: const Size(0, 38),
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
                       ),
                       onPressed: () {
                         store.setActiveSection(order.section);
                         store.setTable(order.tableNumber);
                         store.setNavKey(order.section == 'bar' ? 'bar' : 'restaurant');
                       },
-                      icon: const Icon(Icons.add_shopping_cart, size: 18),
-                      label: const Text('+ Add Items'),
+                      icon: const Icon(Icons.add_shopping_cart, size: 17),
+                      label: const Text('+ Add Items', style: TextStyle(fontSize: 12.5)),
                     ),
-                    const SizedBox(width: 6),
                     ElevatedButton.icon(
                       style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFF15803D),
                         foregroundColor: Colors.white,
-                        minimumSize: const Size(0, 42),
-                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        minimumSize: const Size(0, 38),
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
                       ),
                       onPressed: () => _openSettleDialog(context, store),
-                      icon: const Icon(Icons.check_circle_outline, size: 20),
-                      label: const Text('Collect Payment'),
+                      icon: const Icon(Icons.check_circle_outline, size: 18),
+                      label: const Text('Collect Payment', style: TextStyle(fontSize: 12.5)),
                     ),
                   ],
                   if (!order.isOpen && !order.isCancelled) ...[
-                    const SizedBox(width: 6),
                     OutlinedButton(
                       style: OutlinedButton.styleFrom(
-                        minimumSize: const Size(0, 40),
+                        minimumSize: const Size(0, 38),
                         padding: const EdgeInsets.symmetric(horizontal: 10),
                       ),
                       onPressed: () => _openFixPaymentDialog(context, store),
                       child: const Text('Fix Pay',
                           style: TextStyle(fontSize: 12.5)),
                     ),
-                    if (store.storeProfile.refundsEnabled) ...[
-                      const SizedBox(width: 6),
+                    if (store.storeProfile.refundsEnabled)
                       OutlinedButton(
                         style: OutlinedButton.styleFrom(
                           foregroundColor: const Color(0xFFB45309),
                           side: const BorderSide(color: Color(0xFFB45309)),
-                          minimumSize: const Size(0, 40),
+                          minimumSize: const Size(0, 38),
                           padding: const EdgeInsets.symmetric(horizontal: 10),
                         ),
                         onPressed: () => _openRefundDialog(context, store),
                         child: const Text('Refund',
                             style: TextStyle(fontSize: 12.5)),
                       ),
-                    ],
                   ],
-                  if (!order.isCancelled && store.storeProfile.refundsEnabled) ...[
-                    const SizedBox(width: 6),
+                  if (!order.isCancelled && store.storeProfile.refundsEnabled)
                     OutlinedButton.icon(
                       style: OutlinedButton.styleFrom(
                         foregroundColor: const Color(0xFFC62828),
                         side: const BorderSide(color: Color(0xFFC62828), width: 1.5),
-                        minimumSize: const Size(0, 40),
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        minimumSize: const Size(0, 38),
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
                       ),
                       onPressed: () => ReceiptPreviewDialog.confirmCancelBill(
                         context,
                         store,
                         order,
                       ),
-                      icon: const Icon(Icons.block, size: 17),
-                      label: const Text('Cancel Bill', style: TextStyle(fontSize: 13)),
+                      icon: const Icon(Icons.block, size: 16),
+                      label: const Text('Cancel Bill', style: TextStyle(fontSize: 12.5)),
                     ),
-                  ],
                   if (canDelete)
                     IconButton(
                       tooltip: 'Delete Bill Permanently',
                       icon: const Icon(Icons.delete_outline,
-                          color: Color(0xFFC62828), size: 24),
+                          color: Color(0xFFC62828), size: 22),
                       onPressed: () => _confirmDelete(context, store),
                     ),
                 ],
@@ -1259,17 +1346,21 @@ class _ReceiptInspectorPane extends StatelessWidget {
               if (store.storeProfile.receiptSharingEnabled) ...[
                 IconButton(
                   tooltip: 'Email Receipt',
-                  onPressed: () => PdfExportService.shareReceiptByEmail(
+                  onPressed: () => ReceiptPreviewDialog.showShareDialog(
+                    context,
                     order,
                     profile: store.storeProfile,
+                    isSms: false,
                   ),
                   icon: const Icon(Icons.email_outlined, size: 22),
                 ),
                 IconButton(
                   tooltip: 'SMS Receipt',
-                  onPressed: () => PdfExportService.shareReceiptBySms(
+                  onPressed: () => ReceiptPreviewDialog.showShareDialog(
+                    context,
                     order,
                     profile: store.storeProfile,
+                    isSms: true,
                   ),
                   icon: const Icon(Icons.sms_outlined, size: 22),
                 ),

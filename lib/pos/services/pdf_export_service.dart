@@ -165,6 +165,8 @@ class PdfExportService {
                               'Less: GPay / UPI Received', -sheet.gpayReceived),
                           _tableRow(
                               'Less: Card Payment Received', -sheet.cardReceived),
+                          _tableRow('Less: Room Charge (Hotel Folio)',
+                              -sheet.roomChargeReceived),
                           _tableRow('Less: PinLab POS', -sheet.pinLabReceived),
                           _tableRow('Less: Non-Chargeable (NC) Comp',
                               -sheet.complimentaryNC),
@@ -431,8 +433,6 @@ class PdfExportService {
     final store = profile ?? StoreProfile();
     final pdf = pw.Document();
     final dateStr = DateFormat('dd-MM-yyyy hh:mm a').format(order.createdAt);
-    final sectionLabel =
-        order.section == 'bar' ? 'BAR & LOUNGE' : 'RESTAURANT & KITCHEN';
 
     final pageFormat = PdfPageFormat(
       80 * PdfPageFormat.mm,
@@ -495,7 +495,6 @@ class PdfExportService {
               ),
               pw.Divider(thickness: 0.8, borderStyle: pw.BorderStyle.dashed),
               _receiptMeta('Bill No:', order.id),
-              _receiptMeta('Section:', sectionLabel),
               _receiptMeta('Table/Room:', order.tableNumber),
               _receiptMeta('Date:', dateStr),
               _receiptMeta('Cashier:', order.cashierName),
@@ -939,8 +938,6 @@ class PdfExportService {
   static String _buildThermalHtml(BillOrder order, {StoreProfile? profile}) {
     final store = profile ?? StoreProfile();
     final dateStr = DateFormat('dd-MM-yyyy hh:mm a').format(order.createdAt);
-    final sectionLabel =
-        order.section == 'bar' ? 'BAR & LOUNGE' : 'RESTAURANT & KITCHEN';
     final rows = order.items.map((item) {
       final name = _escapeHtml(item['name']?.toString() ?? 'Item');
       final note = _escapeHtml(item['note']?.toString() ?? '');
@@ -983,7 +980,6 @@ class PdfExportService {
   <div class="center bold">${order.isCancelled ? '*** CANCELLED BILL ***' : (order.isOpen ? 'PROVISIONAL RUNNING BILL' : 'TAX INVOICE / RECEIPT${order.reprintCount > 0 ? ' (COPY #${order.reprintCount})' : ''}')}</div>
   <div class="dashed"></div>
   <div class="meta"><span>Bill No:</span><span class="bold">${_escapeHtml(order.id)}</span></div>
-  <div class="meta"><span>Section:</span><span>$sectionLabel</span></div>
   <div class="meta"><span>Table/Room:</span><span class="bold">${_escapeHtml(order.tableNumber)}</span></div>
   <div class="meta"><span>Date:</span><span>$dateStr</span></div>
   <div class="meta"><span>Cashier:</span><span>${_escapeHtml(order.cashierName)}</span></div>

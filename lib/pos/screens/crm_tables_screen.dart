@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+import '../../services/api_service.dart';
+import '../../services/config_service.dart';
 import '../models/models.dart';
 import '../services/download_helper.dart' as dl;
 import '../services/pdf_export_service.dart';
@@ -83,10 +85,18 @@ class _TableQrTab extends StatefulWidget {
 class _TableQrTabState extends State<_TableQrTab> {
   String _qrFilter = 'all'; // 'all' | 'tables' | 'rooms'
 
-  static const List<String> _hotelRooms = [
-    'Room 101', 'Room 102', 'Room 103', 'Room 104', 'Room 105', 'Room 106', 'Room 107',
-    'Room 201', 'Room 202', 'Room 203', 'Room 204', 'Room 206', 'Room 207', 'Room 208', 'Room 209',
-  ];
+  List<String> _resolveHotelRooms() {
+    final cfgRooms = ConfigService().rooms.isNotEmpty
+        ? ConfigService().rooms
+        : ApiService.fallbackRooms;
+    final nums = cfgRooms
+        .map((r) => r.roomNumber.trim())
+        .where((n) => n.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort((a, b) => (int.tryParse(a) ?? 9999).compareTo(int.tryParse(b) ?? 9999));
+    return nums.map((n) => 'Room $n').toList();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -102,10 +112,11 @@ class _TableQrTabState extends State<_TableQrTab> {
       if (canBar) ...store.barTables,
       if (canRest) ...store.restaurantTables,
     ];
-    final combinedTargets = [...allTables, ..._hotelRooms];
+    final hotelRooms = _resolveHotelRooms();
+    final combinedTargets = [...allTables, ...hotelRooms];
     final shownTargets = _qrFilter == 'tables'
         ? allTables
-        : (_qrFilter == 'rooms' ? _hotelRooms : combinedTargets);
+        : (_qrFilter == 'rooms' ? hotelRooms : combinedTargets);
 
     final qrOrigin = (kIsWeb && Uri.base.scheme.startsWith('http'))
         ? Uri.base.origin
@@ -735,11 +746,22 @@ class _ReservationsTabState extends State<_ReservationsTab> {
                   setDlg(() => errMsg = 'Guest name is required.');
                   return;
                 }
+                final party = int.tryParse(sizeCtrl.text.trim()) ?? 0;
+                if (party <= 0) {
+                  setDlg(() => errMsg = 'Party size must be at least 1 guest.');
+                  return;
+                }
+                final cap = store.tableCapacity(table);
+                if (party > cap) {
+                  setDlg(() => errMsg =
+                      '$table supports max $cap ${cap == 1 ? 'seat' : 'seats'} (requested $party guests). Please pick a larger table.');
+                  return;
+                }
                 final candidate = TableReservation(
                   id: 'res_${DateTime.now().millisecondsSinceEpoch}',
                   guestName: nameCtrl.text.trim(),
                   phone: phoneCtrl.text.trim(),
-                  partySize: int.tryParse(sizeCtrl.text) ?? 2,
+                  partySize: party,
                   tableNumber: table,
                   reservationDate: DateFormat('yyyy-MM-dd').format(pickedDate),
                   timeSlot: selectedSlot,
@@ -748,13 +770,12 @@ class _ReservationsTabState extends State<_ReservationsTab> {
                   notes: notesCtrl.text.trim(),
                   status: 'Confirmed',
                 );
-                final conflict = store.findReservationConflict(candidate);
-                if (conflict != null) {
-                  setDlg(() => errMsg = conflict);
+                final addErr = await store.addReservation(candidate);
+                if (addErr != null) {
+                  setDlg(() => errMsg = addErr);
                   return;
                 }
                 final waiterName = waiterCtrl.text.trim();
-                await store.addReservation(candidate);
                 if (waiterName.isNotEmpty) {
                   await store.assignTableWaiter(table, waiterName);
                 }
@@ -885,7 +906,7 @@ class _ReservationsTabState extends State<_ReservationsTab> {
                           borderRadius: BorderRadius.circular(8),
                           border: Border.all(color: barDarkGold),
                         ),
-                        child: Text('${r.partySize} Guests',
+                        child: Text('${r.partySize} ${r.partySize == 1 ? 'Guest' : 'Guests'}',
                             style: const TextStyle(
                               color: Color(0xFF92400E),
                               fontWeight: FontWeight.w800,
@@ -1320,6 +1341,7 @@ class _CouponsTab extends StatelessWidget {
                         onChanged: (_) => store.toggleCoupon(cp.id),
                       ),
                       IconButton(
+                        tooltip: 'Delete coupon ${cp.code}',
                         icon: const Icon(Icons.delete_outline,
                             size: 22, color: Color(0xFFC62828)),
                         onPressed: () => store.deleteCoupon(cp.id),

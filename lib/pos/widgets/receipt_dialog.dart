@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import '../models/models.dart';
@@ -15,6 +16,132 @@ class ReceiptPreviewDialog extends StatefulWidget {
       context: context,
       builder: (_) => ReceiptPreviewDialog(order: order),
     );
+  }
+
+  static Future<void> showShareDialog(
+    BuildContext context,
+    BillOrder order, {
+    required StoreProfile profile,
+    required bool isSms,
+  }) async {
+    final targetCtrl = TextEditingController(
+      text: isSms ? order.guestPhone : '',
+    );
+    final shareText =
+        PdfExportService.buildReceiptShareText(order, profile: profile);
+    try {
+      await showDialog(
+        context: context,
+        builder: (dCtx) => AlertDialog(
+          title: Text(
+            isSms
+                ? 'Share Receipt via SMS • ${order.id}'
+                : 'Share Receipt via Email • ${order.id}',
+          ),
+          content: SizedBox(
+            width: 420,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: targetCtrl,
+                  keyboardType: isSms
+                      ? TextInputType.phone
+                      : TextInputType.emailAddress,
+                  decoration: InputDecoration(
+                    labelText: isSms
+                        ? 'Guest Mobile Number (optional)'
+                        : 'Guest Email Address (optional)',
+                    hintText: isSms ? '+91 98...' : 'guest@example.com',
+                    border: const OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Container(
+                  constraints: const BoxConstraints(maxHeight: 200),
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: const Color(0xFFCBD5E1)),
+                  ),
+                  child: SingleChildScrollView(
+                    child: SelectableText(
+                      shareText,
+                      style: const TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 11.5,
+                        color: Color(0xFF111827),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            OutlinedButton.icon(
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: shareText));
+                if (dCtx.mounted) Navigator.pop(dCtx);
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(
+                          'Receipt ${order.id} copied to clipboard cleanly.'),
+                    ),
+                  );
+                }
+              },
+              icon: const Icon(Icons.copy, size: 17),
+              label: const Text('Copy Text'),
+            ),
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFC62828),
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () async {
+                final target = targetCtrl.text.trim();
+                await Clipboard.setData(ClipboardData(text: shareText));
+                if (isSms) {
+                  PdfExportService.shareReceiptBySms(
+                    order,
+                    profile: profile,
+                    phone: target,
+                  );
+                } else {
+                  PdfExportService.shareReceiptByEmail(
+                    order,
+                    profile: profile,
+                    recipientEmail: target,
+                  );
+                }
+                if (dCtx.mounted) Navigator.pop(dCtx);
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        isSms
+                            ? 'Opened SMS share & copied ${order.id} receipt text.'
+                            : 'Opened Email draft & copied ${order.id} receipt text.',
+                      ),
+                    ),
+                  );
+                }
+              },
+              icon: Icon(isSms ? Icons.sms_outlined : Icons.email_outlined,
+                  size: 17),
+              label: Text(isSms ? 'Send SMS' : 'Open Email App'),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      targetCtrl.dispose();
+    }
   }
 
   static Future<bool> confirmCancelBill(
@@ -266,7 +393,9 @@ class _ReceiptPreviewDialogState extends State<ReceiptPreviewDialog> {
                                         ),
                                         IconButton(
                                           visualDensity: VisualDensity.compact,
-                                          tooltip: 'Decrease qty & emit CANCEL delta',
+                                          tooltip: qty <= 1
+                                              ? 'Remove item & emit CANCEL delta'
+                                              : 'Decrease qty & emit CANCEL delta',
                                           icon: const Icon(
                                               Icons.remove_circle_outline,
                                               color: Color(0xFFC2410C)),
@@ -274,13 +403,16 @@ class _ReceiptPreviewDialogState extends State<ReceiptPreviewDialog> {
                                             final wasLast =
                                                 liveOrder.items.length == 1 &&
                                                     qty <= 1;
-                                            await store.editOpenBillItemQuantity(
+                                            final ok = await store
+                                                .editOpenBillItemQuantity(
                                               orderId: liveOrder.id,
                                               itemIndex: idx,
                                               newQuantity: qty - 1,
-                                              reason: 'Qty Reduced at Counter',
+                                              reason: qty <= 1
+                                                  ? 'Removed at Counter'
+                                                  : 'Qty Reduced at Counter',
                                             );
-                                            if (wasLast && context.mounted) {
+                                            if (wasLast && ok && context.mounted) {
                                               Navigator.pop(context);
                                             }
                                           },
@@ -422,17 +554,21 @@ class _ReceiptPreviewDialogState extends State<ReceiptPreviewDialog> {
                   IconButton(
                     tooltip: 'Share via Email',
                     icon: const Icon(Icons.email_outlined, size: 21),
-                    onPressed: () => PdfExportService.shareReceiptByEmail(
+                    onPressed: () => ReceiptPreviewDialog.showShareDialog(
+                      context,
                       liveOrder,
                       profile: profile,
+                      isSms: false,
                     ),
                   ),
                   IconButton(
                     tooltip: 'Share via SMS',
                     icon: const Icon(Icons.sms_outlined, size: 21),
-                    onPressed: () => PdfExportService.shareReceiptBySms(
+                    onPressed: () => ReceiptPreviewDialog.showShareDialog(
+                      context,
                       liveOrder,
                       profile: profile,
+                      isSms: true,
                     ),
                   ),
                   ElevatedButton.icon(
@@ -510,8 +646,6 @@ class ThermalReceiptPaper extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final dateStr = DateFormat('dd-MM-yyyy hh:mm a').format(order.createdAt);
-    final sectionLabel =
-        order.section == 'bar' ? 'BAR & LOUNGE' : 'RESTAURANT & KITCHEN';
 
     return Container(
       width: double.infinity,
@@ -529,9 +663,10 @@ class ThermalReceiptPaper extends StatelessWidget {
       ),
       child: DefaultTextStyle(
         style: const TextStyle(
-          color: Colors.black87,
+          color: Color(0xFF0F172A),
           fontFamily: 'monospace',
           fontSize: 12,
+          fontWeight: FontWeight.w500,
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -541,7 +676,7 @@ class ThermalReceiptPaper extends StatelessWidget {
               textAlign: TextAlign.center,
               style: const TextStyle(
                 fontSize: 15,
-                fontWeight: FontWeight.bold,
+                fontWeight: FontWeight.w800,
                 color: Colors.black,
               ),
             ),
@@ -549,7 +684,11 @@ class ThermalReceiptPaper extends StatelessWidget {
             Text(
               '${profile.address}\nFL3 Lic: ${profile.licenseNo}\nGSTIN: ${profile.gstin} • ${profile.phone}',
               textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 10, color: Colors.black54),
+              style: const TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFF1F2937),
+              ),
             ),
             const _DashedDivider(),
             if (order.isCancelled) ...[
@@ -603,7 +742,6 @@ class ThermalReceiptPaper extends StatelessWidget {
             ),
             const _DashedDivider(),
             _metaRow('Bill No:', order.id, boldValue: true),
-            _metaRow('Section:', sectionLabel),
             _metaRow('Table/Room:', order.tableNumber, boldValue: true),
             _metaRow('Date:', dateStr),
             _metaRow('Cashier:', order.cashierName),
@@ -640,7 +778,7 @@ class ThermalReceiptPaper extends StatelessWidget {
                 ),
               ],
             ),
-            const Divider(color: Colors.black38, height: 8),
+            const Divider(color: Colors.black54, height: 8),
             ...order.items.map((item) {
               final name = item['name']?.toString() ?? 'Item';
               final note = item['note']?.toString() ?? '';
@@ -675,7 +813,9 @@ class ThermalReceiptPaper extends StatelessWidget {
                     if (note.isNotEmpty)
                       Text('  Note: $note',
                           style: const TextStyle(
-                              fontSize: 10, color: Colors.black54)),
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w500,
+                              color: Color(0xFF1F2937))),
                   ],
                 ),
               );
@@ -719,7 +859,7 @@ class ThermalReceiptPaper extends StatelessWidget {
               _amountRow('Service Charge (5%)', order.serviceCharge),
             if (order.roundOff.abs() > 0.001)
               _amountRow('Round-Off', order.roundOff),
-            const Divider(color: Colors.black54, height: 10),
+            const Divider(color: Colors.black87, height: 10),
             _amountRow('GRAND TOTAL', order.total, isGrand: true),
             if (order.refundedAmount > 0)
               _amountRow('Refunded', -order.refundedAmount),
@@ -755,13 +895,20 @@ class ThermalReceiptPaper extends StatelessWidget {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(label, style: const TextStyle(color: Colors.black54)),
+          Text(
+            label,
+            style: const TextStyle(
+              color: Color(0xFF1F2937),
+              fontWeight: FontWeight.w600,
+            ),
+          ),
           Flexible(
             child: Text(
               value,
               textAlign: TextAlign.right,
               style: TextStyle(
-                fontWeight: boldValue ? FontWeight.bold : FontWeight.normal,
+                color: const Color(0xFF0F172A),
+                fontWeight: boldValue ? FontWeight.w800 : FontWeight.w600,
               ),
             ),
           ),
@@ -781,14 +928,16 @@ class ThermalReceiptPaper extends StatelessWidget {
             label,
             style: TextStyle(
               fontSize: isGrand ? 15 : 12,
-              fontWeight: isGrand ? FontWeight.bold : FontWeight.normal,
+              color: const Color(0xFF0F172A),
+              fontWeight: isGrand ? FontWeight.w800 : FontWeight.w600,
             ),
           ),
           Text(
             '$sign₹${amount.abs().toStringAsFixed(2)}',
             style: TextStyle(
               fontSize: isGrand ? 15 : 12,
-              fontWeight: isGrand ? FontWeight.bold : FontWeight.normal,
+              color: const Color(0xFF0F172A),
+              fontWeight: isGrand ? FontWeight.w800 : FontWeight.w600,
             ),
           ),
         ],
@@ -815,7 +964,7 @@ class _DashedDivider extends StatelessWidget {
                 width: 4,
                 height: 1,
                 child: DecoratedBox(
-                  decoration: BoxDecoration(color: Colors.black38),
+                  decoration: BoxDecoration(color: Colors.black54),
                 ),
               ),
             ),

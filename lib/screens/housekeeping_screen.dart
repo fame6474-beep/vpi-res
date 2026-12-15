@@ -84,6 +84,7 @@ class _HousekeepingScreenState extends State<HousekeepingScreen> {
 
     final cleanCount = _rooms.where((r) => r.status == 'CLEAN').length;
     final dirtyCount = _rooms.where((r) => r.status == 'DIRTY').length;
+    final inspectedCount = _rooms.where((r) => r.status == 'SUPERVISOR INSPECTED').length;
     final occupiedCount = _rooms.where((r) => r.status == 'OCCUPIED').length;
     final maintCount = _rooms.where((r) => r.status == 'MAINTENANCE').length;
 
@@ -191,12 +192,12 @@ class _HousekeepingScreenState extends State<HousekeepingScreen> {
                         width: cardWidth,
                       ),
                       _buildSummaryCard(
-                        title: 'OCCUPIED ROOMS',
-                        count: '$occupiedCount',
-                        subtitle: 'In-house guests resident',
-                        color: AppTheme.primaryContainer,
-                        isSelected: _filterStatus == 'OCCUPIED',
-                        onTap: () => setState(() => _filterStatus = _filterStatus == 'OCCUPIED' ? 'ALL' : 'OCCUPIED'),
+                        title: 'SUPERVISOR INSPECTED',
+                        count: '$inspectedCount',
+                        subtitle: occupiedCount > 0 ? '$occupiedCount currently occupied' : 'Verified by floor supervisor',
+                        color: const Color(0xFF4F46E5),
+                        isSelected: _filterStatus == 'SUPERVISOR INSPECTED',
+                        onTap: () => setState(() => _filterStatus = _filterStatus == 'SUPERVISOR INSPECTED' ? 'ALL' : 'SUPERVISOR INSPECTED'),
                         width: cardWidth,
                       ),
                       _buildSummaryCard(
@@ -259,6 +260,7 @@ class _HousekeepingScreenState extends State<HousekeepingScreen> {
                             final room = displayedRooms[index];
                             final isClean = room.status == 'CLEAN';
                             final isDirty = room.status == 'DIRTY';
+                            final isInspected = room.status == 'SUPERVISOR INSPECTED';
                             final isOccupied = room.status == 'OCCUPIED';
                             final isMaint = room.status == 'MAINTENANCE';
 
@@ -272,6 +274,11 @@ class _HousekeepingScreenState extends State<HousekeepingScreen> {
                               borderColor = const Color(0xFFFECDD3);
                               pillBg = const Color(0xFFFFE4E6);
                               pillText = const Color(0xFFE11D48);
+                            } else if (isInspected) {
+                              cardBg = const Color(0xFFEEF2FF);
+                              borderColor = const Color(0xFFC7D2FE);
+                              pillBg = const Color(0xFFE0E7FF);
+                              pillText = const Color(0xFF4338CA);
                             } else if (isOccupied) {
                               cardBg = AppTheme.surfaceLow;
                               borderColor = AppTheme.secondaryContainer;
@@ -343,7 +350,7 @@ class _HousekeepingScreenState extends State<HousekeepingScreen> {
                                       children: [
                                         _buildActionButton('Clean', isClean, const Color(0xFF10B981), () => _updateStatus(room, 'CLEAN')),
                                         _buildActionButton('Dirty', isDirty, const Color(0xFFE11D48), () => _updateStatus(room, 'DIRTY')),
-                                        _buildActionButton('Inspect', isOccupied, AppTheme.primaryContainer, () => _updateStatus(room, 'OCCUPIED')),
+                                        _buildActionButton('Inspect', isInspected, const Color(0xFF4F46E5), () => _updateStatus(room, 'SUPERVISOR INSPECTED')),
                                         _buildActionButton('Maint', isMaint, const Color(0xFFD97706), () => _updateStatus(room, 'MAINTENANCE')),
                                       ],
                                     ),

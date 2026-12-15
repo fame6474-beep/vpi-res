@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../models/models.dart';
 import '../services/api_service.dart';
+import '../services/audit_service.dart';
 import '../services/auth_service.dart';
 import '../services/config_service.dart';
 import '../utils/camera_helper.dart';
@@ -77,8 +78,8 @@ class _NewReservationDialogState extends State<NewReservationDialog> {
 
   // Selected Room
   String _selectedRoomType = 'Deluxe AC Room';
-  String _selectedRoomNumber = '101';
-  final Set<String> _selectedRoomNumbers = {'101'};
+  String _selectedRoomNumber = '';
+  final Set<String> _selectedRoomNumbers = <String>{};
   bool _multiRoomMode = false;
   int _adults = 2;
   int _children = 0;
@@ -207,7 +208,35 @@ class _NewReservationDialogState extends State<NewReservationDialog> {
   }
 
   void _revalidateRoomSelection() {
-    final catRooms = _getRoomsForType(_selectedRoomType);
+    if (_multiRoomMode) {
+      final unavailableRooms = <String>[];
+      _selectedRoomNumbers.removeWhere((rNum) {
+        final roomObj = _allRooms.firstWhere(
+          (r) => r.roomNumber == rNum,
+          orElse: () => Room(id: '', roomNumber: rNum, floor: 1, status: 'CLEAN', roomTypeName: _selectedRoomType, basePrice: _customNightlyRate),
+        );
+        final avail = _isRoomAvailable(roomObj, _checkInDate, _checkOutDate);
+        if (!avail) unavailableRooms.add(rNum);
+        return !avail;
+      });
+      if (unavailableRooms.isNotEmpty) {
+        _selectedRoomNumber = _selectedRoomNumbers.isNotEmpty ? _selectedRoomNumbers.first : '';
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Room(s) ${unavailableRooms.join(", ")} unavailable for the selected dates and deselected. Please pick available room(s) manually.'),
+              duration: const Duration(seconds: 4),
+              backgroundColor: const Color(0xFFD97706),
+            ),
+          );
+        }
+      }
+      return;
+    }
+
+    // Do not auto-assign a room if none has been selected yet.
+    if (_selectedRoomNumber.isEmpty) return;
+
     final currentRoomObj = _allRooms.firstWhere(
       (r) => r.roomNumber == _selectedRoomNumber,
       orElse: () => Room(id: '', roomNumber: _selectedRoomNumber, floor: 1, status: 'CLEAN', roomTypeName: _selectedRoomType, basePrice: _customNightlyRate),
@@ -215,45 +244,17 @@ class _NewReservationDialogState extends State<NewReservationDialog> {
 
     final isCurrentAvail = _isRoomAvailable(currentRoomObj, _checkInDate, _checkOutDate);
     if (!isCurrentAvail) {
-      final availableInCat = catRooms.where((r) => _isRoomAvailable(r, _checkInDate, _checkOutDate)).toList();
-      if (availableInCat.isNotEmpty) {
-        final prev = _selectedRoomNumber;
-        _selectedRoomNumber = availableInCat.first.roomNumber;
-        _selectedRoomNumbers.clear();
-        _selectedRoomNumbers.add(_selectedRoomNumber);
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Room $prev is unavailable for the selected dates. Auto-selected available Room $_selectedRoomNumber.'),
-              duration: const Duration(seconds: 3),
-              backgroundColor: const Color(0xFF0284C7),
-            ),
-          );
-        }
-      } else {
-        final allAvail = _allRooms.where((r) => _isRoomAvailable(r, _checkInDate, _checkOutDate)).toList();
-        if (allAvail.isNotEmpty) {
-          final newRoom = allAvail.first;
-          _selectedRoomNumber = newRoom.roomNumber;
-          _selectedRoomNumbers.clear();
-          _selectedRoomNumbers.add(_selectedRoomNumber);
-          _selectedRoomType = newRoom.roomTypeName;
-          final matched = _rooms.firstWhere(
-            (r) => _matchesCategory(newRoom, r['type']),
-            orElse: () => _rooms.first,
-          );
-          _customNightlyRate = (matched['price'] as num).toDouble();
-          _rateController.text = _customNightlyRate.toInt().toString();
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text('No rooms available in previous category. Switched to ${newRoom.roomTypeName} (Room ${newRoom.roomNumber}).'),
-                duration: const Duration(seconds: 4),
-                backgroundColor: const Color(0xFF0284C7),
-              ),
-            );
-          }
-        }
+      final prev = _selectedRoomNumber;
+      _selectedRoomNumber = '';
+      _selectedRoomNumbers.clear();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Room $prev is unavailable for the selected dates. Please select an available room manually.'),
+            duration: const Duration(seconds: 4),
+            backgroundColor: const Color(0xFFD97706),
+          ),
+        );
       }
     }
   }
@@ -363,13 +364,13 @@ class _NewReservationDialogState extends State<NewReservationDialog> {
       _selectedRoomType = _rooms.first['type'];
     }
 
+    _selectedRoomNumbers.clear();
     if (widget.initialRoomNumber != null && widget.initialRoomNumber!.isNotEmpty) {
       _selectedRoomNumber = widget.initialRoomNumber!;
-    } else if (_rooms.isNotEmpty) {
-      _selectedRoomNumber = _rooms.first['roomNumber'];
+      _selectedRoomNumbers.add(_selectedRoomNumber);
+    } else {
+      _selectedRoomNumber = '';
     }
-    _selectedRoomNumbers.clear();
-    _selectedRoomNumbers.add(_selectedRoomNumber);
 
     if (_rooms.isNotEmpty) {
       final matchingRoom = _rooms.firstWhere(
@@ -443,16 +444,15 @@ class _NewReservationDialogState extends State<NewReservationDialog> {
       _selectedRoomType = room['type'];
       final catRooms = _getRoomsForType(room['type']);
       final avail = catRooms.where((r) => _isRoomAvailable(r, _checkInDate, _checkOutDate)).toList();
-      if (avail.any((r) => r.roomNumber == _selectedRoomNumber)) {
-        // Keep current room if available in this category
-      } else if (avail.isNotEmpty) {
-        _selectedRoomNumber = avail.first.roomNumber;
-      } else if (catRooms.isNotEmpty) {
-        _selectedRoomNumber = catRooms.first.roomNumber;
-      }
-      if (!_multiRoomMode) {
-        _selectedRoomNumbers.clear();
-        _selectedRoomNumbers.add(_selectedRoomNumber);
+      if (_multiRoomMode) {
+        _selectedRoomNumber = _selectedRoomNumbers.isNotEmpty ? _selectedRoomNumbers.first : '';
+      } else {
+        if (_selectedRoomNumber.isNotEmpty && avail.any((r) => r.roomNumber == _selectedRoomNumber)) {
+          // Keep current room if still valid and available in this category
+        } else {
+          _selectedRoomNumber = '';
+          _selectedRoomNumbers.clear();
+        }
       }
       _customNightlyRate = (room['price'] as num).toDouble();
       _rateController.text = _customNightlyRate.toInt().toString();
@@ -1283,6 +1283,17 @@ class _NewReservationDialogState extends State<NewReservationDialog> {
       return;
     }
 
+    if (_selectedRoomNumbers.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Room Selection Required: Please tap an available room number before confirming booking.'),
+          backgroundColor: Color(0xFFDC2626),
+          duration: Duration(seconds: 4),
+        ),
+      );
+      return;
+    }
+
     for (final rNum in _selectedRoomNumbers) {
       final selectedRoomObj = _allRooms.firstWhere(
         (r) => r.roomNumber == rNum,
@@ -1301,9 +1312,86 @@ class _NewReservationDialogState extends State<NewReservationDialog> {
       }
     }
 
-    setState(() => _saving = true);
-
     final total = _calculateTotal();
+    final sortedSelected = _selectedRoomNumbers.toList()..sort();
+    final roomSummary = sortedSelected.map((r) => 'Room $r').join(', ');
+    final confirmedSave = await showDialog<bool>(
+      context: context,
+      builder: (cCtx) => AlertDialog(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Row(
+          children: [
+            const Icon(Icons.verified_outlined, color: Color(0xFF2563EB), size: 22),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                widget.isWalkIn ? 'Confirm Walk-In Room & Details' : 'Confirm Booking Room & Details',
+                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+              ),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFEFF6FF),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: const Color(0xFF93C5FD)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('ASSIGNED ROOM(S)', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.bold, color: Color(0xFF1D4ED8), letterSpacing: 0.5)),
+                  const SizedBox(height: 3),
+                  Text(
+                    '$roomSummary • $_selectedRoomType',
+                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w900, color: Color(0xFF0F172A)),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            Text('Guest: $name ($phone)', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Color(0xFF1E293B))),
+            const SizedBox(height: 4),
+            Text(
+              'Stay: ${_displayFormat.format(_checkInDate)} → ${_displayFormat.format(_checkOutDate)} ($_nightsCount Night${_nightsCount > 1 ? "s" : ""})',
+              style: const TextStyle(fontSize: 12, color: Color(0xFF475569)),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Total: ₹${total.toInt()} • Payment: $_paymentStatus',
+              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF059669)),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(cCtx, false),
+            child: const Text('Go Back & Change', style: TextStyle(color: Color(0xFF475569))),
+          ),
+          ElevatedButton.icon(
+            onPressed: () => Navigator.pop(cCtx, true),
+            icon: const Icon(Icons.check_circle, size: 16),
+            label: Text(widget.isWalkIn ? 'Confirm Walk-In' : 'Confirm Booking'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF2563EB),
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (confirmedSave != true) return;
+    if (!mounted) return;
+
+    setState(() => _saving = true);
     final customNotes = <String>[];
     if (_selectedRoomNumbers.length > 1) {
       customNotes.add('Multi-Room Booking: ${_selectedRoomNumbers.length} Rooms (${_selectedRoomNumbers.join(', ')})');
@@ -1322,6 +1410,12 @@ class _NewReservationDialogState extends State<NewReservationDialog> {
     final timestamp = DateTime.now().millisecondsSinceEpoch;
     final baseSeq = (timestamp % 9000) + 1000;
     final roomList = _selectedRoomNumbers.toList();
+    final int roomCount = roomList.length.clamp(1, 100);
+    final int baseAdults = _adults ~/ roomCount;
+    final int remAdults = _adults % roomCount;
+    final int baseChildren = _children ~/ roomCount;
+    final int remChildren = _children % roomCount;
+    bool anyFailed = false;
 
     for (int i = 0; i < roomList.length; i++) {
       final rNum = roomList[i];
@@ -1329,6 +1423,9 @@ class _NewReservationDialogState extends State<NewReservationDialog> {
         (r) => r.roomNumber == rNum,
         orElse: () => Room(id: '', roomNumber: rNum, floor: 1, status: 'CLEAN', roomTypeName: _selectedRoomType, basePrice: _customNightlyRate),
       );
+
+      final int roomAdults = baseAdults + (i < remAdults ? 1 : 0);
+      final int roomChildren = baseChildren + (i < remChildren ? 1 : 0);
 
       final singleRoomSubtotal = (_customNightlyRate != _baseRoomPrice && roomList.length == 1)
           ? (_customNightlyRate * _nightsCount)
@@ -1350,8 +1447,8 @@ class _NewReservationDialogState extends State<NewReservationDialog> {
         guestName: name,
         guestEmail: _emailController.text.trim().isEmpty ? '' : _emailController.text.trim(),
         guestPhone: _phoneController.text.trim(),
-        adults: _adults,
-        children: _children,
+        adults: roomAdults,
+        children: roomChildren,
         checkInDate: _dateFormat.format(_checkInDate),
         checkOutDate: _dateFormat.format(_checkOutDate),
         status: widget.isWalkIn ? 'CHECKED_IN' : 'CONFIRMED',
@@ -1360,7 +1457,7 @@ class _NewReservationDialogState extends State<NewReservationDialog> {
         otaReservationId: _selectedChannel == 'DIRECT' ? null : 'OTA-${(timestamp + i) % 100000}',
         specialRequests: customNotes.isNotEmpty
             ? customNotes.join(' | ')
-            : 'Booked via PMS Modal. Guests: $_adults Adults, $_children Children.',
+            : 'Booked via PMS Modal. Room Guests: $roomAdults Adults, $roomChildren Children${roomCount > 1 ? ' (Group Total: $_adults Adults, $_children Children)' : ''}.',
         roomNumber: rNum,
         roomTypeName: rObj.roomTypeName,
         channelName: _channels.firstWhere(
@@ -1379,10 +1476,33 @@ class _NewReservationDialogState extends State<NewReservationDialog> {
         additionalGuests: _additionalGuests.map((g) => g.toGuestIdProof()).toList(),
       );
 
-      await _api.createReservation(newRes);
+      final created = await _api.createReservation(newRes);
+      if (created) {
+        final actor = AuthService().currentUser;
+        await AuditService().logEvent(
+          actor: '${actor.name} (${actor.roleCode})',
+          action: 'RESERVATION_CREATED',
+          category: 'BOOKING',
+          entity: 'Room $rNum • #$resNumber',
+          desc: 'Created ${widget.isWalkIn ? "Walk-In (CHECKED_IN)" : "CONFIRMED"} booking for $name in Room $rNum (${rObj.roomTypeName}) for ${newRes.checkInDate} to ${newRes.checkOutDate}.',
+        );
+      } else {
+        anyFailed = true;
+      }
     }
 
     if (!mounted) return;
+    if (anyFailed) {
+      setState(() => _saving = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not save reservation: selected room overlaps an existing booking or sync failed.'),
+          backgroundColor: Color(0xFFDC2626),
+          duration: Duration(seconds: 4),
+        ),
+      );
+      return;
+    }
     final navigator = Navigator.of(context);
     final messenger = ScaffoldMessenger.of(context);
 
@@ -1499,7 +1619,14 @@ class _NewReservationDialogState extends State<NewReservationDialog> {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         const Text('1. SELECT ROOM CATEGORY', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF727875), letterSpacing: 0.5)),
-                        Text('Selected: Room $_selectedRoomNumber', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF2563EB))),
+                        Text(
+                          _selectedRoomNumber.isNotEmpty ? 'Selected: Room $_selectedRoomNumber' : 'No Room Selected Yet',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                            color: _selectedRoomNumber.isNotEmpty ? const Color(0xFF2563EB) : const Color(0xFFD97706),
+                          ),
+                        ),
                       ],
                     ),
                     const SizedBox(height: 10),
@@ -1696,17 +1823,20 @@ class _NewReservationDialogState extends State<NewReservationDialog> {
                                   Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                                     decoration: BoxDecoration(
-                                      color: const Color(0xFF2563EB),
+                                      color: _selectedRoomNumbers.isEmpty ? const Color(0xFFFEF3C7) : const Color(0xFF2563EB),
                                       borderRadius: BorderRadius.circular(6),
+                                      border: _selectedRoomNumbers.isEmpty ? Border.all(color: const Color(0xFFF59E0B)) : null,
                                     ),
                                     child: Text(
-                                      _selectedRoomNumbers.length > 1
-                                          ? 'ASSIGNED: ${_selectedRoomNumbers.length} ROOMS (${(_selectedRoomNumbers.toList()..sort()).join(", ")})'
-                                          : 'ASSIGNED: ROOM $_selectedRoomNumber',
-                                      style: const TextStyle(
+                                      _selectedRoomNumbers.isEmpty
+                                          ? 'NO ROOM SELECTED'
+                                          : (_selectedRoomNumbers.length > 1
+                                              ? 'ASSIGNED: ${_selectedRoomNumbers.length} ROOMS (${(_selectedRoomNumbers.toList()..sort()).join(", ")})'
+                                              : 'ASSIGNED: ROOM $_selectedRoomNumber'),
+                                      style: TextStyle(
                                         fontSize: 10.5,
                                         fontWeight: FontWeight.bold,
-                                        color: Colors.white,
+                                        color: _selectedRoomNumbers.isEmpty ? const Color(0xFFB45309) : Colors.white,
                                         letterSpacing: 0.5,
                                       ),
                                     ),
@@ -1719,13 +1849,15 @@ class _NewReservationDialogState extends State<NewReservationDialog> {
                           Text(
                             _multiRoomMode
                                 ? 'Multi-Room Mode Active: Tap available rooms to add or remove them from this group booking (${_selectedRoomNumbers.length} rooms selected):'
-                                : (widget.isWalkIn
-                                    ? 'Mandatory: Select an available room below to immediately check in the walk-in guest (${_displayFormat.format(_checkInDate)} to ${_displayFormat.format(_checkOutDate)}):'
-                                    : 'Room $_selectedRoomNumber auto-assigned. Room selection is optional for advance reservations, or pick a specific room below:'),
+                                : (_selectedRoomNumbers.isEmpty
+                                    ? 'Required: Please tap an available room below to assign it (${_displayFormat.format(_checkInDate)} to ${_displayFormat.format(_checkOutDate)}). Auto-selection is disabled:'
+                                    : 'Room $_selectedRoomNumber selected for ${widget.isWalkIn ? "walk-in check-in" : "booking"} (${_displayFormat.format(_checkInDate)} to ${_displayFormat.format(_checkOutDate)}):'),
                             style: TextStyle(
                               fontSize: 11,
-                              fontWeight: _multiRoomMode ? FontWeight.w600 : FontWeight.normal,
-                              color: _multiRoomMode ? const Color(0xFF1D4ED8) : const Color(0xFF64748B),
+                              fontWeight: _multiRoomMode || _selectedRoomNumbers.isEmpty ? FontWeight.w600 : FontWeight.normal,
+                              color: _multiRoomMode
+                                  ? const Color(0xFF1D4ED8)
+                                  : (_selectedRoomNumbers.isEmpty ? const Color(0xFFB45309) : const Color(0xFF64748B)),
                             ),
                           ),
                           const SizedBox(height: 12),
@@ -1906,81 +2038,103 @@ class _NewReservationDialogState extends State<NewReservationDialog> {
                             ),
 
                             // Adults Stepper
-                            Container(
-                              width: colWidth,
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFF2F3FF),
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(color: const Color(0x4DC3C6D7)),
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  const Text('Adults (12+ yrs)', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.bold, color: Color(0xFF727875))),
-                                  const SizedBox(height: 4),
-                                  Row(
-                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            Builder(
+                              builder: (context) {
+                                final selectedRoomCount = _selectedRoomNumbers.length.clamp(1, 15);
+                                final maxAdults = 8 * selectedRoomCount;
+                                return Container(
+                                  width: colWidth,
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFF2F3FF),
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(color: const Color(0x4DC3C6D7)),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
-                                      InkWell(
-                                        onTap: () {
-                                          if (_adults > 1) setState(() => _adults--);
-                                        },
-                                        child: const Icon(Icons.remove_circle_outline, size: 18, color: Color(0xFF2563EB)),
-                                      ),
                                       Text(
-                                        '$_adults Adult${_adults > 1 ? "s" : ""}',
-                                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF131B2E)),
+                                        selectedRoomCount > 1
+                                            ? 'Total Group Adults (split across $selectedRoomCount rooms)'
+                                            : 'Adults (12+ yrs)',
+                                        style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.bold, color: Color(0xFF727875)),
                                       ),
-                                      InkWell(
-                                        onTap: () {
-                                          if (_adults < 8) setState(() => _adults++);
-                                        },
-                                        child: const Icon(Icons.add_circle_outline, size: 18, color: Color(0xFF2563EB)),
+                                      const SizedBox(height: 4),
+                                      Row(
+                                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                        children: [
+                                          InkWell(
+                                            onTap: () {
+                                              if (_adults > 1) setState(() => _adults--);
+                                            },
+                                            child: const Icon(Icons.remove_circle_outline, size: 18, color: Color(0xFF2563EB)),
+                                          ),
+                                          Text(
+                                            '$_adults Adult${_adults > 1 ? "s" : ""}',
+                                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF131B2E)),
+                                          ),
+                                          InkWell(
+                                            onTap: () {
+                                              if (_adults < maxAdults) setState(() => _adults++);
+                                            },
+                                            child: const Icon(Icons.add_circle_outline, size: 18, color: Color(0xFF2563EB)),
+                                          ),
+                                        ],
                                       ),
                                     ],
                                   ),
-                                ],
-                              ),
+                                );
+                              },
                             ),
 
                             // Children Stepper
-                            Container(
-                              width: colWidth,
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFF2F3FF),
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(color: const Color(0x4DC3C6D7)),
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  const Text('Children (0-11 yrs)', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.bold, color: Color(0xFF727875))),
-                                  const SizedBox(height: 4),
-                                  Row(
-                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            Builder(
+                              builder: (context) {
+                                final selectedRoomCount = _selectedRoomNumbers.length.clamp(1, 15);
+                                final maxChildren = 6 * selectedRoomCount;
+                                return Container(
+                                  width: colWidth,
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFF2F3FF),
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(color: const Color(0x4DC3C6D7)),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
-                                      InkWell(
-                                        onTap: () {
-                                          if (_children > 0) setState(() => _children--);
-                                        },
-                                        child: const Icon(Icons.remove_circle_outline, size: 18, color: Color(0xFF2563EB)),
-                                      ),
                                       Text(
-                                        '$_children Child${_children == 1 ? "" : "ren"}',
-                                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF131B2E)),
+                                        selectedRoomCount > 1
+                                            ? 'Total Group Children (split across $selectedRoomCount rooms)'
+                                            : 'Children (0-11 yrs)',
+                                        style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.bold, color: Color(0xFF727875)),
                                       ),
-                                      InkWell(
-                                        onTap: () {
-                                          if (_children < 6) setState(() => _children++);
-                                        },
-                                        child: const Icon(Icons.add_circle_outline, size: 18, color: Color(0xFF2563EB)),
+                                      const SizedBox(height: 4),
+                                      Row(
+                                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                        children: [
+                                          InkWell(
+                                            onTap: () {
+                                              if (_children > 0) setState(() => _children--);
+                                            },
+                                            child: const Icon(Icons.remove_circle_outline, size: 18, color: Color(0xFF2563EB)),
+                                          ),
+                                          Text(
+                                            '$_children Child${_children == 1 ? "" : "ren"}',
+                                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF131B2E)),
+                                          ),
+                                          InkWell(
+                                            onTap: () {
+                                              if (_children < maxChildren) setState(() => _children++);
+                                            },
+                                            child: const Icon(Icons.add_circle_outline, size: 18, color: Color(0xFF2563EB)),
+                                          ),
+                                        ],
                                       ),
                                     ],
                                   ),
-                                ],
-                              ),
+                                );
+                              },
                             ),
                           ],
                         );

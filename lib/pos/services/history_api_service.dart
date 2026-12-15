@@ -1,15 +1,17 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import '../../services/api_service.dart';
 import '../models/models.dart';
 
-/// Persists full bills/receipts & KOT history to the host server SQLite DB
-/// (`GET/POST/DELETE /api/orders` and `/api/kots`) when running on Web.
+/// Persists full bills/receipts & KOT history to the local Node SQLite/JSON API
+/// (`GET/POST/DELETE /api/orders` and `/api/kots`) when running on localhost Web.
 class HistoryApiService {
   static const Duration _timeout = Duration(seconds: 4);
 
   String? get _baseOrigin {
     if (!kIsWeb) return null;
+    if (!ApiService.isLocalhost) return null;
     final origin = Uri.base.origin;
     if (!origin.startsWith('http')) return null;
     return origin;

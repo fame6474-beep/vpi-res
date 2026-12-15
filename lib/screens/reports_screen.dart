@@ -185,8 +185,27 @@ class _ReportsScreenState extends State<ReportsScreen> {
             _reservationMatchesRange(r))
         .toList();
 
+    final settledRoomChargeOrderIds = <String>{};
+    for (final r in settledRooms) {
+      final isCheckedOut = r.status.trim().toUpperCase() == 'CHECKED_OUT';
+      for (final c in r.extraCharges) {
+        final isItemSettled = c['settled'] == true;
+        if (!isCheckedOut && !isItemSettled) continue;
+        final oid = c['orderId']?.toString().trim() ?? '';
+        if (oid.isNotEmpty) settledRoomChargeOrderIds.add(oid);
+      }
+    }
+
     final settledOrders = posStore.orders
-        .where((o) => o.isPaid && _matchesRange(o.createdAt))
+        .where((o) {
+          if (!o.isPaid || !_matchesRange(o.createdAt)) return false;
+          if ((o.total - o.refundedAmount) <= 0.01) return false;
+          if (o.paymentMethod == 'Room Charge' &&
+              !settledRoomChargeOrderIds.contains(o.id)) {
+            return false;
+          }
+          return true;
+        })
         .toList();
 
     double roomsGross = 0;
@@ -293,14 +312,14 @@ class _ReportsScreenState extends State<ReportsScreen> {
         ));
       }
 
-      final netRatio = o.total > 0
-          ? ((o.total - o.refundedAmount).clamp(0.0, o.total) / o.total)
-          : 1.0;
       final netOrderTotal = (o.total - o.refundedAmount).clamp(0.0, o.total);
-      final posTax = (o.cgst + o.sgst) * netRatio;
-      final srcLabel = (split.barTotal > 0 && split.kitchenTotal > 0)
+      final netRatio = o.total > 0 ? (netOrderTotal / o.total) : 1.0;
+      final posTax = (o.cgst + o.sgst + o.liquorTax) * netRatio;
+      final bool hasBarSide = barNames.isNotEmpty || split.barTotal > 0 || (o.section == 'bar' && restNames.isEmpty);
+      final bool hasRestSide = restNames.isNotEmpty || split.kitchenTotal > 0;
+      final srcLabel = (hasBarSide && hasRestSide)
           ? 'BAR+REST'
-          : (split.barTotal > 0 ? 'BAR' : 'RESTAURANT');
+          : (hasBarSide ? 'BAR' : 'RESTAURANT');
       posCombinedRows.add(_AuditRow(
         source: srcLabel,
         ref: o.id,
@@ -329,7 +348,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
     switch (scope) {
       case _ReportScope.combined:
-        selectedRows = [...roomRows, ...barRows, ...restRows]
+        selectedRows = [...roomRows, ...posCombinedRows]
           ..sort((a, b) => b.sortDate.compareTo(a.sortDate));
         gross = roomsGross + barGross + restGross;
         tax = roomsTax + barTax + restTax;
@@ -592,9 +611,24 @@ class _ReportsScreenState extends State<ReportsScreen> {
     final currency = NumberFormat.currency(locale: 'en_IN', symbol: '₹', decimalDigits: 0);
     final gstPct = _config.gstPercent;
     final gstStr = gstPct.toStringAsFixed(gstPct % 1 == 0 ? 0 : 1);
-    final roomCount = _config.rooms.isNotEmpty ? _config.rooms.length : 15;
+    final numberedRooms = _config.rooms
+        .where((r) =>
+            r.roomNumber.trim().isNotEmpty &&
+            RegExp(r'^\d+$').hasMatch(r.roomNumber.trim()))
+        .length;
+    final roomCount = numberedRooms > 0
+        ? numberedRooms
+        : (_config.rooms.isNotEmpty ? _config.rooms.length : 15);
+    final int periodDays = _range == _DateRangeFilter.today
+        ? 1
+        : (_range == _DateRangeFilter.week
+            ? 7
+            : (_range == _DateRangeFilter.custom && _customRange != null
+                ? (_customRange!.end.difference(_customRange!.start).inDays + 1)
+                    .clamp(1, 365)
+                : 30));
     final adr = ds.roomNights > 0 ? (ds.roomsGross / ds.roomNights).round() : 0;
-    final revPar = (ds.roomsGross / (roomCount * 30)).round();
+    final revPar = (ds.roomsGross / (roomCount * periodDays)).round();
 
     return SingleChildScrollView(
       padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
@@ -765,8 +799,14 @@ class _ReportsScreenState extends State<ReportsScreen> {
                         ),
                       ),
                       OutlinedButton.icon(
-                        onPressed: () =>
-                            SettlementScreen.showShiftDrawerDialog(context),
+                        onPressed: () => SettlementScreen.showShiftDrawerDialog(
+                          context,
+                          initialSectionFilter: _scope == _ReportScope.bar
+                              ? 'bar'
+                              : (_scope == _ReportScope.restaurant
+                                  ? 'restaurant'
+                                  : 'all'),
+                        ),
                         icon: const Icon(Icons.point_of_sale, size: 16),
                         label: const Text(
                           'Shift Drawer / Z-Report',
@@ -981,7 +1021,11 @@ class _ReportsScreenState extends State<ReportsScreen> {
                         value: currency.format(ds.taxAmount),
                         sub: _scope == _ReportScope.rooms
                             ? '$gstStr% Hospitality GST'
-                            : (_scope == _ReportScope.bar ? 'Bar Mixers & Snacks GST' : 'CGST + SGST Applied'),
+                            : (_scope == _ReportScope.bar
+                                ? (ds.taxAmount <= 0.005
+                                    ? 'Liquor (GST Exempt)'
+                                    : 'Mixers GST / Liquor Tax')
+                                : 'CGST + SGST Applied'),
                         icon: Icons.receipt_long,
                         iconColor: AppTheme.tertiary,
                         footerLeft: 'Tax Audit',
@@ -994,7 +1038,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                         sub: 'Gross revenue minus statutory taxes',
                         icon: Icons.account_balance,
                         iconColor: AppTheme.secondary,
-                        footerLeft: _scope == _ReportScope.rooms ? 'RevPAR' : 'Net Margin Share',
+                        footerLeft: _scope == _ReportScope.rooms ? 'RevPAR' : 'Net-of-Tax Ratio',
                         footerRight: _scope == _ReportScope.rooms
                             ? '${currency.format(revPar)} / room'
                             : '${ds.grossRevenue > 0 ? ((ds.netAmount / ds.grossRevenue) * 100).toStringAsFixed(1) : '0.0'}%',
@@ -1004,7 +1048,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                         label: 'Settled Entries',
                         value: '${ds.rows.length}',
                         sub: _scope == _ReportScope.combined
-                            ? '${ds.roomsCount} Rooms • ${ds.barCount} Bar • ${ds.restaurantCount} Rest.'
+                            ? '${ds.roomsCount} Rooms • ${ds.rows.length - ds.roomsCount} POS (${ds.barCount} Bar / ${ds.restaurantCount} Rest.)'
                             : 'Settled ${_scope.label} records',
                         icon: Icons.insights,
                         iconColor: AppTheme.primaryContainer,
@@ -1541,14 +1585,48 @@ class _ReportsScreenState extends State<ReportsScreen> {
   }
 
   Widget _buildGranularPosReportCard(POSStore posStore, NumberFormat currency) {
+    final settledRooms = _reservations
+        .where((r) =>
+            r.status != 'CANCELLED' &&
+            r.paymentStatus.toUpperCase() == 'PAID' &&
+            _reservationMatchesRange(r))
+        .toList();
+    final settledRoomChargeOrderIds = <String>{};
+    for (final r in settledRooms) {
+      final isCheckedOut = r.status.trim().toUpperCase() == 'CHECKED_OUT';
+      for (final c in r.extraCharges) {
+        final isItemSettled = c['settled'] == true;
+        if (!isCheckedOut && !isItemSettled) continue;
+        final oid = c['orderId']?.toString().trim() ?? '';
+        if (oid.isNotEmpty) settledRoomChargeOrderIds.add(oid);
+      }
+    }
+
     final orders = posStore.orders.where((o) => _matchesRange(o.createdAt)).toList();
     final paid = orders.where((o) {
       if (!o.isPaid) return false;
+      if ((o.total - o.refundedAmount) <= 0.01) return false;
+      if (o.paymentMethod == 'Room Charge' &&
+          !settledRoomChargeOrderIds.contains(o.id)) {
+        return false;
+      }
+      final split = posStore.computeSectionBreakdown(o);
+      if (_scope == _ReportScope.bar) {
+        return split.barTotal > 0 ||
+            o.items.any((i) => posStore.isBarOrderItem(i, o.section));
+      }
+      if (_scope == _ReportScope.restaurant) {
+        return split.kitchenTotal > 0 ||
+            o.items.any((i) => !posStore.isBarOrderItem(i, o.section));
+      }
+      return true;
+    }).toList();
+    final cancelled = orders.where((o) {
+      if (!o.isCancelled) return false;
       if (_scope == _ReportScope.bar && o.section != 'bar') return false;
       if (_scope == _ReportScope.restaurant && o.section != 'restaurant') return false;
       return true;
     }).toList();
-    final cancelled = orders.where((o) => o.isCancelled).toList();
 
     final Map<String, double> catSales = {};
     final Map<String, double> staffSales = {};
@@ -1562,20 +1640,35 @@ class _ReportsScreenState extends State<ReportsScreen> {
     double refunds = 0.0;
 
     for (final o in paid) {
-      final netRatio = o.total > 0
-          ? ((o.total - o.refundedAmount).clamp(0.0, o.total) / o.total)
-          : 1.0;
-      rev += (o.total - o.refundedAmount).clamp(0.0, o.total);
-      cgstSgst += (o.cgst + o.sgst);
-      liquorTax += o.liquorTax;
-      svc += o.serviceCharge;
-      roundOff += o.roundOff;
-      discounts += o.discount;
-      refunds += o.refundedAmount;
-      staffSales[o.cashierName] =
-          (staffSales[o.cashierName] ?? 0.0) + (o.total * netRatio);
+      final netFull = (o.total - o.refundedAmount).clamp(0.0, o.total);
+      final netRatio = o.total > 0 ? (netFull / o.total) : 1.0;
+      final split = posStore.computeSectionBreakdown(o);
+      final secRev = _scope == _ReportScope.bar
+          ? split.barTotal
+          : (_scope == _ReportScope.restaurant ? split.kitchenTotal : netFull);
+      final secShare = netFull > 0 ? (secRev / netFull) : 1.0;
+
+      rev += secRev;
+      if (_scope == _ReportScope.bar) {
+        liquorTax += o.liquorTax * netRatio;
+        cgstSgst += (split.barTax - (o.liquorTax * netRatio)).clamp(0.0, split.barTax);
+      } else if (_scope == _ReportScope.restaurant) {
+        cgstSgst += split.kitchenTax;
+      } else {
+        cgstSgst += (o.cgst + o.sgst) * netRatio;
+        liquorTax += o.liquorTax * netRatio;
+      }
+      svc += o.serviceCharge * netRatio * secShare;
+      roundOff += o.roundOff * netRatio * secShare;
+      discounts += o.discount * netRatio * secShare;
+      refunds += o.refundedAmount * secShare;
+      staffSales[o.cashierName] = (staffSales[o.cashierName] ?? 0.0) + secRev;
 
       for (final item in o.items) {
+        final isBarItm = posStore.isBarOrderItem(item, o.section);
+        if (_scope == _ReportScope.bar && !isBarItm) continue;
+        if (_scope == _ReportScope.restaurant && isBarItm) continue;
+
         final cat = item['category']?.toString() ?? 'General';
         final name = item['name']?.toString() ?? '';
         final qty = (item['quantity'] as num?)?.toInt() ?? 1;
@@ -1584,12 +1677,13 @@ class _ReportsScreenState extends State<ReportsScreen> {
         final prod = posStore.allProducts
             .where((p) => p.id == item['productId']?.toString() || p.name == name)
             .firstOrNull;
-        cogs += (prod?.effectiveCostPrice ?? (price * 0.4)) * qty;
+        cogs += (prod?.effectiveCostPrice ?? (price * 0.4)) * qty * netRatio;
       }
     }
 
-    final grossProfit = (rev - cgstSgst - liquorTax - cogs).clamp(0.0, rev);
-    final marginPct = rev > 0 ? (grossProfit / rev * 100) : 0.0;
+    final netTaxablePos = (rev - cgstSgst - liquorTax - svc).clamp(0.0, rev);
+    final grossProfit = (netTaxablePos - cogs).clamp(0.0, netTaxablePos);
+    final marginPct = netTaxablePos > 0 ? (grossProfit / netTaxablePos * 100) : 0.0;
     final sortedCats = catSales.entries.toList()
       ..sort((a, b) => b.value.compareTo(a.value));
     final sortedStaff = staffSales.entries.toList()
@@ -1625,7 +1719,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
               ),
               _explanationItem(
                 'COGS & Gross Margin (${marginPct.toStringAsFixed(1)}%)',
-                'Sales: ${currency.format(rev.round())}\nEst. COGS: ${currency.format(cogs.round())}\nGross Profit: ${currency.format(grossProfit.round())}',
+                'Net Sales: ${currency.format(netTaxablePos.round())}\nEst. COGS: ${currency.format(cogs.round())}\nGross Profit: ${currency.format(grossProfit.round())}',
               ),
               _explanationItem(
                 'Tax, Discounts & Voids Audit',

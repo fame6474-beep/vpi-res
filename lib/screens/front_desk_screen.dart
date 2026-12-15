@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../models/models.dart';
 import '../services/api_service.dart';
+import '../services/audit_service.dart';
 import '../services/auth_service.dart';
 import '../services/config_service.dart';
 import '../services/pdf_service.dart';
@@ -601,6 +602,14 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
       idScanBackUrl: idScanBackUrl,
       photoUrl: effectivePhoto,
     );
+    final actor = _auth.currentUser;
+    await AuditService().logEvent(
+      actor: '${actor.name} (${actor.roleCode})',
+      action: 'GUEST_CHECK_IN',
+      category: 'CHECKIN',
+      entity: 'Room ${res.roomNumber} • #${res.reservationNumber}',
+      desc: 'Checked in ${res.guestName} into Room ${res.roomNumber} (${res.roomTypeName}).',
+    );
 
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -1034,6 +1043,14 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
                       extraCharges: finalChargesList,
                       checkoutNotes: dueNow > 0.01 ? 'Collected ${fmtMoney(dueNow)} via $collectMethod at Check-Out' : null,
                     );
+                    final actor = _auth.currentUser;
+                    await AuditService().logEvent(
+                      actor: '${actor.name} (${actor.roleCode})',
+                      action: 'GUEST_CHECK_OUT',
+                      category: 'CHECKIN',
+                      entity: 'Room ${res.roomNumber} • #${res.reservationNumber}',
+                      desc: 'Checked out ${res.guestName} from Room ${res.roomNumber} (Total: ${fmtMoney(total)}).',
+                    );
                     if (!ctx.mounted) return;
                     if (mounted) {
                       ScaffoldMessenger.of(ctx).showSnackBar(
@@ -1289,9 +1306,11 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
       return const Center(child: CircularProgressIndicator(color: AppTheme.primaryContainer));
     }
 
+    final maintenanceCount = _rooms.where((r) => r.status == 'MAINTENANCE').length;
     final occupiedCount = _rooms.where((r) => r.status == 'OCCUPIED').length;
     final totalRooms = _rooms.isNotEmpty ? _rooms.length : 12;
-    final freeRoomsCount = (totalRooms - occupiedCount).clamp(0, totalRooms);
+    final assignableRoomsCount = (totalRooms - maintenanceCount).clamp(0, totalRooms);
+    final freeRoomsCount = (assignableRoomsCount - occupiedCount).clamp(0, assignableRoomsCount);
 
     final filtered = _reservations.where((r) {
       final q = _searchQuery.toLowerCase();
@@ -1390,7 +1409,10 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 const Text('Available Rooms', style: TextStyle(fontSize: 10.5, color: AppTheme.textSecondary)),
-                                Text('$freeRoomsCount / $totalRooms Free', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppTheme.textPrimary)),
+                                Text(
+                                  '$freeRoomsCount / $assignableRoomsCount Free${maintenanceCount > 0 ? ' ($maintenanceCount Maint.)' : ''}',
+                                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+                                ),
                               ],
                             ),
                           ],
@@ -1862,7 +1884,7 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          'Room ${res.roomNumber} — ${res.roomTypeName}  •  ${res.checkInDate} → ${res.checkOutDate} ($nights Nights)  •  ${res.adults} Adults${res.children > 0 ? ", ${res.children} Child" : ""}',
+                          'Room ${res.roomNumber} — ${res.roomTypeName}  •  ${res.checkInDate} → ${res.checkOutDate} ($nights ${nights == 1 ? 'Night' : 'Nights'})  •  ${res.adults} ${res.adults == 1 ? 'Adult' : 'Adults'}${res.children > 0 ? ", ${res.children} Child" : ""}',
                           style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: AppTheme.textPrimary),
                         ),
                       ],
@@ -2145,7 +2167,7 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
                     ),
                     const SizedBox(height: 5),
                     Text(
-                      'Room ${res.roomNumber} — ${res.roomTypeName}  •  ${res.checkInDate} → ${res.checkOutDate} ($nights Nights)  •  ${res.adults} Adults${res.children > 0 ? ", ${res.children} Child" : ""}',
+                      'Room ${res.roomNumber} — ${res.roomTypeName}  •  ${res.checkInDate} → ${res.checkOutDate} ($nights ${nights == 1 ? 'Night' : 'Nights'})  •  ${res.adults} ${res.adults == 1 ? 'Adult' : 'Adults'}${res.children > 0 ? ", ${res.children} Child" : ""}',
                       style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: AppTheme.textPrimary),
                     ),
                   ],
@@ -2473,14 +2495,14 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
                           style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
                         ),
                         Text(
-                          '$nights Nights',
+                          '$nights ${nights == 1 ? 'Night' : 'Nights'}',
                           style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppTheme.primary),
                         ),
                       ],
                     ),
                     const SizedBox(height: 3),
                     Text(
-                      '${res.roomTypeName} • ${res.adults} Adults${res.children > 0 ? ", ${res.children} Child" : ""}',
+                      '${res.roomTypeName} • ${res.adults} ${res.adults == 1 ? 'Adult' : 'Adults'}${res.children > 0 ? ", ${res.children} Child" : ""}',
                       style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary),
                     ),
                     const SizedBox(height: 2),

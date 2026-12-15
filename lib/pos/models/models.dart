@@ -21,17 +21,9 @@ extension UserRoleExt on UserRole {
   bool get canManageInventory =>
       this == UserRole.admin || this == UserRole.manager;
 
-  bool get canAccessBar =>
-      this == UserRole.admin ||
-      this == UserRole.manager ||
-      this == UserRole.bartender;
+  bool get canAccessBar => this != UserRole.kitchen;
 
-  bool get canAccessRestaurant =>
-      this == UserRole.admin ||
-      this == UserRole.manager ||
-      this == UserRole.cashier ||
-      this == UserRole.waiter ||
-      this == UserRole.kitchen;
+  bool get canAccessRestaurant => true;
 
   bool get canSettleBills =>
       this == UserRole.admin ||
@@ -160,7 +152,7 @@ class Product {
   bool get isOutOfStock => stockLeft <= 0;
 
   bool get isLowStock =>
-      stockLeft <= 0 || stockLeft < effectiveReorderThreshold;
+      stockLeft <= 0 || stockLeft <= effectiveReorderThreshold;
 
   bool get isImminentLowStock =>
       !isLowStock &&
@@ -547,6 +539,8 @@ class KOTTicket {
 class BillOrder {
   final String id;
   final String section; // 'bar' | 'restaurant'
+  final String venueId; // 'local_bar' | 'restaurant_1' | 'restaurant_2'
+  final String venueName;
   final String tableNumber;
   final String roomNumber;
   final List<Map<String, dynamic>> items;
@@ -583,6 +577,8 @@ class BillOrder {
   BillOrder({
     required this.id,
     this.section = 'bar',
+    this.venueId = 'local_bar',
+    this.venueName = 'Local Bar',
     required this.tableNumber,
     this.roomNumber = '',
     required this.items,
@@ -644,6 +640,8 @@ class BillOrder {
   Map<String, dynamic> toMap() => {
         'id': id,
         'section': section,
+        'venueId': venueId,
+        'venueName': venueName,
         'tableNumber': tableNumber,
         'roomNumber': roomNumber,
         'items': items,
@@ -678,10 +676,29 @@ class BillOrder {
         'syncedToFirebase': syncedToFirebase,
       };
 
-  factory BillOrder.fromMap(Map<String, dynamic> map) => BillOrder(
+  factory BillOrder.fromMap(Map<String, dynamic> map) {
+        final rawSec = map['section']?.toString() ?? 'bar';
+        final rawTable = map['tableNumber']?.toString() ?? 'T1';
+        final inferredVenueId = map['venueId']?.toString() ??
+            (rawSec == 'restaurant'
+                ? (rawTable.toLowerCase().contains('rooftop') ||
+                        rawTable.toLowerCase().contains('poolside') ||
+                        rawTable.toLowerCase().contains('garden')
+                    ? 'restaurant_2'
+                    : 'restaurant_1')
+                : 'local_bar');
+        final inferredVenueName = map['venueName']?.toString() ??
+            (inferredVenueId == 'restaurant_2'
+                ? 'Restaurant 2'
+                : (inferredVenueId == 'restaurant_1'
+                    ? 'Restaurant 1'
+                    : 'Local Bar'));
+        return BillOrder(
         id: map['id'] ?? '',
-        section: map['section'] ?? 'bar',
-        tableNumber: map['tableNumber'] ?? 'T1',
+        section: rawSec,
+        venueId: inferredVenueId,
+        venueName: inferredVenueName,
+        tableNumber: rawTable,
         roomNumber: map['roomNumber'] ?? '',
         items: (map['items'] as List<dynamic>? ?? [])
             .map((e) => Map<String, dynamic>.from(e))
@@ -721,6 +738,7 @@ class BillOrder {
         createdAt: DateTime.tryParse(map['createdAt'] ?? '') ?? DateTime.now(),
         syncedToFirebase: map['syncedToFirebase'] ?? false,
       );
+  }
 }
 
 class AppNotification {
@@ -796,6 +814,7 @@ class DailySettlementSheet {
   final double pinLabReceived;
   final double bijliPayReceived;
   final double complimentaryNC;
+  final double roomChargeReceived;
   final List<DailyExpenseItem> expenses;
 
   DailySettlementSheet({
@@ -811,6 +830,7 @@ class DailySettlementSheet {
     this.pinLabReceived = 610.00,
     this.bijliPayReceived = 0.00,
     this.complimentaryNC = 145.00,
+    this.roomChargeReceived = 0.00,
     required this.expenses,
   });
 
@@ -818,7 +838,12 @@ class DailySettlementSheet {
       imflSales + foodSales + sodaSoftDrinksSales + nutsSales + advanceRoomRent;
 
   double get totalNonCash =>
-      cardReceived + gpayReceived + pinLabReceived + bijliPayReceived + complimentaryNC;
+      cardReceived +
+      gpayReceived +
+      pinLabReceived +
+      bijliPayReceived +
+      complimentaryNC +
+      roomChargeReceived;
 
   double get totalExpenses =>
       expenses.fold(0.0, (sum, e) => sum + e.amount);
@@ -1173,12 +1198,17 @@ class StoreProfile {
   bool aiStockScanEnabled;
   List<String> disabledCategories;
   String geminiApiKey;
+  String localBarName;
+  String restaurant1Name;
+  String restaurant2Name;
+  double restaurantAlcoholSurcharge;
+  bool instantPrintOnPay;
 
   StoreProfile({
     this.hotelName = 'Hotel Varkala Park International',
     this.tagline = 'Luxury Bar, Lounge & Kerala Fine Dining',
-    this.address = 'Varkala, Thiruvananthapuram, Kerala',
-    this.phone = '+91 90748 20324',
+    this.address = 'Station Road, Varkala - 695 141, Kerala',
+    this.phone = '+91-470 2605958',
     this.gstin = '32AXTPS9216Q1ZF',
     this.licenseNo = 'FL3-24/2026-2027/TVPM',
     this.upiId = 'varkalapark@upi',
@@ -1213,6 +1243,11 @@ class StoreProfile {
     this.aiStockScanEnabled = true,
     this.disabledCategories = const [],
     this.geminiApiKey = '',
+    this.localBarName = 'Local Bar',
+    this.restaurant1Name = 'Restaurant 1',
+    this.restaurant2Name = 'Restaurant 2',
+    this.restaurantAlcoholSurcharge = 20.0,
+    this.instantPrintOnPay = true,
   });
 
   StoreProfile copyWith({
@@ -1254,6 +1289,11 @@ class StoreProfile {
     bool? aiStockScanEnabled,
     List<String>? disabledCategories,
     String? geminiApiKey,
+    String? localBarName,
+    String? restaurant1Name,
+    String? restaurant2Name,
+    double? restaurantAlcoholSurcharge,
+    bool? instantPrintOnPay,
   }) =>
       StoreProfile(
         hotelName: hotelName ?? this.hotelName,
@@ -1302,7 +1342,27 @@ class StoreProfile {
         aiStockScanEnabled: aiStockScanEnabled ?? this.aiStockScanEnabled,
         disabledCategories: disabledCategories ?? this.disabledCategories,
         geminiApiKey: geminiApiKey ?? this.geminiApiKey,
+        localBarName: localBarName ?? this.localBarName,
+        restaurant1Name: restaurant1Name ?? this.restaurant1Name,
+        restaurant2Name: restaurant2Name ?? this.restaurant2Name,
+        restaurantAlcoholSurcharge:
+            restaurantAlcoholSurcharge ?? this.restaurantAlcoholSurcharge,
+        instantPrintOnPay: instantPrintOnPay ?? this.instantPrintOnPay,
       );
+
+  bool isRestaurantVenue(String venueId) =>
+      venueId == 'restaurant_1' || venueId == 'restaurant_2';
+
+  String venueLabel(String venueId) {
+    switch (venueId) {
+      case 'restaurant_1':
+        return restaurant1Name;
+      case 'restaurant_2':
+        return restaurant2Name;
+      default:
+        return localBarName;
+    }
+  }
 
   bool isCategoryEnabled(String section, String category) =>
       category == 'All' || !disabledCategories.contains('$section:$category');
@@ -1345,13 +1405,18 @@ class StoreProfile {
         'receiptSharingEnabled': receiptSharingEnabled,
         'aiStockScanEnabled': aiStockScanEnabled,
         'disabledCategories': disabledCategories,
+        'localBarName': localBarName,
+        'restaurant1Name': restaurant1Name,
+        'restaurant2Name': restaurant2Name,
+        'restaurantAlcoholSurcharge': restaurantAlcoholSurcharge,
+        'instantPrintOnPay': instantPrintOnPay,
       };
 
   factory StoreProfile.fromMap(Map<String, dynamic> map) => StoreProfile(
         hotelName: map['hotelName'] ?? 'Hotel Varkala Park International',
         tagline: map['tagline'] ?? 'Luxury Bar, Lounge & Kerala Fine Dining',
-        address: map['address'] ?? 'Varkala, Thiruvananthapuram, Kerala',
-        phone: map['phone'] ?? '+91 90748 20324',
+        address: map['address'] ?? 'Station Road, Varkala - 695 141, Kerala',
+        phone: map['phone'] ?? '+91-470 2605958',
         gstin: map['gstin'] ?? '32AXTPS9216Q1ZF',
         licenseNo: map['licenseNo'] ?? 'FL3-24/2026-2027/TVPM',
         upiId: map['upiId'] ?? 'varkalapark@upi',
@@ -1400,6 +1465,12 @@ class StoreProfile {
                 .toList() ??
             const [],
         geminiApiKey: map['geminiApiKey']?.toString() ?? '',
+        localBarName: map['localBarName']?.toString() ?? 'Local Bar',
+        restaurant1Name: map['restaurant1Name']?.toString() ?? 'Restaurant 1',
+        restaurant2Name: map['restaurant2Name']?.toString() ?? 'Restaurant 2',
+        restaurantAlcoholSurcharge:
+            (map['restaurantAlcoholSurcharge'] as num?)?.toDouble() ?? 20.0,
+        instantPrintOnPay: map['instantPrintOnPay'] != false,
       );
 }
 

@@ -204,6 +204,7 @@ class _LoginScreenState extends State<LoginScreen> {
               prefixIcon: const Icon(Icons.key_outlined, size: 18),
               contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
               suffixIcon: IconButton(
+                tooltip: _showPassword ? 'Hide password' : 'Show password',
                 icon: Icon(_showPassword ? Icons.visibility_off : Icons.visibility, size: 18, color: AppTheme.textSecondary),
                 onPressed: () => setState(() => _showPassword = !_showPassword),
               ),

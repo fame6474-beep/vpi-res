@@ -38,7 +38,7 @@ class OfflineSyncService {
   late Box _stockMovementsBox;
   late Box _shiftsBox;
 
-  static const String _posDemoPurgeKey = 'pos_demo_purged_v3';
+  static const String _posDemoPurgeKey = 'pos_demo_purged_v5';
 
   Future<void> init() async {
     if (_initialized) return;

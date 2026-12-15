@@ -44,6 +44,7 @@ class AiStockScanResult {
 
 class GeminiStockService {
   static const List<String> _models = [
+    'gemini-3.5-flash-lite',
     'gemini-2.5-flash',
   ];
 

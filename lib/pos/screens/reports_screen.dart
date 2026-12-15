@@ -1,23 +1,35 @@
+import 'dart:convert';
+import 'dart:typed_data';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
+import '../models/models.dart';
+import '../services/download_helper.dart';
 import '../services/pdf_export_service.dart';
 import '../state/pos_store.dart';
 import 'settlement_screen.dart';
 
-class ReportsScreen extends StatelessWidget {
+class ReportsScreen extends StatefulWidget {
   const ReportsScreen({super.key});
+
+  @override
+  State<ReportsScreen> createState() => _ReportsScreenState();
+}
+
+class _ReportsScreenState extends State<ReportsScreen> {
+  String _sectionFilter = 'all'; // 'all' | 'bar' | 'restaurant'
+  String _range = 'Today'; // 'Today' | '7 Days' | 'Month' | 'All Time' | 'Custom'
 
   @override
   Widget build(BuildContext context) {
     const restRed = Color(0xFFC62828);
 
-    return const DefaultTabController(
+    return DefaultTabController(
       length: 2,
       child: Column(
         children: [
-          DecoratedBox(
+          const DecoratedBox(
             decoration: BoxDecoration(
               color: Colors.white,
               border: Border(
@@ -45,8 +57,18 @@ class ReportsScreen extends StatelessWidget {
           Expanded(
             child: TabBarView(
               children: [
-                _SalesAnalyticsTab(),
-                SettlementScreen(),
+                _SalesAnalyticsTab(
+                  sectionFilter: _sectionFilter,
+                  onSectionChanged: (v) => setState(() => _sectionFilter = v),
+                  range: _range,
+                  onRangeChanged: (v) => setState(() => _range = v),
+                ),
+                SettlementScreen(
+                  sectionFilter: _sectionFilter,
+                  onSectionChanged: (v) => setState(() => _sectionFilter = v),
+                  rangeFilter: _range == 'Custom' ? 'All Time' : _range,
+                  onRangeChanged: (v) => setState(() => _range = v),
+                ),
               ],
             ),
           ),
@@ -57,15 +79,31 @@ class ReportsScreen extends StatelessWidget {
 }
 
 class _SalesAnalyticsTab extends StatefulWidget {
-  const _SalesAnalyticsTab();
+  final String sectionFilter;
+  final ValueChanged<String> onSectionChanged;
+  final String range;
+  final ValueChanged<String> onRangeChanged;
+
+  const _SalesAnalyticsTab({
+    required this.sectionFilter,
+    required this.onSectionChanged,
+    required this.range,
+    required this.onRangeChanged,
+  });
 
   @override
   State<_SalesAnalyticsTab> createState() => _SalesAnalyticsTabState();
 }
 
-class _SalesAnalyticsTabState extends State<_SalesAnalyticsTab> {
-  String _range = 'Today'; // 'Today' | '7 Days' | 'Month' | 'All Time' | 'Custom'
+class _SalesAnalyticsTabState extends State<_SalesAnalyticsTab>
+    with AutomaticKeepAliveClientMixin {
   DateTimeRange? _customRange;
+
+  String get _sectionFilter => widget.sectionFilter;
+  String get _range => widget.range;
+
+  @override
+  bool get wantKeepAlive => true;
 
   bool _inRange(DateTime dt) {
     final now = DateTime.now();
@@ -103,13 +141,14 @@ class _SalesAnalyticsTabState extends State<_SalesAnalyticsTab> {
     if (picked != null && mounted) {
       setState(() {
         _customRange = picked;
-        _range = 'Custom';
       });
+      widget.onRangeChanged('Custom');
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final store = context.watch<POSStore>();
     const barGold = Color(0xFFFFC107);
     const barDarkGold = Color(0xFFB45309);
@@ -119,20 +158,64 @@ class _SalesAnalyticsTabState extends State<_SalesAnalyticsTab> {
     final ordersInRange =
         store.orders.where((o) => _inRange(o.createdAt)).toList();
     final settled = ordersInRange.where((o) => o.isPaid).toList();
-    final openTabs = ordersInRange.where((o) => o.isOpen).toList();
+    final activeSettled = settled.where((o) {
+      if ((o.total - o.refundedAmount) <= 0.01) return false;
+      if (_sectionFilter == 'all') return true;
+      final hasBar = o.items.any((i) => store.isBarOrderItem(i, o.section));
+      final hasRest = o.items.any((i) => !store.isBarOrderItem(i, o.section));
+      return _sectionFilter == 'bar'
+          ? (hasBar || (o.items.isEmpty && o.section == 'bar'))
+          : (hasRest || (o.items.isEmpty && o.section == 'restaurant'));
+    }).toList();
+    final openTabs = ordersInRange.where((o) {
+      if (!o.isOpen) return false;
+      if (_sectionFilter == 'all') return true;
+      final hasBar = o.items.any((i) => store.isBarOrderItem(i, o.section));
+      final hasRest = o.items.any((i) => !store.isBarOrderItem(i, o.section));
+      return _sectionFilter == 'bar'
+          ? (hasBar || (o.items.isEmpty && o.section == 'bar'))
+          : (hasRest || (o.items.isEmpty && o.section == 'restaurant'));
+    }).toList();
     final cancelledBills = ordersInRange.where((o) => o.isCancelled).toList();
 
-    final double grossRev = settled.fold(
-        0.0, (s, o) => s + (o.total - o.refundedAmount).clamp(0.0, o.total));
-    final double totalGst =
-        settled.fold(0.0, (s, o) => s + o.cgst + o.sgst);
-    final double totalLiquorTax =
-        settled.fold(0.0, (s, o) => s + o.liquorTax);
-    final double totalRoundOff =
-        settled.fold(0.0, (s, o) => s + o.roundOff);
-    final double totalSvc =
-        settled.fold(0.0, (s, o) => s + o.serviceCharge);
-    final double totalDisc = settled.fold(0.0, (s, o) => s + o.discount);
+    double ratio(BillOrder o) => o.total > 0
+        ? ((o.total - o.refundedAmount).clamp(0.0, o.total) / o.total)
+        : 0.0;
+
+    double orderRevForFilter(BillOrder o) {
+      if (_sectionFilter == 'all') {
+        return (o.total - o.refundedAmount).clamp(0.0, o.total);
+      }
+      final split = store.computeSectionBreakdown(o);
+      return _sectionFilter == 'bar' ? split.barTotal : split.kitchenTotal;
+    }
+
+    final double grossRev =
+        activeSettled.fold(0.0, (s, o) => s + orderRevForFilter(o));
+    double totalGst = 0.0;
+    double totalLiquorTax = 0.0;
+    double totalRoundOff = 0.0;
+    double totalSvc = 0.0;
+    double totalDisc = 0.0;
+    for (final o in activeSettled) {
+      final nr = ratio(o);
+      final netFull = (o.total - o.refundedAmount).clamp(0.0, o.total);
+      final secRev = orderRevForFilter(o);
+      final secShare = netFull > 0 ? (secRev / netFull) : 1.0;
+      final split = store.computeSectionBreakdown(o);
+      if (_sectionFilter == 'all') {
+        totalGst += (o.cgst + o.sgst) * nr;
+        totalLiquorTax += o.liquorTax * nr;
+      } else if (_sectionFilter == 'bar') {
+        totalLiquorTax += o.liquorTax * nr;
+        totalGst += (split.barTax - (o.liquorTax * nr)).clamp(0.0, split.barTax);
+      } else {
+        totalGst += split.kitchenTax;
+      }
+      totalRoundOff += o.roundOff * nr * secShare;
+      totalSvc += o.serviceCharge * nr * secShare;
+      totalDisc += o.discount * nr * secShare;
+    }
     final double totalRefunds =
         settled.fold(0.0, (s, o) => s + o.refundedAmount);
     final double cancelledTotal =
@@ -141,13 +224,13 @@ class _SalesAnalyticsTabState extends State<_SalesAnalyticsTab> {
         (grossRev - totalGst - totalLiquorTax - totalSvc)
             .clamp(0.0, double.infinity);
     final double avgOrder =
-        settled.isNotEmpty ? grossRev / settled.length : 0.0;
-    final double openVal = openTabs.fold(0.0, (s, o) => s + o.total);
+        activeSettled.isNotEmpty ? grossRev / activeSettled.length : 0.0;
+    final double openVal = openTabs.fold(0.0, (s, o) => s + orderRevForFilter(o));
 
     double barSales = 0.0;
     double restSales = 0.0;
     double totalCogs = 0.0;
-    for (final o in settled) {
+    for (final o in settled.where((o) => (o.total - o.refundedAmount) > 0.01)) {
       final split = store.computeSectionRevenue(o);
       barSales += split.barTotal;
       restSales += split.kitchenTotal;
@@ -159,22 +242,30 @@ class _SalesAnalyticsTabState extends State<_SalesAnalyticsTab> {
     final Map<String, int> topItems = {};
     final Map<String, ({int qty, double rev, double cost})> itemMarginMap = {};
 
-    for (final o in settled) {
-      final netRatio = o.total > 0
-          ? ((o.total - o.refundedAmount).clamp(0.0, o.total) / o.total)
-          : 1.0;
+    for (final o in activeSettled) {
+      final netRatio = ratio(o);
+      final netFull = (o.total - o.refundedAmount).clamp(0.0, o.total);
+      final secRev = orderRevForFilter(o);
+      final secShare = netFull > 0 ? (secRev / netFull) : 1.0;
+
       if (o.paymentSplits.isNotEmpty) {
         for (final sp in o.paymentSplits.entries) {
-          paymentBreakdown[sp.key] =
-              (paymentBreakdown[sp.key] ?? 0) + (sp.value * netRatio);
+          final payKey = sp.key == 'Room Charge' ? 'Room Charge (Folio)' : sp.key;
+          paymentBreakdown[payKey] =
+              (paymentBreakdown[payKey] ?? 0) + (sp.value * netRatio * secShare);
         }
       } else {
-        paymentBreakdown[o.paymentMethod] =
-            (paymentBreakdown[o.paymentMethod] ?? 0) + (o.total * netRatio);
+        final payKey =
+            o.paymentMethod == 'Room Charge' ? 'Room Charge (Folio)' : o.paymentMethod;
+        paymentBreakdown[payKey] = (paymentBreakdown[payKey] ?? 0) + secRev;
       }
       staffBreakdown[o.cashierName] =
-          (staffBreakdown[o.cashierName] ?? 0) + (o.total * netRatio);
+          (staffBreakdown[o.cashierName] ?? 0) + secRev;
       for (final item in o.items) {
+        final isBarItm = store.isBarOrderItem(item, o.section);
+        if (_sectionFilter == 'bar' && !isBarItm) continue;
+        if (_sectionFilter == 'restaurant' && isBarItm) continue;
+
         final name = item['name']?.toString() ?? 'Item';
         final cat = item['category']?.toString() ?? 'General';
         final qty = (item['quantity'] as num?)?.toInt() ?? 1;
@@ -185,7 +276,7 @@ class _SalesAnalyticsTabState extends State<_SalesAnalyticsTab> {
             .firstOrNull;
         final unitCost = matchedProd?.effectiveCostPrice ??
             (((item['price'] as num?)?.toDouble() ?? 0.0) * 0.4);
-        final lineCost = unitCost * qty;
+        final lineCost = unitCost * qty * netRatio;
 
         totalCogs += lineCost;
         topItems[name] = (topItems[name] ?? 0) + qty;
@@ -235,10 +326,19 @@ class _SalesAnalyticsTabState extends State<_SalesAnalyticsTab> {
                 ],
               ),
               Wrap(
-                spacing: 12,
+                spacing: 10,
                 runSpacing: 8,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
+                  SegmentedButton<String>(
+                    segments: const [
+                      ButtonSegment(value: 'all', label: Text('Combined POS')),
+                      ButtonSegment(value: 'bar', label: Text('Bar Only')),
+                      ButtonSegment(value: 'restaurant', label: Text('Restaurant Only')),
+                    ],
+                    selected: {_sectionFilter},
+                    onSelectionChanged: (s) => widget.onSectionChanged(s.first),
+                  ),
                   SegmentedButton<String>(
                     segments: const [
                       ButtonSegment(value: 'Today', label: Text('Today')),
@@ -247,8 +347,7 @@ class _SalesAnalyticsTabState extends State<_SalesAnalyticsTab> {
                       ButtonSegment(value: 'All Time', label: Text('All')),
                     ],
                     selected: {_range == 'Custom' ? 'All Time' : _range},
-                    onSelectionChanged: (s) =>
-                        setState(() => _range = s.first),
+                    onSelectionChanged: (s) => widget.onRangeChanged(s.first),
                   ),
                   OutlinedButton.icon(
                     onPressed: _pickCustomRange,
@@ -259,6 +358,67 @@ class _SalesAnalyticsTabState extends State<_SalesAnalyticsTab> {
                           : 'Custom Dates',
                     ),
                   ),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFF1E3A8A),
+                      backgroundColor: const Color(0xFFEFF6FF),
+                      side: const BorderSide(color: Color(0xFF2563EB)),
+                      minimumSize: const Size(0, 44),
+                    ),
+                    onPressed: () {
+                      final scopeName = _sectionFilter == 'bar'
+                          ? 'Bar_Only'
+                          : (_sectionFilter == 'restaurant'
+                              ? 'Restaurant_Only'
+                              : 'Combined_POS');
+                      final buf = StringBuffer();
+                      buf.writeln(
+                          'Bill No,Date,Section Filter,Outlet,Table/Room,Payment Mode,Gross (INR),Tax (INR),Net Revenue (INR),Items');
+                      String esc(String v) => '"${v.replaceAll('"', '""')}"';
+                      for (final o in activeSettled) {
+                        final netSec = orderRevForFilter(o);
+                        final split = store.computeSectionBreakdown(o);
+                        final taxSec = _sectionFilter == 'all'
+                            ? (o.cgst + o.sgst + o.liquorTax) * ratio(o)
+                            : (_sectionFilter == 'bar'
+                                ? split.barTax
+                                : split.kitchenTax);
+                        final itemSummary = o.items
+                            .where((i) {
+                              if (_sectionFilter == 'all') return true;
+                              final isB = store.isBarOrderItem(i, o.section);
+                              return _sectionFilter == 'bar' ? isB : !isB;
+                            })
+                            .map((i) => '${i['quantity'] ?? 1}x ${i['name'] ?? ''}')
+                            .join('; ');
+                        buf.writeln([
+                          esc(o.id),
+                          esc(DateFormat('yyyy-MM-dd HH:mm').format(o.createdAt)),
+                          esc(scopeName),
+                          esc(o.venueName),
+                          esc(o.tableNumber),
+                          esc(o.paymentMethod),
+                          netSec.toStringAsFixed(2),
+                          taxSec.toStringAsFixed(2),
+                          (netSec - taxSec).clamp(0.0, netSec).toStringAsFixed(2),
+                          esc(itemSummary),
+                        ].join(','));
+                      }
+                      final bytes = Uint8List.fromList(utf8.encode(buf.toString()));
+                      final stamp = DateFormat('yyyyMMdd_HHmm').format(DateTime.now());
+                      downloadBytes(bytes, 'VPI_POS_${scopeName}_$stamp.csv',
+                          mimeType: 'text/csv');
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                              'Exported ${activeSettled.length} $scopeName bill(s) to CSV!'),
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.download, size: 18),
+                    label: const Text('Export CSV',
+                        style: TextStyle(fontWeight: FontWeight.w800)),
+                  ),
                   ElevatedButton.icon(
                     style: ElevatedButton.styleFrom(
                       backgroundColor: barGold,
@@ -267,14 +427,12 @@ class _SalesAnalyticsTabState extends State<_SalesAnalyticsTab> {
                     ),
                     onPressed: () => PdfExportService.downloadSalesReportPdf(
                       profile: store.storeProfile,
-                      rangeLabel: _range == 'Custom' && _customRange != null
-                          ? '${DateFormat('dd MMM').format(_customRange!.start)} - ${DateFormat('dd MMM').format(_customRange!.end)}'
-                          : _range,
+                      rangeLabel: '${_sectionFilter == 'bar' ? 'Bar Only' : (_sectionFilter == 'restaurant' ? 'Restaurant Only' : 'Combined POS')} • ${_range == 'Custom' && _customRange != null ? '${DateFormat('dd MMM').format(_customRange!.start)} - ${DateFormat('dd MMM').format(_customRange!.end)}' : _range}',
                       grossRevenue: grossRev,
                       netTaxable: netTaxable,
-                      totalGst: totalGst,
+                      totalGst: totalGst + totalLiquorTax,
                       totalDiscount: totalDisc,
-                      settledCount: settled.length,
+                      settledCount: activeSettled.length,
                       openCount: openTabs.length,
                       paymentBreakdown: paymentBreakdown,
                       topItems: sortedTopItems.take(10).toList(),
@@ -293,15 +451,20 @@ class _SalesAnalyticsTabState extends State<_SalesAnalyticsTab> {
             spacing: 14,
             runSpacing: 14,
             children: [
-              _statBox('Total Collected', '₹${grossRev.toStringAsFixed(2)}',
-                  '${settled.length} paid bills', darkGreen),
+              _statBox(
+                  'Total Collected',
+                  '₹${grossRev.toStringAsFixed(2)}',
+                  (paymentBreakdown['Room Charge (Folio)'] ?? 0.0) > 0.01
+                      ? '${activeSettled.length} bills (incl. ₹${(paymentBreakdown['Room Charge (Folio)'] ?? 0.0).toStringAsFixed(0)} Room Folio)'
+                      : '${activeSettled.length} paid bills',
+                  darkGreen),
               _statBox(
                   'Sales Before Tax',
                   '₹${netTaxable.toStringAsFixed(2)}',
-                  'GST ₹${totalGst.toStringAsFixed(2)} • Svc ₹${totalSvc.toStringAsFixed(0)} • Disc ₹${totalDisc.toStringAsFixed(0)}',
+                  'Tax ₹${(totalGst + totalLiquorTax).toStringAsFixed(2)} • Svc ₹${totalSvc.toStringAsFixed(0)} • Disc ₹${totalDisc.toStringAsFixed(0)}',
                   barDarkGold),
               _statBox('Average Bill', '₹${avgOrder.toStringAsFixed(2)}',
-                  'Bills: ${ordersInRange.length}', restRed),
+                  'Across ${activeSettled.length} paid bill(s)', restRed),
               _statBox('Unpaid Open Tables', '₹${openVal.toStringAsFixed(2)}',
                   '${openTabs.length} open tables', const Color(0xFFC2410C)),
               _statBox(
@@ -364,15 +527,28 @@ class _SalesAnalyticsTabState extends State<_SalesAnalyticsTab> {
                             leftTitles: AxisTitles(
                               sideTitles: SideTitles(
                                 showTitles: true,
-                                reservedSize: 52,
-                                getTitlesWidget: (v, _) => Text(
-                                  '₹${v.toInt()}',
-                                  style: const TextStyle(
-                                    color: Color(0xFF374151),
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
+                                reservedSize: 56,
+                                interval: ((((barSales > restSales
+                                                    ? barSales
+                                                    : restSales) *
+                                                1.25)
+                                            .clamp(100, double.infinity)) /
+                                        4)
+                                    .ceilToDouble(),
+                                getTitlesWidget: (v, meta) {
+                                  if ((meta.max - v).abs() < 2 &&
+                                      v != meta.max) {
+                                    return const SizedBox.shrink();
+                                  }
+                                  return Text(
+                                    '₹${v.toInt()}',
+                                    style: const TextStyle(
+                                      color: Color(0xFF374151),
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  );
+                                },
                               ),
                             ),
                             topTitles: const AxisTitles(

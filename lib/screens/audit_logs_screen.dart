@@ -168,7 +168,7 @@ class _AuditLogsScreenState extends State<AuditLogsScreen> {
               {'key': 'SESSION', 'label': 'User Logins & Sessions'},
               {'key': 'CHECKIN', 'label': 'Front Desk & Keycards'},
               {'key': 'RATE', 'label': 'Tariff, Rates & Happy Hour'},
-              {'key': 'SECURITY', 'label': 'Security, Voids & Staff PINs'},
+              {'key': 'SECURITY', 'label': 'Security, Voids & Access'},
               {'key': 'NIGHT_AUDIT', 'label': 'Night Audit & Shift Z-Reports'},
               {'key': 'HOUSEKEEPING', 'label': 'Housekeeping'},
             ].map((item) {

@@ -16,12 +16,16 @@ For help getting started with Flutter development, view the
 [online documentation](https://docs.flutter.dev/), which offers tutorials,
 samples, guidance on mobile development, and a full API reference.
 
-## Firebase Security Rules (Transition to Firebase Auth)
+## Firebase Security Rules (Eliminating Firebase Vulnerability Emails)
 
-Hardened production rule templates live in `database.rules.auth.json` and `storage.rules.auth`:
-- Requires `auth != null` across RTDB and Storage.
-- Disables client access to `/passwords`.
-- Restricts `/settings`, `/staff`, and `/pos_store_profile` writes to `admin` / `superadmin` custom claims.
-- Enforces append-only `/audit_logs/$logId` and 10 MB image/PDF limits under `/scans/{allPaths=**}`.
+`database.rules.json` and `storage.rules` now enforce authenticated rules matching `database.rules.auth.json` and `storage.rules.auth`:
+- Root wildcard reads/writes are disabled (`".read": false`, `".write": false`).
+- All active collections require `auth != null` (stopping Firebase automated insecure-rules alerts).
+- Client reads/writes on `/passwords` are locked to `false`.
+- `/audit_logs/$logId` enforces append-only writes (`!data.exists() && newData.exists()`).
+- Storage `/scans/{allPaths=**}` enforces `request.auth != null` and 10 MB image/PDF-only uploads.
 
-Once Firebase Authentication users and role claims are configured, update `firebase.json` (`database.rules` -> `"database.rules.auth.json"`, `storage.rules` -> `"storage.rules.auth"`) and deploy rules via `firebase deploy --only database,storage`.
+### Deploying Rules Safely Without Locking Out Users
+1. In Firebase Console (`hotel-varkala-park-pms`), add a Web App (to obtain your `FIREBASE_WEB_API_KEY`) and enable **Authentication -> Sign-in method** (**Email/Password** and/or **Anonymous**).
+2. Build with `--dart-define=FIREBASE_WEB_API_KEY=<YOUR_WEB_API_KEY>` so `ApiService` attaches `?auth=<idToken>` on all RTDB requests and `Authorization: Bearer <idToken>` on Storage uploads.
+3. Deploy rules via `firebase deploy --only database,storage`.

@@ -9,9 +9,11 @@ class OfflineSyncService extends ChangeNotifier {
   factory OfflineSyncService() => _instance;
   OfflineSyncService._internal();
 
+  static String? firebaseIdToken;
+
   static const String _cacheBoxName = 'vp_integrated_cache';
   static const String _queueBoxName = 'vp_integrated_sync_queue';
-  static const String _demoPurgeKey = 'demo_data_purged_prod_v3';
+  static const String _demoPurgeKey = 'demo_data_purged_prod_v4';
 
   bool _initialized = false;
   bool _syncing = false;
@@ -132,7 +134,15 @@ class OfflineSyncService extends ChangeNotifier {
     required Map<String, String> headers,
     required String body,
   }) async {
-    final uri = Uri.parse(url);
+    var uri = Uri.parse(url);
+    final tok = firebaseIdToken;
+    if (tok != null &&
+        tok.isNotEmpty &&
+        !tok.startsWith('fbt_') &&
+        uri.host.contains('firebasedatabase.app') &&
+        !uri.queryParameters.containsKey('auth')) {
+      uri = uri.replace(queryParameters: {...uri.queryParameters, 'auth': tok});
+    }
     final m = method.toUpperCase();
     if (m == 'PATCH') {
       return await http.patch(uri, headers: headers, body: body).timeout(const Duration(seconds: 5));

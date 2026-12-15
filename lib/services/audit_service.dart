@@ -110,7 +110,7 @@ class AuditService extends ChangeNotifier {
   Future<void> init() async {
     if (_initialized) return;
     try {
-      final res = await http.get(Uri.parse(_cloudAuditUrl)).timeout(const Duration(seconds: 4));
+      final res = await http.get(ApiService.rtdbUri(_cloudAuditUrl)).timeout(const Duration(seconds: 4));
       if (res.statusCode == 200 && res.body.isNotEmpty && res.body != 'null') {
         final decoded = jsonDecode(res.body);
         final loaded = <AuditLogEntry>[];
@@ -250,7 +250,7 @@ class AuditService extends ChangeNotifier {
       await _offline.saveCache(_cacheKey, list);
       await http
           .put(
-            Uri.parse(_cloudAuditEntryUrl(entry.id)),
+            ApiService.rtdbUri(_cloudAuditEntryUrl(entry.id)),
             headers: {'Content-Type': 'application/json'},
             body: jsonEncode(entry.toJson()),
           )
@@ -267,7 +267,7 @@ class AuditService extends ChangeNotifier {
     try {
       await _offline.saveCache(_cacheKey, const []);
       await http
-          .delete(Uri.parse(_cloudAuditUrl))
+          .delete(ApiService.rtdbUri(_cloudAuditUrl))
           .timeout(const Duration(seconds: 4));
     } catch (_) {}
     notifyListeners();

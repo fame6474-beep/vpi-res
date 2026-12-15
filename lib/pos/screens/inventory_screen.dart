@@ -85,8 +85,8 @@ class InventoryScreen extends StatefulWidget {
                           obscureText: !showKey,
                           decoration: InputDecoration(
                             isDense: true,
-                            labelText: 'Free Gemini API Key (aistudio.google.com/apikey)',
-                            hintText: 'Paste AIza... key',
+                            labelText: 'Gemini API Key (optional on localhost:5001)',
+                            hintText: 'Leave blank to use Local Server key, or paste custom key',
                             border: const OutlineInputBorder(),
                             fillColor: Colors.white,
                             filled: true,
@@ -461,12 +461,11 @@ class _InventoryScreenState extends State<InventoryScreen> {
 
     double totalSpirits = 0;
     double totalBeers = 0;
-    int lowStockCount = 0;
+    final int lowStockCount = store.urgentStockAlertCount;
 
     for (final p in store.allProducts) {
       if (p.category == 'Spirits') totalSpirits += (p.stockLeft / 1000);
       if (p.category == 'Beers') totalBeers += p.stockLeft;
-      if (p.isLowStock) lowStockCount++;
     }
 
     final role = store.currentUser?.role;
@@ -623,7 +622,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
                                       Text(
-                                        'IMMINENT STOCK ALERTS: ${store.outOfStockProducts.length} Out of Stock • ${store.lowStockProducts.length} Low • ${store.approachingLowStockProducts.length} Running Low Soon',
+                                        'IMMINENT STOCK ALERTS (${store.urgentStockAlertCount}): ${store.outOfStockProducts.length} Out of Stock • ${store.lowStockProducts.length} Low • ${store.approachingLowStockProducts.length} Running Low Soon${store.lowRawMaterials.isNotEmpty ? ' • ${store.lowRawMaterials.length} Raw' : ''}',
                                         style: TextStyle(
                                           fontWeight: FontWeight.w900,
                                           fontSize: 14,
@@ -640,6 +639,8 @@ class _InventoryScreenState extends State<InventoryScreen> {
                                               .map((p) => '${p.name} (${p.stockLeft}${p.unit})'),
                                           ...store.approachingLowStockProducts
                                               .map((p) => '${p.name} (${p.stockLeft}${p.unit})'),
+                                          ...store.lowRawMaterials
+                                              .map((r) => '${r.name} (${r.currentStock.toStringAsFixed(1)}${r.unit} Raw)'),
                                         ].take(5).join(' • '),
                                         style: const TextStyle(
                                           fontSize: 12.5,

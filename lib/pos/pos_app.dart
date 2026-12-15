@@ -132,7 +132,8 @@ class PosTheme {
 
 class PosMainLayout extends StatelessWidget {
   final Future<void> Function()? onSignOut;
-  const PosMainLayout({super.key, this.onSignOut});
+  final VoidCallback? onSwitchToPms;
+  const PosMainLayout({super.key, this.onSignOut, this.onSwitchToPms});
 
   void _showNotificationsDialog(BuildContext context, POSStore store) {
     showDialog(
@@ -215,7 +216,7 @@ class PosMainLayout extends StatelessWidget {
                                 const Color(0xFFB91C1C),
                               )),
                           ...store.lowStockProducts.map((p) => (
-                                '${p.name} — CRITICAL LOW (${p.stockLeft} ${p.unit} / Alert <${p.effectiveReorderThreshold})',
+                                '${p.name} — CRITICAL LOW (${p.stockLeft} ${p.unit} / Alert ≤ ${p.effectiveReorderThreshold})',
                                 const Color(0xFFC2410C),
                               )),
                           ...store.approachingLowStockProducts.map((p) => (
@@ -629,6 +630,7 @@ class PosMainLayout extends StatelessWidget {
         backgroundColor: Colors.white,
         foregroundColor: const Color(0xFF111827),
         toolbarHeight: 68,
+        titleSpacing: isMobile ? 10 : null,
         elevation: 0,
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(1.5),
@@ -637,7 +639,7 @@ class PosMainLayout extends StatelessWidget {
         title: Row(
           children: [
             Container(
-              padding: const EdgeInsets.all(8),
+              padding: EdgeInsets.all(isMobile ? 5 : 8),
               decoration: BoxDecoration(
                 color: isBar ? const Color(0xFFFFC107) : const Color(0xFFC62828),
                 borderRadius: BorderRadius.circular(10),
@@ -645,16 +647,20 @@ class PosMainLayout extends StatelessWidget {
               child: Icon(
                 isBar ? Icons.local_bar : Icons.restaurant,
                 color: isBar ? const Color(0xFF111827) : Colors.white,
-                size: 22,
+                size: isMobile ? 17 : 22,
               ),
             ),
-            const SizedBox(width: 10),
-            Flexible(
+            SizedBox(width: isMobile ? 6 : 10),
+            Expanded(
               child: Text(
-                isMobile ? 'Varkala Park' : store.storeProfile.hotelName,
+                isMobile
+                    ? (width < 460 ? 'VPI POS' : 'Varkala Park POS')
+                    : (isCompact ? 'Hotel Varkala Park' : store.storeProfile.hotelName),
+                maxLines: 1,
+                softWrap: false,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: isMobile ? 15 : (isCompact ? 16 : 19),
+                  fontSize: isMobile ? 13.5 : (isCompact ? 16 : 19),
                   fontWeight: FontWeight.w800,
                   color: const Color(0xFF111827),
                 ),
@@ -726,7 +732,7 @@ class PosMainLayout extends StatelessWidget {
         actions: [
         if (user.role.canSettleBills && store.storeProfile.cashDrawerEnabled)
           Padding(
-            padding: const EdgeInsets.only(right: 6),
+            padding: EdgeInsets.only(right: isMobile ? 4 : 6),
             child: OutlinedButton.icon(
               style: OutlinedButton.styleFrom(
                 foregroundColor: store.activeShift != null
@@ -740,41 +746,42 @@ class PosMainLayout extends StatelessWidget {
                       ? const Color(0xFF15803D)
                       : const Color(0xFFC2410C),
                 ),
-                minimumSize: const Size(0, 40),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                minimumSize: Size(0, isMobile ? 36 : 40),
+                padding: EdgeInsets.symmetric(
+                    horizontal: isMobile ? 7 : 10, vertical: 4),
               ),
-              icon: const Icon(Icons.point_of_sale, size: 17),
+              icon: Icon(Icons.point_of_sale, size: isMobile ? 15 : 17),
               label: Text(
                 isMobile
                     ? (store.activeShift != null ? 'Shift' : 'Open')
                     : (store.activeShift != null
                         ? 'Shift Open'
                         : 'Open Drawer'),
-                style: const TextStyle(
-                    fontSize: 12.5, fontWeight: FontWeight.w800),
+                style: TextStyle(
+                    fontSize: isMobile ? 11.5 : 12.5,
+                    fontWeight: FontWeight.w800),
               ),
               onPressed: () => SettlementScreen.showShiftDrawerDialog(context),
             ),
           ),
         if (visibleOpenOrders.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.only(right: 6),
+              padding: EdgeInsets.only(right: isMobile ? 4 : 6),
               child: ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFFFFC107),
                   foregroundColor: const Color(0xFF111827),
-                  minimumSize: const Size(0, 40),
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  minimumSize: Size(0, isMobile ? 36 : 40),
+                  padding: EdgeInsets.symmetric(
+                      horizontal: isMobile ? 7 : 10, vertical: 4),
                 ),
-                icon: const Icon(Icons.table_restaurant, size: 18),
+                icon: Icon(Icons.table_restaurant, size: isMobile ? 15 : 18),
                 label: Text(
                   isMobile
                       ? '${visibleOpenOrders.length}'
                       : '${visibleOpenOrders.length} Open',
-                  style: const TextStyle(
-                      fontSize: 13, fontWeight: FontWeight.w800),
+                  style: TextStyle(
+                      fontSize: isMobile ? 12 : 13, fontWeight: FontWeight.w800),
                 ),
                 onPressed: () =>
                     _showOpenTablesDialog(context, store, visibleOpenOrders),
@@ -871,6 +878,40 @@ class PosMainLayout extends StatelessWidget {
             ),
           ],
           const SizedBox(width: 4),
+          if (onSwitchToPms != null) ...[
+            isMobile
+                ? IconButton(
+                    tooltip: 'Switch to Hotel PMS',
+                    style: IconButton.styleFrom(
+                      foregroundColor: const Color(0xFF1E3A8A),
+                      backgroundColor: const Color(0xFFEFF6FF),
+                      side: const BorderSide(color: Color(0xFF93C5FD), width: 1.2),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                    icon: const Icon(Icons.hotel_outlined, size: 18),
+                    onPressed: onSwitchToPms,
+                  )
+                : OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(0, 40),
+                      foregroundColor: const Color(0xFF1E3A8A),
+                      backgroundColor: const Color(0xFFEFF6FF),
+                      side: const BorderSide(color: Color(0xFF93C5FD), width: 1.2),
+                      padding: EdgeInsets.symmetric(
+                          horizontal: isCompact ? 8 : 10, vertical: 6),
+                    ),
+                    icon: const Icon(Icons.hotel_outlined, size: 17),
+                    label: Text(
+                      isCompact ? 'PMS' : 'Hotel PMS',
+                      style: const TextStyle(
+                          fontSize: 13, fontWeight: FontWeight.w700),
+                    ),
+                    onPressed: onSwitchToPms,
+                  ),
+            const SizedBox(width: 4),
+          ],
           isMobile
               ? IconButton(
                   tooltip: 'Sign Out',

@@ -42,6 +42,7 @@ class ConfigService extends ChangeNotifier {
   bool get allowManagerHousekeeping => _property.allowManagerHousekeeping;
   bool get allowManagerGuestDirectory => _property.allowManagerGuestDirectory;
   bool get allowManagerFrontDesk => _property.allowManagerFrontDesk;
+  bool get allowManagerPosAccess => _property.allowManagerPosAccess;
 
   void _syncAuthPermissions(PropertySettings p) {
     ApiService.configuredCheckOutTime = p.checkOutTime;
@@ -56,6 +57,7 @@ class ConfigService extends ChangeNotifier {
       allowHousekeeping: p.allowManagerHousekeeping,
       allowGuestDirectory: p.allowManagerGuestDirectory,
       allowFrontDesk: p.allowManagerFrontDesk,
+      allowPosAccess: p.allowManagerPosAccess,
     );
     AuthService().updateModuleToggles(
       calendarEnabled: p.calendarEnabled,

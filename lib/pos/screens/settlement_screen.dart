@@ -5,25 +5,109 @@ import '../models/models.dart';
 import '../services/pdf_export_service.dart';
 import '../state/pos_store.dart';
 
-class SettlementScreen extends StatelessWidget {
-  const SettlementScreen({super.key});
+class SettlementScreen extends StatefulWidget {
+  final String? sectionFilter;
+  final ValueChanged<String>? onSectionChanged;
+  final String? rangeFilter;
+  final ValueChanged<String>? onRangeChanged;
 
-  static Future<void> showShiftDrawerDialog(BuildContext context) {
+  const SettlementScreen({
+    super.key,
+    this.sectionFilter,
+    this.onSectionChanged,
+    this.rangeFilter,
+    this.onRangeChanged,
+  });
+
+  static Future<void> showShiftDrawerDialog(
+    BuildContext context, {
+    String initialSectionFilter = 'all',
+  }) {
+    String dialogFilter = initialSectionFilter;
     return showDialog(
       context: context,
-      builder: (_) => const Dialog(
-        backgroundColor: Colors.white,
-        surfaceTintColor: Colors.white,
-        child: SizedBox(
-          width: 680,
-          child: SingleChildScrollView(
-            padding: EdgeInsets.all(20),
-            child: ShiftCashDrawerPanel(),
+      builder: (_) => StatefulBuilder(
+        builder: (ctx, setDlg) => Dialog(
+          backgroundColor: Colors.white,
+          surfaceTintColor: Colors.white,
+          child: SizedBox(
+            width: 680,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        const Text(
+                          'Drawer Scope:',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF334155),
+                          ),
+                        ),
+                        SegmentedButton<String>(
+                          segments: const [
+                            ButtonSegment(value: 'all', label: Text('Combined POS')),
+                            ButtonSegment(value: 'bar', label: Text('Bar Only')),
+                            ButtonSegment(
+                                value: 'restaurant',
+                                label: Text('Restaurant Only')),
+                          ],
+                          selected: {dialogFilter},
+                          onSelectionChanged: (v) =>
+                              setDlg(() => dialogFilter = v.first),
+                        ),
+                      ],
+                    ),
+                  ),
+                  ShiftCashDrawerPanel(sectionFilter: dialogFilter),
+                ],
+              ),
+            ),
           ),
         ),
       ),
     );
   }
+
+  @override
+  State<SettlementScreen> createState() => _SettlementScreenState();
+}
+
+class _SettlementScreenState extends State<SettlementScreen>
+    with AutomaticKeepAliveClientMixin {
+  String _sectionFilter = 'all'; // 'all' | 'bar' | 'restaurant'
+  String _rangeFilter = 'Today'; // 'Today' | '7 Days' | 'Month' | 'All Time'
+
+  String get _effectiveSection => widget.sectionFilter ?? _sectionFilter;
+  String get _effectiveRange => widget.rangeFilter ?? _rangeFilter;
+
+  void _setSection(String val) {
+    if (widget.onSectionChanged != null) {
+      widget.onSectionChanged!(val);
+    } else {
+      setState(() => _sectionFilter = val);
+    }
+  }
+
+  void _setRange(String val) {
+    if (widget.onRangeChanged != null) {
+      widget.onRangeChanged!(val);
+    } else {
+      setState(() => _rangeFilter = val);
+    }
+  }
+
+  @override
+  bool get wantKeepAlive => true;
 
   Future<void> _openAddExpenseDialog(BuildContext context, POSStore store) async {
     final voucherCtrl = TextEditingController(
@@ -89,8 +173,12 @@ class SettlementScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final store = context.watch<POSStore>();
-    final s = store.dailySettlement;
+    final s = store.settlementFor(
+      range: _effectiveRange,
+      sectionFilter: _effectiveSection,
+    );
     const barDarkGold = Color(0xFFB45309);
     const barGold = Color(0xFFFFC107);
     const restRed = Color(0xFFC62828);
@@ -163,9 +251,36 @@ class SettlementScreen extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 12,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              SegmentedButton<String>(
+                segments: const [
+                  ButtonSegment(value: 'all', label: Text('Combined POS')),
+                  ButtonSegment(value: 'bar', label: Text('Bar Only')),
+                  ButtonSegment(value: 'restaurant', label: Text('Restaurant Only')),
+                ],
+                selected: {_effectiveSection},
+                onSelectionChanged: (v) => _setSection(v.first),
+              ),
+              SegmentedButton<String>(
+                segments: const [
+                  ButtonSegment(value: 'Today', label: Text('Today')),
+                  ButtonSegment(value: '7 Days', label: Text('7 Days')),
+                  ButtonSegment(value: 'Month', label: Text('Month')),
+                  ButtonSegment(value: 'All Time', label: Text('All')),
+                ],
+                selected: {_effectiveRange},
+                onSelectionChanged: (v) => _setRange(v.first),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
 
-          const ShiftCashDrawerPanel(),
+          ShiftCashDrawerPanel(sectionFilter: _effectiveSection),
           const SizedBox(height: 20),
 
           // Overview Cards
@@ -236,12 +351,14 @@ class SettlementScreen extends StatelessWidget {
                         children: [
                           Icon(Icons.payments, color: darkGreen, size: 24),
                           SizedBox(width: 8),
-                          Text(
-                            'Daily Sales & Digital Payments',
-                            style: TextStyle(
-                              fontSize: 19,
-                              fontWeight: FontWeight.w800,
-                              color: Color(0xFF111827),
+                          Expanded(
+                            child: Text(
+                              'Daily Sales & Digital Payments',
+                              style: TextStyle(
+                                fontSize: 19,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF111827),
+                              ),
                             ),
                           ),
                         ],
@@ -272,6 +389,8 @@ class SettlementScreen extends StatelessWidget {
                       const SizedBox(height: 8),
                       _ledgerRow('GPay / UPI Received', -s.gpayReceived),
                       _ledgerRow('Card Payment Received', -s.cardReceived),
+                      _ledgerRow(
+                          'Room Charge (Hotel Folio)', -s.roomChargeReceived),
                       _ledgerRow('PinLab POS Machine', -s.pinLabReceived),
                       _ledgerRow(
                           'Complimentary / Staff (NC)', -s.complimentaryNC),
@@ -422,27 +541,30 @@ class SettlementScreen extends StatelessWidget {
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            const Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Final Cash in Register',
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.w800,
-                                    fontSize: 18,
-                                    color: Color(0xFF111827),
+                            const Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Final Cash in Register',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 18,
+                                      color: Color(0xFF111827),
+                                    ),
                                   ),
-                                ),
-                                Text(
-                                  'Opening Cash + Cash Received - Expenses',
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    color: Color(0xFF374151),
-                                    fontWeight: FontWeight.w600,
+                                  Text(
+                                    'Opening Cash + Cash Received - Expenses',
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      color: Color(0xFF374151),
+                                      fontWeight: FontWeight.w600,
+                                    ),
                                   ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
+                            const SizedBox(width: 10),
                             Text(
                               '₹${s.closingBalance.toStringAsFixed(2)}',
                               style: const TextStyle(
@@ -472,14 +594,17 @@ class SettlementScreen extends StatelessWidget {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: isBold ? 16 : 15,
-              fontWeight: isBold ? FontWeight.w800 : FontWeight.w600,
-              color: const Color(0xFF111827),
+          Expanded(
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: isBold ? 16 : 15,
+                fontWeight: isBold ? FontWeight.w800 : FontWeight.w600,
+                color: const Color(0xFF111827),
+              ),
             ),
           ),
+          const SizedBox(width: 8),
           Text(
             '${amount >= 0 ? '₹' : '-₹'}${amount.abs().toStringAsFixed(2)}',
             style: TextStyle(
@@ -500,7 +625,9 @@ class SettlementScreen extends StatelessWidget {
 }
 
 class ShiftCashDrawerPanel extends StatelessWidget {
-  const ShiftCashDrawerPanel({super.key});
+  final String sectionFilter;
+
+  const ShiftCashDrawerPanel({super.key, this.sectionFilter = 'all'});
 
   Future<void> _openShiftDialog(BuildContext context, POSStore store) async {
     final floatCtrl = TextEditingController(text: '2000');
@@ -798,7 +925,7 @@ class ShiftCashDrawerPanel extends StatelessWidget {
                       ),
                       Text(
                         active != null
-                            ? 'Opened by ${active.openedBy} at ${DateFormat('hh:mm a').format(active.openedAt)} • Float ₹${active.openingFloat.toStringAsFixed(0)}'
+                            ? 'Opened by ${active.openedBy} at ${DateFormat('hh:mm a').format(active.openedAt)} • Float ₹${NumberFormat('#,##0', 'en_IN').format(active.openingFloat.round())}'
                             : 'Open a shift drawer with opening cash float before taking cash orders.',
                         style: const TextStyle(
                             fontSize: 13.5, color: Color(0xFF475569)),
@@ -848,35 +975,56 @@ class ShiftCashDrawerPanel extends StatelessWidget {
             const SizedBox(height: 12),
             Builder(
               builder: (_) {
-                final totals = store.computeLiveShiftTotals(active);
+                final totals = store.computeLiveShiftTotals(
+                  active,
+                  sectionFilter: sectionFilter,
+                );
+                final scopeBadge = sectionFilter == 'bar'
+                    ? 'Bar Only'
+                    : (sectionFilter == 'restaurant'
+                        ? 'Restaurant Only'
+                        : 'Combined POS');
                 return Wrap(
                   spacing: 12,
                   runSpacing: 8,
                   children: [
+                    if (sectionFilter != 'all')
+                      Chip(
+                        backgroundColor: const Color(0xFFE0F2FE),
+                        label: Text(
+                          scopeBadge,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF0369A1),
+                          ),
+                        ),
+                      ),
                     Chip(
                       label: Text(
-                          'Float: ₹${active.openingFloat.toStringAsFixed(0)}',
+                          'Float: ₹${NumberFormat('#,##0', 'en_IN').format(active.openingFloat.round())}',
                           style: const TextStyle(fontWeight: FontWeight.bold)),
                     ),
                     Chip(
                       label: Text(
-                          'Cash Sales: ₹${totals.cash.toStringAsFixed(0)}',
+                          'Cash Sales: ₹${NumberFormat('#,##0', 'en_IN').format(totals.cash.round())}',
                           style: const TextStyle(fontWeight: FontWeight.bold)),
                     ),
                     Chip(
-                      label: Text('UPI: ₹${totals.upi.toStringAsFixed(0)}'),
-                    ),
-                    Chip(
-                      label: Text('Card: ₹${totals.card.toStringAsFixed(0)}'),
+                      label: Text(
+                          'UPI: ₹${NumberFormat('#,##0', 'en_IN').format(totals.upi.round())}'),
                     ),
                     Chip(
                       label: Text(
-                          'Room Charge: ₹${totals.room.toStringAsFixed(0)}'),
+                          'Card: ₹${NumberFormat('#,##0', 'en_IN').format(totals.card.round())}'),
+                    ),
+                    Chip(
+                      label: Text(
+                          'Room Charge: ₹${NumberFormat('#,##0', 'en_IN').format(totals.room.round())}'),
                     ),
                     Chip(
                       backgroundColor: const Color(0xFFFEE2E2),
                       label: Text(
-                          'Drops/Out: -₹${active.cashDrops.toStringAsFixed(0)}',
+                          'Drops/Out: -₹${NumberFormat('#,##0', 'en_IN').format(active.cashDrops.round())}',
                           style: const TextStyle(
                               fontWeight: FontWeight.bold,
                               color: Color(0xFFC62828))),

@@ -90,11 +90,11 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
           });
           final realSpend = guestBookings
               .where((r) => r.status != 'CANCELLED')
-              .fold<double>(0.0, (sum, r) => sum + r.totalAmount);
+              .fold<double>(0.0, (sum, r) => sum + r.grandTotal);
           final realHistory = guestBookings.map((r) {
-            final gross = r.totalAmount;
-            final net = cfg.extractNetPortion(gross);
-            final gst = cfg.extractTaxPortion(gross);
+            final roomGross = r.totalAmount;
+            final net = cfg.extractNetPortion(roomGross);
+            final gst = cfg.extractTaxPortion(roomGross);
             return PastStay(
               reservationNumber: r.reservationNumber,
               checkInDate: r.checkInDate,
@@ -103,8 +103,9 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
               roomTypeName: r.roomTypeName,
               channel: r.channelName,
               roomTariff: net,
+              miscCharges: r.extraChargesTotal,
               gstAmount: gst,
-              totalAmount: gross,
+              totalAmount: r.grandTotal,
               paymentStatus: r.paymentStatus,
               status: r.status,
               staffNotes: r.specialRequests,
@@ -302,6 +303,7 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
           builder: (context, setDialogState) {
             return AlertDialog(
               backgroundColor: Colors.white,
+              insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
               title: Row(
                 children: [
@@ -314,97 +316,104 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
                     child: const Icon(Icons.person_add, color: Color(0xFF2563EB), size: 20),
                   ),
                   const SizedBox(width: 10),
-                  const Text('Add Guest Record', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF131B2E))),
+                  const Expanded(
+                    child: Text('Add Guest Record', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF131B2E))),
+                  ),
                 ],
               ),
-              content: SizedBox(
-                width: 500,
-                child: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      TextField(
-                        controller: nameCtrl,
-                        decoration: const InputDecoration(labelText: 'Guest Full Name *', hintText: 'e.g. Shaji Mathew'),
-                      ),
-                      const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: phoneCtrl,
-                              decoration: const InputDecoration(labelText: 'Mobile Phone *', hintText: '+91 98470 11223'),
+              content: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 500),
+                child: SizedBox(
+                  width: double.maxFinite,
+                  child: SingleChildScrollView(
+                    child: LayoutBuilder(
+                      builder: (ctx, box) {
+                        final stackCols = box.maxWidth < 360;
+                        Widget pair(Widget first, Widget second) {
+                          if (stackCols) {
+                            return Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [first, const SizedBox(height: 12), second],
+                            );
+                          }
+                          return Row(
+                            children: [
+                              Expanded(child: first),
+                              const SizedBox(width: 12),
+                              Expanded(child: second),
+                            ],
+                          );
+                        }
+
+                        return Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            TextField(
+                              controller: nameCtrl,
+                              decoration: const InputDecoration(labelText: 'Guest Full Name *', hintText: 'e.g. Shaji Mathew'),
                             ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: TextField(
-                              controller: emailCtrl,
-                              decoration: const InputDecoration(labelText: 'Email Address', hintText: 'guest@example.com'),
+                            const SizedBox(height: 12),
+                            pair(
+                              TextField(
+                                controller: phoneCtrl,
+                                decoration: const InputDecoration(labelText: 'Mobile Phone *', hintText: '+91 98470 11223'),
+                              ),
+                              TextField(
+                                controller: emailCtrl,
+                                decoration: const InputDecoration(labelText: 'Email Address', hintText: 'guest@example.com'),
+                              ),
                             ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: cityCtrl,
-                              decoration: const InputDecoration(labelText: 'City / Country', hintText: 'Kochi, Kerala'),
+                            const SizedBox(height: 12),
+                            pair(
+                              TextField(
+                                controller: cityCtrl,
+                                decoration: const InputDecoration(labelText: 'City / Country', hintText: 'Kochi, Kerala'),
+                              ),
+                              DropdownButtonFormField<String>(
+                                value: vipTier,
+                                isExpanded: true,
+                                decoration: const InputDecoration(labelText: 'VIP Tier'),
+                                items: const [
+                                  DropdownMenuItem(value: 'Standard', child: Text('Standard')),
+                                  DropdownMenuItem(value: 'Silver Returnee', child: Text('Silver Returnee')),
+                                  DropdownMenuItem(value: 'Gold VIP', child: Text('Gold VIP')),
+                                ],
+                                onChanged: (val) {
+                                  if (val != null) setDialogState(() => vipTier = val);
+                                },
+                              ),
                             ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: DropdownButtonFormField<String>(
-                              value: vipTier,
-                              decoration: const InputDecoration(labelText: 'VIP Tier'),
-                              items: const [
-                                DropdownMenuItem(value: 'Standard', child: Text('Standard')),
-                                DropdownMenuItem(value: 'Silver Returnee', child: Text('Silver Returnee')),
-                                DropdownMenuItem(value: 'Gold VIP', child: Text('Gold VIP')),
-                              ],
-                              onChanged: (val) {
-                                if (val != null) setDialogState(() => vipTier = val);
-                              },
+                            const SizedBox(height: 12),
+                            pair(
+                              DropdownButtonFormField<String>(
+                                value: idProofType,
+                                isExpanded: true,
+                                decoration: const InputDecoration(labelText: 'ID Proof Type'),
+                                items: const [
+                                  DropdownMenuItem(value: 'Aadhaar Card', child: Text('Aadhaar Card')),
+                                  DropdownMenuItem(value: 'Passport', child: Text('Passport')),
+                                  DropdownMenuItem(value: 'Driver License', child: Text('Driver License')),
+                                  DropdownMenuItem(value: 'Voter ID', child: Text('Voter ID')),
+                                ],
+                                onChanged: (val) {
+                                  if (val != null) setDialogState(() => idProofType = val);
+                                },
+                              ),
+                              TextField(
+                                controller: idProofCtrl,
+                                decoration: const InputDecoration(labelText: 'ID Document Number', hintText: 'e.g. 5482 9102 8821 or 75N8291021'),
+                              ),
                             ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: DropdownButtonFormField<String>(
-                              value: idProofType,
-                              decoration: const InputDecoration(labelText: 'ID Proof Type'),
-                              items: const [
-                                DropdownMenuItem(value: 'Aadhaar Card', child: Text('Aadhaar Card')),
-                                DropdownMenuItem(value: 'Passport', child: Text('Passport')),
-                                DropdownMenuItem(value: 'Driver License', child: Text('Driver License')),
-                                DropdownMenuItem(value: 'Voter ID', child: Text('Voter ID')),
-                              ],
-                              onChanged: (val) {
-                                if (val != null) setDialogState(() => idProofType = val);
-                              },
+                            const SizedBox(height: 12),
+                            TextField(
+                              controller: notesCtrl,
+                              maxLines: 2,
+                              decoration: const InputDecoration(labelText: 'Preferences / Staff Notes', hintText: 'Room preference, dietary notes, etc.'),
                             ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: TextField(
-                              controller: idProofCtrl,
-                              decoration: const InputDecoration(labelText: 'ID Document Number', hintText: 'e.g. 5482 9102 8821 or 75N8291021'),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: notesCtrl,
-                        maxLines: 2,
-                        decoration: const InputDecoration(labelText: 'Preferences / Staff Notes', hintText: 'Room preference, dietary notes, etc.'),
-                      ),
-                    ],
+                          ],
+                        );
+                      },
+                    ),
                   ),
                 ),
               ),
@@ -834,12 +843,14 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
               }
             }
 
+            final isNarrowScreen = MediaQuery.of(ctx).size.width < 600;
             return Dialog(
           backgroundColor: Colors.transparent,
-          insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-          child: Container(
-            width: 780,
-            constraints: const BoxConstraints(maxHeight: 820),
+          insetPadding: EdgeInsets.symmetric(horizontal: isNarrowScreen ? 10 : 20, vertical: 20),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 780, maxHeight: 820),
+            child: Container(
+            width: double.infinity,
             decoration: BoxDecoration(
               color: Colors.white,
               borderRadius: BorderRadius.circular(20),
@@ -849,21 +860,22 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
               children: [
                 // Modal Header
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 18),
+                  padding: EdgeInsets.symmetric(horizontal: isNarrowScreen ? 16 : 24, vertical: isNarrowScreen ? 14 : 18),
                   decoration: const BoxDecoration(
                     color: Color(0xFFFAF8FF),
                     border: Border(bottom: BorderSide(color: Color(0x33C2C8C4))),
                     borderRadius: BorderRadius.only(topLeft: Radius.circular(20), topRight: Radius.circular(20)),
                   ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Row(
+                  child: LayoutBuilder(
+                    builder: (headerCtx, headerBox) {
+                      final stackHeader = headerBox.maxWidth < 560;
+                      final identityBlock = Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
                         children: [
                           GuestAvatar(
                             photoUrl: currentPhotoUrl,
                             guestName: guest.name,
-                            size: 48,
+                            size: stackHeader ? 42 : 48,
                             shape: BoxShape.rectangle,
                             borderRadius: BorderRadius.circular(12),
                             canEnlarge: true,
@@ -877,32 +889,37 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
                               _loadGuests(silent: true);
                             },
                           ),
-                          const SizedBox(width: 14),
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Text(
-                                    guest.name,
-                                    style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: Color(0xFF131B2E)),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  _buildVipBadge(guest.vipTier),
-                                  const SizedBox(width: 6),
-                                  _buildStatusBadge(guest.currentStatus),
-                                ],
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                '${guest.city}, ${guest.country} • Customer ID: ${guest.id}',
-                                style: const TextStyle(fontSize: 11, color: Color(0xFF727875)),
-                              ),
-                            ],
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 4,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    Text(
+                                      guest.name,
+                                      style: TextStyle(fontSize: stackHeader ? 15 : 17, fontWeight: FontWeight.bold, color: const Color(0xFF131B2E)),
+                                    ),
+                                    _buildVipBadge(guest.vipTier),
+                                    _buildStatusBadge(guest.currentStatus),
+                                  ],
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  '${guest.city}, ${guest.country} • Customer ID: ${guest.id}',
+                                  style: const TextStyle(fontSize: 11, color: Color(0xFF727875)),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ],
+                            ),
                           ),
                         ],
-                      ),
-                      Row(
+                      );
+                      final actionsBlock = Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           OutlinedButton.icon(
@@ -911,7 +928,10 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
                               _confirmDeleteGuest(guest);
                             },
                             icon: const Icon(Icons.delete_outline, size: 14, color: Color(0xFFDC2626)),
-                            label: const Text('Delete Profile', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFFDC2626))),
+                            label: Text(
+                              stackHeader ? 'Delete' : 'Delete Profile',
+                              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFFDC2626)),
+                            ),
                             style: OutlinedButton.styleFrom(
                               foregroundColor: const Color(0xFFDC2626),
                               side: const BorderSide(color: Color(0x4DDC2626)),
@@ -920,27 +940,52 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
                               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                             ),
                           ),
-                          const SizedBox(width: 8),
+                          const SizedBox(width: 6),
                           IconButton(
+                            tooltip: 'Close',
                             icon: const Icon(Icons.close, size: 20, color: Color(0xFF727875)),
                             onPressed: () => Navigator.pop(ctx),
+                            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                            padding: EdgeInsets.zero,
                           ),
                         ],
-                      ),
-                    ],
+                      );
+
+                      if (stackHeader) {
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.end,
+                              children: [actionsBlock],
+                            ),
+                            const SizedBox(height: 8),
+                            identityBlock,
+                          ],
+                        );
+                      }
+                      return Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Expanded(child: identityBlock),
+                          const SizedBox(width: 12),
+                          actionsBlock,
+                        ],
+                      );
+                    },
                   ),
                 ),
 
                 // Modal Content
                 Expanded(
                   child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(24),
+                    padding: EdgeInsets.all(isNarrowScreen ? 14 : 24),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         // Contact & Profile Information Card
                         Container(
-                          padding: const EdgeInsets.all(18),
+                          padding: EdgeInsets.all(isNarrowScreen ? 14 : 18),
                           decoration: BoxDecoration(
                             color: const Color(0xFFF2F3FF),
                             borderRadius: BorderRadius.circular(14),
@@ -951,38 +996,50 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
                             children: [
                               const Text('GUEST CONTACT & IDENTITY VERIFICATION', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF727875), letterSpacing: 0.6)),
                               const SizedBox(height: 12),
-                              Row(
-                                children: [
-                                  // Mobile Phone
-                                  Expanded(
-                                    child: _buildContactItem(
-                                      Icons.phone,
-                                      'Mobile Phone',
-                                      guest.phone,
-                                      isBold: true,
-                                    ),
-                                  ),
-                                  // Email Address
-                                  Expanded(
-                                    child: _buildContactItem(
-                                      Icons.email,
-                                      'Email Address',
-                                      guest.email,
-                                    ),
-                                  ),
-                                  // ID Document
-                                  Expanded(
-                                    child: _buildContactItem(
-                                      Icons.badge,
-                                      'ID Proof (${guest.idProofType})',
-                                      guest.idProofNumber,
-                                    ),
-                                  ),
-                                ],
+                              LayoutBuilder(
+                                builder: (cCtx, cBox) {
+                                  final phoneItem = _buildContactItem(
+                                    Icons.phone,
+                                    'Mobile Phone',
+                                    guest.phone,
+                                    isBold: true,
+                                  );
+                                  final emailItem = _buildContactItem(
+                                    Icons.email,
+                                    'Email Address',
+                                    guest.email,
+                                  );
+                                  final idItem = _buildContactItem(
+                                    Icons.badge,
+                                    'ID Proof (${guest.idProofType})',
+                                    guest.idProofNumber,
+                                  );
+                                  if (cBox.maxWidth < 500) {
+                                    return Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        phoneItem,
+                                        const SizedBox(height: 10),
+                                        emailItem,
+                                        const SizedBox(height: 10),
+                                        idItem,
+                                      ],
+                                    );
+                                  }
+                                  return Row(
+                                    children: [
+                                      Expanded(child: phoneItem),
+                                      Expanded(child: emailItem),
+                                      Expanded(child: idItem),
+                                    ],
+                                  );
+                                },
                               ),
                               const SizedBox(height: 14),
                               // Fast Action Button: Call
-                              Row(
+                              Wrap(
+                                spacing: 10,
+                                runSpacing: 8,
                                 children: [
                                   OutlinedButton.icon(
                                     onPressed: () {
@@ -998,7 +1055,6 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
                                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                                     ),
                                   ),
-                                  const SizedBox(width: 10),
                                   OutlinedButton.icon(
                                     onPressed: () {
                                       ScaffoldMessenger.of(context).showSnackBar(
@@ -1022,16 +1078,33 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
                         const SizedBox(height: 20),
 
                         // Lifetime Metrics Ribbon
-                        Row(
-                          children: [
-                            _buildStatMetric('TOTAL STAYS', '${guest.totalStays}', Icons.hotel),
-                            const SizedBox(width: 10),
-                            _buildStatMetric('TOTAL NIGHTS', '${guest.totalNights} Nights', Icons.nights_stay),
-                            const SizedBox(width: 10),
-                            _buildStatMetric('LIFETIME SPEND', '₹${guest.lifetimeSpend.toInt()}', Icons.currency_rupee, color: const Color(0xFF004AC6)),
-                            const SizedBox(width: 10),
-                            _buildStatMetric('PREFERRED CHANNEL', guest.preferredChannel, Icons.hub),
-                          ],
+                        LayoutBuilder(
+                          builder: (mCtx, mBox) {
+                            final m1 = _buildStatMetric('TOTAL STAYS', '${guest.totalStays}', Icons.hotel);
+                            final m2 = _buildStatMetric('TOTAL NIGHTS', '${guest.totalNights} ${guest.totalNights == 1 ? 'Night' : 'Nights'}', Icons.nights_stay);
+                            final m3 = _buildStatMetric('LIFETIME SPEND', '₹${guest.lifetimeSpend.toInt()}', Icons.currency_rupee, color: const Color(0xFF004AC6));
+                            final m4 = _buildStatMetric('PREFERRED CHANNEL', guest.preferredChannel, Icons.hub);
+                            if (mBox.maxWidth < 520) {
+                              return Column(
+                                children: [
+                                  Row(children: [m1, const SizedBox(width: 10), m2]),
+                                  const SizedBox(height: 10),
+                                  Row(children: [m3, const SizedBox(width: 10), m4]),
+                                ],
+                              );
+                            }
+                            return Row(
+                              children: [
+                                m1,
+                                const SizedBox(width: 10),
+                                m2,
+                                const SizedBox(width: 10),
+                                m3,
+                                const SizedBox(width: 10),
+                                m4,
+                              ],
+                            );
+                          },
                         ),
 
                         const SizedBox(height: 20),
@@ -1070,16 +1143,16 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
 
                         // Client Portrait Profile Photo Card
                         Container(
-                          padding: const EdgeInsets.all(16),
+                          padding: EdgeInsets.all(isNarrowScreen ? 12 : 16),
                           decoration: BoxDecoration(
                             color: Colors.white,
                             borderRadius: BorderRadius.circular(12),
                             border: Border.all(color: const Color(0x4DC3C6D7)),
                           ),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Row(
+                          child: LayoutBuilder(
+                            builder: (photoCtx, photoBox) {
+                              final stackPhoto = photoBox.maxWidth < 580;
+                              final portraitInfo = Row(
                                 children: [
                                   GuestAvatar(
                                     photoUrl: currentPhotoUrl,
@@ -1116,49 +1189,56 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
                                     },
                                   ),
                                   const SizedBox(width: 14),
-                                  Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Row(
-                                        children: [
-                                          const Text(
-                                            'Client Portrait Photo',
-                                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF131B2E)),
-                                          ),
-                                          const SizedBox(width: 8),
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                            decoration: BoxDecoration(
-                                              color: currentPhotoUrl != null && currentPhotoUrl!.isNotEmpty
-                                                  ? const Color(0xFFDCFCE7)
-                                                  : const Color(0xFFF1F5F9),
-                                              borderRadius: BorderRadius.circular(4),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Wrap(
+                                          spacing: 8,
+                                          runSpacing: 4,
+                                          crossAxisAlignment: WrapCrossAlignment.center,
+                                          children: [
+                                            const Text(
+                                              'Client Portrait Photo',
+                                              style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF131B2E)),
                                             ),
-                                            child: Text(
-                                              currentPhotoUrl != null && currentPhotoUrl!.isNotEmpty ? 'PHOTO ATTACHED' : 'OPTIONAL',
-                                              style: TextStyle(
-                                                fontSize: 9.5,
-                                                fontWeight: FontWeight.bold,
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                              decoration: BoxDecoration(
                                                 color: currentPhotoUrl != null && currentPhotoUrl!.isNotEmpty
-                                                    ? const Color(0xFF15803D)
-                                                    : const Color(0xFF64748B),
+                                                    ? const Color(0xFFDCFCE7)
+                                                    : const Color(0xFFF1F5F9),
+                                                borderRadius: BorderRadius.circular(4),
+                                              ),
+                                              child: Text(
+                                                currentPhotoUrl != null && currentPhotoUrl!.isNotEmpty ? 'PHOTO ATTACHED' : 'OPTIONAL',
+                                                style: TextStyle(
+                                                  fontSize: 9.5,
+                                                  fontWeight: FontWeight.bold,
+                                                  color: currentPhotoUrl != null && currentPhotoUrl!.isNotEmpty
+                                                      ? const Color(0xFF15803D)
+                                                      : const Color(0xFF64748B),
+                                                ),
                                               ),
                                             ),
-                                          ),
-                                        ],
-                                      ),
-                                      const SizedBox(height: 2),
-                                      const Text(
-                                        'Official profile picture • Click to enlarge and inspect clearly',
-                                        style: TextStyle(fontSize: 11, color: Color(0xFF727875)),
-                                      ),
-                                    ],
+                                          ],
+                                        ),
+                                        const SizedBox(height: 2),
+                                        const Text(
+                                          'Official profile picture • Click to enlarge and inspect clearly',
+                                          style: TextStyle(fontSize: 11, color: Color(0xFF727875)),
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 ],
-                              ),
-                              Row(
+                              );
+                              final portraitActions = Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                crossAxisAlignment: WrapCrossAlignment.center,
                                 children: [
-                                  if (currentPhotoUrl != null && currentPhotoUrl!.isNotEmpty) ...[
+                                  if (currentPhotoUrl != null && currentPhotoUrl!.isNotEmpty)
                                     OutlinedButton.icon(
                                       onPressed: () => showGuestPhotoLightbox(
                                         ctx,
@@ -1198,8 +1278,6 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
                                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                                       ),
                                     ),
-                                    const SizedBox(width: 8),
-                                  ],
                                   ElevatedButton.icon(
                                     onPressed: captureFromCamera,
                                     icon: const Icon(Icons.photo_camera, size: 14, color: Colors.white),
@@ -1214,7 +1292,6 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
                                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                                     ),
                                   ),
-                                  const SizedBox(width: 8),
                                   OutlinedButton.icon(
                                     onPressed: uploadFromDevice,
                                     icon: const Icon(Icons.file_upload_outlined, size: 14, color: Color(0xFF1E3A8A)),
@@ -1229,8 +1306,7 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
                                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                                     ),
                                   ),
-                                  if (currentPhotoUrl != null && currentPhotoUrl!.isNotEmpty) ...[
-                                    const SizedBox(width: 8),
+                                  if (currentPhotoUrl != null && currentPhotoUrl!.isNotEmpty)
                                     IconButton(
                                       icon: const Icon(Icons.delete_outline, size: 18, color: Color(0xFFDC2626)),
                                       onPressed: () async {
@@ -1242,10 +1318,28 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
                                       },
                                       tooltip: 'Remove Photo',
                                     ),
-                                  ],
                                 ],
-                              ),
-                            ],
+                              );
+
+                              if (stackPhoto) {
+                                return Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    portraitInfo,
+                                    const SizedBox(height: 12),
+                                    portraitActions,
+                                  ],
+                                );
+                              }
+                              return Row(
+                                crossAxisAlignment: CrossAxisAlignment.center,
+                                children: [
+                                  Expanded(child: portraitInfo),
+                                  const SizedBox(width: 12),
+                                  portraitActions,
+                                ],
+                              );
+                            },
                           ),
                         ),
 
@@ -1273,14 +1367,18 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
                                     children: [
                                       const Icon(Icons.verified_user, size: 17, color: AppTheme.cleanGreen),
                                       const SizedBox(width: 6),
-                                      Text(
-                                        'UPLOADED KYC & ID DOCUMENTS (${docs.length})',
-                                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF131B2E), letterSpacing: 0.5),
+                                      Flexible(
+                                        child: Text(
+                                          'UPLOADED KYC & ID DOCUMENTS (${docs.length})',
+                                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF131B2E), letterSpacing: 0.5),
+                                        ),
                                       ),
                                     ],
                                   ),
-                                  Row(
-                                    mainAxisSize: MainAxisSize.min,
+                                  Wrap(
+                                    spacing: 8,
+                                    runSpacing: 8,
+                                    crossAxisAlignment: WrapCrossAlignment.center,
                                     children: [
                                       SizedBox(
                                         width: 140,
@@ -1299,7 +1397,6 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
                                           },
                                         ),
                                       ),
-                                      const SizedBox(width: 8),
                                       ElevatedButton.icon(
                                         onPressed: uploadingDoc ? null : pickAndUpload,
                                         icon: const Icon(Icons.upload_file, size: 14, color: Colors.white),
@@ -1321,15 +1418,18 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
                                   style: TextStyle(fontSize: 11.5, color: Color(0xFF727875)),
                                 )
                               else
-                                Wrap(
-                                  spacing: 10,
-                                  runSpacing: 10,
-                                  children: docs.map((doc) {
-                                    final fullUrl = _resolveFileUrl(doc.url);
-                                    final isPdf = doc.fileName.toLowerCase().endsWith('.pdf') || doc.url.toLowerCase().endsWith('.pdf');
-                                    return Container(
-                                      width: 330,
-                                      padding: const EdgeInsets.all(10),
+                                LayoutBuilder(
+                                  builder: (dCtx, dBox) {
+                                    final docCardWidth = dBox.maxWidth < 360 ? dBox.maxWidth : 330.0;
+                                    return Wrap(
+                                      spacing: 10,
+                                      runSpacing: 10,
+                                      children: docs.map((doc) {
+                                        final fullUrl = _resolveFileUrl(doc.url);
+                                        final isPdf = doc.fileName.toLowerCase().endsWith('.pdf') || doc.url.toLowerCase().endsWith('.pdf');
+                                        return Container(
+                                          width: docCardWidth,
+                                          padding: const EdgeInsets.all(10),
                                       decoration: BoxDecoration(
                                         color: Colors.white,
                                         borderRadius: BorderRadius.circular(10),
@@ -1425,6 +1525,8 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
                                       ),
                                     );
                                   }).toList(),
+                                    );
+                                  },
                                 ),
                             ],
                           ),
@@ -1433,22 +1535,28 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
                         const SizedBox(height: 24),
 
                         // Chronological Past Stay History & Folios
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(
-                              'CHRONOLOGICAL STAY HISTORY & FOLIOS (${guest.stayHistory.length} Past Visits)',
-                              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF727875), letterSpacing: 0.6),
-                            ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFDCFCE7),
-                                borderRadius: BorderRadius.circular(6),
+                        SizedBox(
+                          width: double.infinity,
+                          child: Wrap(
+                            alignment: WrapAlignment.spaceBetween,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: 8,
+                            runSpacing: 6,
+                            children: [
+                              Text(
+                                'CHRONOLOGICAL STAY HISTORY & FOLIOS (${guest.stayHistory.length} Past Visits)',
+                                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF727875), letterSpacing: 0.6),
                               ),
-                              child: const Text('GST Tax Invoices Settled', style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Color(0xFF166534))),
-                            ),
-                          ],
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFDCFCE7),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: const Text('GST Tax Invoices Settled', style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Color(0xFF166534))),
+                              ),
+                            ],
+                          ),
                         ),
                         const SizedBox(height: 12),
 
@@ -1478,49 +1586,69 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     // Row 1: Res number, Room, Status
-                                    Row(
-                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                      children: [
-                                        Row(
-                                          children: [
-                                            Container(
-                                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                              decoration: BoxDecoration(
-                                                color: const Color(0xFF2563EB),
-                                                borderRadius: BorderRadius.circular(4),
+                                    SizedBox(
+                                      width: double.infinity,
+                                      child: Wrap(
+                                        alignment: WrapAlignment.spaceBetween,
+                                        crossAxisAlignment: WrapCrossAlignment.center,
+                                        spacing: 8,
+                                        runSpacing: 6,
+                                        children: [
+                                          Wrap(
+                                            spacing: 8,
+                                            runSpacing: 4,
+                                            crossAxisAlignment: WrapCrossAlignment.center,
+                                            children: [
+                                              Container(
+                                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                                decoration: BoxDecoration(
+                                                  color: const Color(0xFF2563EB),
+                                                  borderRadius: BorderRadius.circular(4),
+                                                ),
+                                                child: Text(
+                                                  stay.reservationNumber,
+                                                  style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.white),
+                                                ),
                                               ),
-                                              child: Text(
-                                                stay.reservationNumber,
-                                                style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.white),
+                                              Text(
+                                                'Room ${stay.roomNumber} • ${stay.roomTypeName}',
+                                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF131B2E)),
                                               ),
-                                            ),
-                                            const SizedBox(width: 8),
-                                            Text(
-                                              'Room ${stay.roomNumber} • ${stay.roomTypeName}',
-                                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF131B2E)),
-                                            ),
-                                          ],
-                                        ),
-                                        _buildStayStatusBadge(stay.status),
-                                      ],
+                                            ],
+                                          ),
+                                          _buildStayStatusBadge(stay.status),
+                                        ],
+                                      ),
                                     ),
                                     const SizedBox(height: 8),
 
                                     // Row 2: Stay Dates & Channel
-                                    Row(
+                                    Wrap(
+                                      spacing: 14,
+                                      runSpacing: 6,
+                                      crossAxisAlignment: WrapCrossAlignment.center,
                                       children: [
-                                        const Icon(Icons.date_range, size: 14, color: Color(0xFF727875)),
-                                        const SizedBox(width: 6),
-                                        Text(
-                                          'Stay: ${stay.checkInDate} to ${stay.checkOutDate}',
-                                          style: const TextStyle(fontSize: 11, color: Color(0xFF1B1C19)),
+                                        Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            const Icon(Icons.date_range, size: 14, color: Color(0xFF727875)),
+                                            const SizedBox(width: 6),
+                                            Text(
+                                              'Stay: ${stay.checkInDate} to ${stay.checkOutDate}',
+                                              style: const TextStyle(fontSize: 11, color: Color(0xFF1B1C19)),
+                                            ),
+                                          ],
                                         ),
-                                        const SizedBox(width: 16),
-                                        const Icon(Icons.hub, size: 14, color: Color(0xFF727875)),
-                                        const SizedBox(width: 6),
-                                        Text(
-                                          'Channel: ${stay.channel}',
-                                          style: const TextStyle(fontSize: 11, color: Color(0xFF727875)),
+                                        Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            const Icon(Icons.hub, size: 14, color: Color(0xFF727875)),
+                                            const SizedBox(width: 6),
+                                            Text(
+                                              'Channel: ${stay.channel}',
+                                              style: const TextStyle(fontSize: 11, color: Color(0xFF727875)),
+                                            ),
+                                          ],
                                         ),
                                       ],
                                     ),
@@ -1569,59 +1697,67 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
 
                 // Modal Footer
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+                  padding: EdgeInsets.symmetric(horizontal: isNarrowScreen ? 14 : 24, vertical: 14),
                   decoration: const BoxDecoration(
                     color: Color(0xFFFAF8FF),
                     border: Border(top: BorderSide(color: Color(0x33C2C8C4))),
                     borderRadius: BorderRadius.only(bottomLeft: Radius.circular(20), bottomRight: Radius.circular(20)),
                   ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        'Total Past Spend: ₹${guest.lifetimeSpend.toInt()} • Stays: ${guest.totalStays}',
-                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF2563EB)),
-                      ),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          TextButton(
-                            onPressed: () => Navigator.pop(ctx),
-                            child: const Text('Close', style: TextStyle(color: Color(0xFF727875))),
-                          ),
-                          OutlinedButton.icon(
-                            onPressed: uploadingDoc ? null : pickAndUpload,
-                            icon: const Icon(Icons.badge_outlined, size: 14),
-                            label: Text(uploadingDoc ? 'Uploading...' : 'Upload KYC ID Scan'),
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: const Color(0xFF2563EB),
-                              side: const BorderSide(color: Color(0x4D2563EB)),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 10,
+                      runSpacing: 10,
+                      children: [
+                        Text(
+                          'Total Past Spend: ₹${guest.lifetimeSpend.toInt()} • Stays: ${guest.totalStays}',
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF2563EB)),
+                        ),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(ctx),
+                              child: const Text('Close', style: TextStyle(color: Color(0xFF727875))),
                             ),
-                          ),
-                          ElevatedButton.icon(
-                            onPressed: () {
-                              Navigator.pop(ctx);
-                              showDialog(
-                                context: context,
-                                builder: (_) => const NewReservationDialog(),
-                              );
-                            },
-                            icon: const Icon(Icons.add, size: 14, color: Color(0xFFFFFFFF)),
-                            label: const Text('Book New Stay for Guest'),
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: const Color(0xFF2563EB),
-                              foregroundColor: Colors.white,
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                            OutlinedButton.icon(
+                              onPressed: uploadingDoc ? null : pickAndUpload,
+                              icon: const Icon(Icons.badge_outlined, size: 14),
+                              label: Text(uploadingDoc ? 'Uploading...' : 'Upload KYC ID Scan'),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: const Color(0xFF2563EB),
+                                side: const BorderSide(color: Color(0x4D2563EB)),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                              ),
                             ),
-                          ),
-                        ],
-                      ),
-                    ],
+                            ElevatedButton.icon(
+                              onPressed: () {
+                                Navigator.pop(ctx);
+                                showDialog(
+                                  context: context,
+                                  builder: (_) => const NewReservationDialog(),
+                                );
+                              },
+                              icon: const Icon(Icons.add, size: 14, color: Color(0xFFFFFFFF)),
+                              label: const Text('Book New Stay for Guest'),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFF2563EB),
+                                foregroundColor: Colors.white,
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ],
+            ),
             ),
           ),
         );
@@ -1650,10 +1786,11 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // 1. Header Bar with Actions
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Row(
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final isCompact = constraints.maxWidth < 860;
+              final titleBlock = Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
                   Container(
                     width: 36,
@@ -1665,22 +1802,26 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
                     child: const Icon(Icons.people_alt, color: Color(0xFF2563EB), size: 20),
                   ),
                   const SizedBox(width: 12),
-                  const Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Guest Directory & Customer Records',
-                        style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: Color(0xFF131B2E)),
-                      ),
-                      Text(
-                        'Search past and active guests, view full contact numbers, ID proof, and chronological stay folios.',
-                        style: TextStyle(fontSize: 12, color: Color(0xFF727875)),
-                      ),
-                    ],
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Guest Directory & Customer Records',
+                          style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: Color(0xFF131B2E)),
+                        ),
+                        Text(
+                          'Search past and active guests, view full contact numbers, ID proof, and chronological stay folios.',
+                          style: TextStyle(fontSize: 12, color: Color(0xFF727875)),
+                        ),
+                      ],
+                    ),
                   ),
                 ],
-              ),
-              Row(
+              );
+              final actionsBlock = Wrap(
+                spacing: 10,
+                runSpacing: 8,
                 children: [
                   OutlinedButton.icon(
                     onPressed: _exportGuestDirectoryCsv,
@@ -1694,7 +1835,6 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                     ),
                   ),
-                  const SizedBox(width: 10),
                   ElevatedButton.icon(
                     onPressed: _showAddGuestDialog,
                     icon: const Icon(Icons.person_add, size: 14, color: Color(0xFFFFFFFF)),
@@ -1707,8 +1847,27 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
                     ),
                   ),
                 ],
-              ),
-            ],
+              );
+
+              if (isCompact) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(width: double.infinity, child: titleBlock),
+                    const SizedBox(height: 12),
+                    actionsBlock,
+                  ],
+                );
+              }
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Expanded(child: titleBlock),
+                  const SizedBox(width: 16),
+                  actionsBlock,
+                ],
+              );
+            },
           ),
 
           const SizedBox(height: 20),
@@ -1982,14 +2141,20 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
           ),
 
           // Bottom Stats & View History Button
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              runAlignment: WrapAlignment.start,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 12,
+              runSpacing: 10,
+              children: [
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '${guest.totalStays} Stays • ${guest.totalNights} Nights • Total Spend: ₹${guest.lifetimeSpend.toInt()}',
+                    '${guest.totalStays} ${guest.totalStays == 1 ? 'Stay' : 'Stays'} • ${guest.totalNights} ${guest.totalNights == 1 ? 'Night' : 'Nights'} • Total Spend: ₹${guest.lifetimeSpend.toInt()}',
                     style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF2563EB)),
                   ),
                   Text(
@@ -2044,7 +2209,8 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
                   ),
                 ],
               ),
-            ],
+              ],
+            ),
           ),
         ],
       ),
@@ -2189,7 +2355,14 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
               children: [
                 Icon(icon, size: 12, color: color ?? const Color(0xFF2563EB)),
                 const SizedBox(width: 4),
-                Text(title, style: const TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Color(0xFF727875))),
+                Expanded(
+                  child: Text(
+                    title,
+                    style: const TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Color(0xFF727875)),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
               ],
             ),
             const SizedBox(height: 4),

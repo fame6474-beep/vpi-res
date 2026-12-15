@@ -479,21 +479,26 @@ class _SuperAdminConsoleScreenState extends State<SuperAdminConsoleScreen> with 
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text('Live Administrator Surveillance Feed', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: AppTheme.textPrimary)),
-                  Text('${filtered.length} monitored administrator actions logged with device, IP, and payload tracking.', style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary)),
-                ],
-              ),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 12,
+              runSpacing: 10,
+              children: [
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Live Administrator Surveillance Feed', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: AppTheme.textPrimary)),
+                    Text('${filtered.length} monitored administrator actions logged with device, IP, and payload tracking.', style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary)),
+                  ],
+                ),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
                   SizedBox(
                     width: 190,
                     height: 36,
@@ -528,7 +533,8 @@ class _SuperAdminConsoleScreenState extends State<SuperAdminConsoleScreen> with 
               ),
             ],
           ),
-          const SizedBox(height: 14),
+        ),
+        const SizedBox(height: 14),
 
           // Surveillance Log Items
           Expanded(

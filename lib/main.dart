@@ -89,11 +89,12 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
 
   // Starts on Login Screen (index 10) if not authenticated
   int _selectedIndex = 10;
+  bool _wasAuthenticated = false;
   bool _showUserDropdown = false;
   String _selectedPropertyName = 'Hotel Varkala Park International';
   Timer? _autoCheckOutTimer;
   Timer? _idleLockTimer;
-  static const Duration _idleTimeout = Duration(minutes: 15);
+  static const Duration _idleTimeout = Duration(minutes: 60);
 
   // Exact match with Next.js Navbar.tsx sidebar navigation
   static const List<_NavItemConfig> _navConfigs = [
@@ -108,6 +109,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
     _NavItemConfig(index: 11, icon: Icons.tune, label: 'Hotel Setup & Settings'),
     _NavItemConfig(index: 7, icon: Icons.security, label: 'Security & Audit Logs'),
     _NavItemConfig(index: 12, icon: Icons.admin_panel_settings_outlined, label: 'Super Admin Console'),
+    _NavItemConfig(index: 13, icon: Icons.local_bar_outlined, label: 'Bar & Restaurant POS'),
   ];
 
   @override
@@ -132,9 +134,16 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   }
 
   Future<void> _initApp() async {
-    await AuditService().init();
     final authed = await _auth.initSession();
+    _wasAuthenticated = authed;
+    if (authed) {
+      await AuditService().init();
+    }
     if (mounted) {
+      final posStore = context.read<POSStore>();
+      if (posStore.currentUser != null) {
+        posStore.syncRemoteAfterAuth();
+      }
       setState(() {
         if (authed) {
           _selectedIndex = AuthService.getDefaultRouteForRole(_auth.currentUser.role);
@@ -619,7 +628,10 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
 
   void _onAuthChanged() {
     if (mounted) {
-      if (_auth.isAuthenticated) {
+      final justLoggedIn = _auth.isAuthenticated && !_wasAuthenticated;
+      _wasAuthenticated = _auth.isAuthenticated;
+      if (justLoggedIn) {
+        AuditService().init();
         _config.refresh();
         context.read<POSStore>().syncRemoteAfterAuth();
         final bindingName = WidgetsBinding.instance.runtimeType.toString();
@@ -631,15 +643,11 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
             },
           );
         }
-      }
-      final user = _auth.currentUser;
-      final allowed = AuthService.getAllowedRoutesForRole(user.role);
-      if (!allowed.contains(_selectedIndex)) {
-        _selectedIndex = AuthService.getDefaultRouteForRole(user.role);
-      }
-      if (_scaffoldKey.currentState?.isDrawerOpen == true) {
-        Navigator.of(context, rootNavigator: true).maybePop();
-        _scaffoldKey.currentState?.closeDrawer();
+        final user = _auth.currentUser;
+        final allowed = AuthService.getAllowedRoutesForRole(user.role);
+        if (!allowed.contains(_selectedIndex)) {
+          _selectedIndex = AuthService.getDefaultRouteForRole(user.role);
+        }
       }
       setState(() {});
     }
@@ -652,6 +660,25 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
       }
       Navigator.of(context, rootNavigator: true).maybePop();
     } catch (_) {}
+    if (index == 13) {
+      if (!_auth.canSwitchToPos) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Bar & Restaurant POS access for Manager is currently disabled by Admin.'),
+            backgroundColor: AppTheme.errorRed,
+          ),
+        );
+        return;
+      }
+      final user = _auth.currentUser;
+      setState(() => _showUserDropdown = false);
+      context.read<POSStore>().enterPosFromPms(
+            name: user.name,
+            email: user.email,
+            isManager: user.role == UserRole.manager,
+          );
+      return;
+    }
     setState(() {
       _selectedIndex = index;
       _showUserDropdown = false;
@@ -952,7 +979,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
       _idleLockTimer = null;
     }
 
-    if (posStore.currentUser != null) {
+    Widget wrapWithIdleReset(Widget child) {
       return Focus(
         onKeyEvent: (_, __) {
           _resetIdleTimer();
@@ -961,16 +988,38 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
         child: Listener(
           behavior: HitTestBehavior.translucent,
           onPointerDown: (_) => _resetIdleTimer(),
+          onPointerMove: (_) => _resetIdleTimer(),
           onPointerSignal: (_) => _resetIdleTimer(),
-          child: PosMainLayout(
-            onSignOut: () async {
-              await posStore.logout();
-              await _auth.logout();
-              if (mounted) {
-                setState(() => _selectedIndex = 10);
-              }
-            },
-          ),
+          child: child,
+        ),
+      );
+    }
+
+    if (posStore.currentUser?.id == 'pms_pos_manager' && !_auth.canSwitchToPos) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) posStore.clearSessionSilent();
+      });
+    }
+
+    if (posStore.currentUser != null &&
+        !(posStore.currentUser?.id == 'pms_pos_manager' && !_auth.canSwitchToPos)) {
+      return wrapWithIdleReset(
+        PosMainLayout(
+          onSwitchToPms: _auth.isAuthenticated
+              ? () {
+                  posStore.clearSessionSilent();
+                  _navigateTo(
+                    AuthService.getDefaultRouteForRole(_auth.currentUser.role),
+                  );
+                }
+              : null,
+          onSignOut: () async {
+            await posStore.logout();
+            await _auth.logout();
+            if (mounted) {
+              setState(() => _selectedIndex = 10);
+            }
+          },
         ),
       );
     }
@@ -1423,7 +1472,14 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
           child: ListView(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
             children: [
-              ...visibleItems.map((item) => _navItem(item.index, item.icon, item.label)),
+              ...visibleItems.where((item) => item.index != 13).map((item) => _navItem(item.index, item.icon, item.label)),
+              if (visibleItems.any((item) => item.index == 13)) ...[
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  child: Divider(height: 1, color: AppTheme.border),
+                ),
+                _navItem(13, Icons.local_bar_outlined, 'Bar & Restaurant POS', accentIcon: true),
+              ],
             ],
           ),
         ),

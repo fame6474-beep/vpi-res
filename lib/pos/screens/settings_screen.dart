@@ -29,6 +29,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late TextEditingController _hhStartCtrl;
   late TextEditingController _hhEndCtrl;
   late TextEditingController _geminiKeyCtrl;
+  late TextEditingController _localBarNameCtrl;
+  late TextEditingController _rest1NameCtrl;
+  late TextEditingController _rest2NameCtrl;
+  late TextEditingController _restAlcSurchargeCtrl;
+  bool _instantPrintOnPay = true;
   bool _showGeminiKey = false;
   bool _hhScheduleEnabled = false;
   bool _loadedProfile = false;
@@ -54,6 +59,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
           TextEditingController(text: p.happyHourStartHour.toString());
       _hhEndCtrl = TextEditingController(text: p.happyHourEndHour.toString());
       _geminiKeyCtrl = TextEditingController(text: p.geminiApiKey);
+      _localBarNameCtrl = TextEditingController(text: p.localBarName);
+      _rest1NameCtrl = TextEditingController(text: p.restaurant1Name);
+      _rest2NameCtrl = TextEditingController(text: p.restaurant2Name);
+      _restAlcSurchargeCtrl = TextEditingController(
+          text: p.restaurantAlcoholSurcharge.toStringAsFixed(0));
+      _instantPrintOnPay = p.instantPrintOnPay;
       _hhScheduleEnabled = p.happyHourScheduleEnabled;
       _loadedProfile = true;
     }
@@ -74,6 +85,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _hhStartCtrl.dispose();
     _hhEndCtrl.dispose();
     _geminiKeyCtrl.dispose();
+    _localBarNameCtrl.dispose();
+    _rest1NameCtrl.dispose();
+    _rest2NameCtrl.dispose();
+    _restAlcSurchargeCtrl.dispose();
     super.dispose();
   }
 
@@ -337,7 +352,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                   SizedBox(height: 4),
                   Text(
-                    'Update hotel details, UPI QR code, staff PINs, and live sync status',
+                    'Update hotel details, UPI QR code, staff accounts, and live sync status',
                     style: TextStyle(color: Color(0xFF374151), fontSize: 15),
                   ),
                 ],
@@ -427,6 +442,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                             20.0)
                                         .clamp(0.0, 90.0),
                                 geminiApiKey: _geminiKeyCtrl.text.trim(),
+                                localBarName:
+                                    _localBarNameCtrl.text.trim().isEmpty
+                                        ? 'Local Bar'
+                                        : _localBarNameCtrl.text.trim(),
+                                restaurant1Name:
+                                    _rest1NameCtrl.text.trim().isEmpty
+                                        ? 'Restaurant 1'
+                                        : _rest1NameCtrl.text.trim(),
+                                restaurant2Name:
+                                    _rest2NameCtrl.text.trim().isEmpty
+                                        ? 'Restaurant 2'
+                                        : _rest2NameCtrl.text.trim(),
+                                restaurantAlcoholSurcharge: (double.tryParse(
+                                            _restAlcSurchargeCtrl.text.trim()) ??
+                                        20.0)
+                                    .clamp(0.0, 5000.0),
+                                instantPrintOnPay: _instantPrintOnPay,
                               ),
                             );
                             ScaffoldMessenger.of(context).showSnackBar(
@@ -594,6 +626,93 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             ),
                           ),
                           const SizedBox(height: 12),
+                          Container(
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFEE2E2)
+                                  .withValues(alpha: 0.45),
+                              borderRadius: BorderRadius.circular(10),
+                              border:
+                                  Border.all(color: const Color(0xFFFCA5A5)),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'Outlets & Instant Print Settings',
+                                  style: TextStyle(fontWeight: FontWeight.w800),
+                                ),
+                                const SizedBox(height: 8),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: TextField(
+                                        controller: _localBarNameCtrl,
+                                        decoration: const InputDecoration(
+                                          labelText: 'Local Bar Name',
+                                          isDense: true,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: TextField(
+                                        controller: _rest1NameCtrl,
+                                        decoration: const InputDecoration(
+                                          labelText: 'Restaurant 1 Name',
+                                          isDense: true,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: TextField(
+                                        controller: _rest2NameCtrl,
+                                        decoration: const InputDecoration(
+                                          labelText: 'Restaurant 2 Name',
+                                          isDense: true,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 8),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: TextField(
+                                        controller: _restAlcSurchargeCtrl,
+                                        keyboardType:
+                                            const TextInputType.numberWithOptions(
+                                                decimal: true),
+                                        decoration: const InputDecoration(
+                                          labelText:
+                                              'Restaurant Alcohol Extra (₹ vs Bar)',
+                                          isDense: true,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: SwitchListTile(
+                                        contentPadding: EdgeInsets.zero,
+                                        title: const Text(
+                                          'Instant Print on Pay',
+                                          style: TextStyle(
+                                              fontSize: 13.5,
+                                              fontWeight: FontWeight.w800),
+                                        ),
+                                        value: _instantPrintOnPay,
+                                        onChanged: (v) => setState(
+                                            () => _instantPrintOnPay = v),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 12),
                           TextField(
                             controller: _geminiKeyCtrl,
                             obscureText: !_showGeminiKey,
@@ -735,6 +854,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 IconButton(
+                                  tooltip: 'Edit ${u.name}',
                                   icon: const Icon(Icons.edit,
                                       size: 22, color: Color(0xFF111827)),
                                   onPressed: () => _openAddEditStaffDialog(
@@ -743,6 +863,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 ),
                                 if (store.staffAccounts.length > 1)
                                   IconButton(
+                                    tooltip: 'Delete ${u.name}',
                                     icon: const Icon(Icons.delete_outline,
                                         size: 22, color: restRed),
                                     onPressed: () => store.deleteStaff(u.id),

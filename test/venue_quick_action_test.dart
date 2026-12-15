@@ -1,0 +1,722 @@
+import 'dart:io';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hive_flutter/hive_flutter.dart';
+import 'package:provider/provider.dart';
+import 'package:varkala_park/models/models.dart' as pms_models;
+import 'package:varkala_park/pos/models/models.dart';
+import 'package:varkala_park/pos/screens/pos_screen.dart';
+import 'package:varkala_park/pos/screens/reports_screen.dart';
+import 'package:varkala_park/pos/screens/settlement_screen.dart';
+import 'package:varkala_park/pos/state/pos_store.dart';
+import 'package:varkala_park/services/api_service.dart';
+import 'package:varkala_park/services/auth_service.dart' as pms_auth;
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late Directory tempDir;
+
+  setUpAll(() async {
+    tempDir = Directory.systemTemp.createTempSync('vpi_pos_test_');
+    const pathChannel = MethodChannel('plugins.flutter.io/path_provider');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(pathChannel, (MethodCall methodCall) async {
+      return tempDir.path;
+    });
+  });
+
+  tearDownAll(() async {
+    try {
+      await Hive.close().timeout(const Duration(seconds: 2));
+    } catch (_) {}
+    if (tempDir.existsSync()) {
+      try {
+        tempDir.deleteSync(recursive: true);
+      } catch (_) {}
+    }
+  });
+
+  group('Multi-Venue Pricing & Quick Actions', () {
+    test('User roles can serve both alcohol & food across outlets (except Kitchen KDS)', () {
+      expect(UserRole.waiter.canAccessBar, isTrue);
+      expect(UserRole.waiter.canAccessRestaurant, isTrue);
+      expect(UserRole.cashier.canAccessBar, isTrue);
+      expect(UserRole.cashier.canAccessRestaurant, isTrue);
+      expect(UserRole.bartender.canAccessBar, isTrue);
+      expect(UserRole.bartender.canAccessRestaurant, isTrue);
+      expect(UserRole.kitchen.canAccessBar, isFalse);
+      expect(UserRole.kitchen.canAccessRestaurant, isTrue);
+    });
+
+    test('Local Bar vs Restaurant 1 & Restaurant 2 applies +₹20 on alcohol only and reprices cart live', () async {
+      final store = POSStore();
+      await store.initialize();
+
+      final brandy = store.allProducts.firstWhere((p) => p.id == '10'); // McDowell's VSOP Brandy 30ml (₹45)
+      final rumMods = store.allProducts.firstWhere((p) => p.id == '5'); // McDowell's No.1 Rum 30ml (customModifiers)
+      final beer = store.allProducts.firstWhere((p) => p.id == '17'); // KF Special Strong Pint (₹220)
+      final cocktail = store.allProducts.firstWhere((p) => p.id == '21'); // Classic Margarita (₹320)
+      final combo = store.allProducts.firstWhere((p) => p.id == '51'); // Green Label Peg + Cashews Combo (₹80)
+      final soda = store.allProducts.firstWhere((p) => p.id == '27'); // Club Soda (₹15)
+      final biriyani = store.allProducts.firstWhere((p) => p.id == '29'); // Chicken Biriyani (₹200)
+
+      // 1. Local Bar base prices
+      expect(store.activeVenue, 'local_bar');
+      expect(store.effectivePriceForProduct(brandy), 45.0);
+      expect(store.pourPrice(brandy, 30), 45.0);
+      expect(store.pourPrice(brandy, 60), 90.0);
+      expect(store.pourPrice(brandy, 90), 135.0);
+      expect(store.pourPrice(rumMods, 60), 85.0);
+      expect(store.effectivePriceForProduct(beer), 220.0);
+      expect(store.effectivePriceForProduct(cocktail), 320.0);
+      expect(store.effectivePriceForProduct(combo), 80.0);
+      expect(store.effectivePriceForProduct(soda), 15.0);
+      expect(store.effectivePriceForProduct(biriyani), 200.0);
+
+      // Add items to cart while in Local Bar
+      expect(store.addToCart(brandy, selectedOption: 'Large 60ml', priceOverride: store.pourPrice(brandy, 60)), isTrue);
+      expect(store.addToCart(biriyani), isTrue);
+      expect(store.cart.firstWhere((c) => c.product.id == '10').priceOverride, 90.0);
+      expect(store.cart.firstWhere((c) => c.product.id == '29').priceOverride, 200.0);
+
+      // 2. Switch to Restaurant 1 -> +₹20 on every alcohol item; non-alcoholic mixers & food unchanged; cart updates live
+      store.setActiveVenue('restaurant_1');
+      expect(store.isRestaurantVenueActive, isTrue);
+      expect(store.effectivePriceForProduct(brandy), 65.0);
+      expect(store.pourPrice(brandy, 30), 65.0);
+      expect(store.pourPrice(brandy, 60), 110.0);
+      expect(store.pourPrice(brandy, 90), 155.0);
+      expect(store.pourPrice(rumMods, 60), 105.0);
+      expect(store.effectivePriceForProduct(beer), 240.0);
+      expect(store.effectivePriceForProduct(cocktail), 340.0);
+      expect(store.effectivePriceForProduct(combo), 100.0);
+      expect(store.effectivePriceForProduct(soda), 15.0);
+      expect(store.effectivePriceForProduct(biriyani), 200.0);
+
+      // Live cart repricing check (+₹20 applied to existing 60ml brandy, Biriyani stays ₹200)
+      expect(store.cart.firstWhere((c) => c.product.id == '10').priceOverride, 110.0);
+      expect(store.cart.firstWhere((c) => c.product.id == '29').priceOverride, 200.0);
+
+      // 3. Switch to Restaurant 2 -> stays +₹20 on alcohol & tables match Restaurant 2
+      store.setActiveVenue('restaurant_2');
+      expect(store.activeTable, 'Rooftop R1');
+      expect(store.pourPrice(brandy, 90), 155.0);
+      expect(store.cart.firstWhere((c) => c.product.id == '10').priceOverride, 110.0);
+
+      // 4. Switch back to Local Bar -> reprices down cleanly
+      store.setActiveVenue('local_bar');
+      expect(store.activeTable, startsWith('BAR-'));
+      expect(store.cart.firstWhere((c) => c.product.id == '10').priceOverride, 90.0);
+    });
+
+    test('All section view combines bar drinks & food menu, and quickPourMl + serialization work', () async {
+      final store = POSStore();
+      await store.initialize();
+      store.setActiveSection('all');
+      expect(store.showAllSectionsInMenu, isTrue);
+      final sections = store.products.map((p) => p.section).toSet();
+      expect(sections.contains('bar'), isTrue);
+      expect(sections.contains('restaurant'), isTrue);
+
+      store.setQuickPourMl(90);
+      expect(store.quickPourMl, 90);
+
+      final profile = store.storeProfile.copyWith(
+        localBarName: 'Local Bar',
+        restaurant1Name: 'Restaurant 1',
+        restaurant2Name: 'Restaurant 2',
+        restaurantAlcoholSurcharge: 20.0,
+        instantPrintOnPay: true,
+      );
+      final restoredProfile = StoreProfile.fromMap(profile.toMap());
+      expect(restoredProfile.localBarName, 'Local Bar');
+      expect(restoredProfile.restaurant1Name, 'Restaurant 1');
+      expect(restoredProfile.restaurant2Name, 'Restaurant 2');
+      expect(restoredProfile.restaurantAlcoholSurcharge, 20.0);
+      expect(restoredProfile.instantPrintOnPay, isTrue);
+      expect(restoredProfile.venueLabel('restaurant_1'), 'Restaurant 1');
+
+      final order = BillOrder(
+        id: 'RES-TEST1',
+        tableNumber: 'REST1-T1',
+        section: 'bar',
+        venueId: 'restaurant_1',
+        venueName: 'Restaurant 1',
+        items: const [],
+        subtotal: 65,
+        cgst: 0,
+        sgst: 0,
+        serviceCharge: 0,
+        total: 65,
+        paymentMethod: 'UPI',
+        createdAt: DateTime(2026, 12, 12, 11, 0),
+        cashierName: 'POS Cashier',
+      );
+      final restoredOrder = BillOrder.fromMap(order.toMap());
+      expect(restoredOrder.venueId, 'restaurant_1');
+      expect(restoredOrder.venueName, 'Restaurant 1');
+    });
+
+    testWidgets('POSScreen renders 3 venues, All menu, quick pours & quick pay without overflow', (tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+
+      final store = POSStore();
+      addTearDown(store.dispose);
+      await tester.runAsync(() async {
+        await store.initialize();
+        await store.loginWithPosCredentials('admin@varkalapark.in', 'posadmin123');
+      });
+
+      await tester.pumpWidget(
+        ChangeNotifierProvider<POSStore>.value(
+          value: store,
+          child: const MaterialApp(
+            home: Scaffold(body: POSScreen()),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.textContaining('Local Bar'), findsWidgets);
+      expect(find.textContaining('Restaurant 1'), findsWidgets);
+      expect(find.textContaining('Restaurant 2'), findsWidgets);
+      expect(find.text('All'), findsWidgets);
+      expect(find.textContaining('Tap Pour:'), findsOneWidget);
+      expect(find.textContaining('UPI + Print'), findsOneWidget);
+      expect(find.textContaining('Auto-Print ON'), findsOneWidget);
+
+      // Switch to Restaurant 1 and filter to Spirits -> confirm +₹20 badge & updated pricing render cleanly
+      await tester.tap(find.textContaining('Restaurant 1').first);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(store.activeVenue, 'restaurant_1');
+      await tester.tap(find.text('Spirits').first);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('+₹20'), findsWidgets);
+      expect(find.textContaining('₹55'), findsWidgets);
+      await tester.drag(find.byType(GridView), const Offset(0, -350));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.textContaining('₹65'), findsWidgets);
+      expect(find.textContaining('+60ml ₹110'), findsWidgets);
+
+      // Select Tap Pour 90ml -> confirm 90ml Tap price ₹155 shows on card
+      await tester.tap(find.text('90ml').first);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(store.quickPourMl, 90);
+      expect(find.textContaining('₹155'), findsWidgets);
+
+      // Toggle All menu mode and confirm both Bar Drinks & Food Menu items show
+      await tester.tap(find.text('All').first);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(store.showAllSectionsInMenu, isTrue);
+    });
+
+    test('Edit Items keeps liquor GST exempt, KDS cancel restores 60ml stock, <= low stock aligns, and dailySettlement excludes full refunds', () async {
+      final store = POSStore();
+      await store.initialize();
+      await store.loginWithPosCredentials('admin@varkalapark.in', 'posadmin123');
+
+      // 1. Threshold <= alignment: Roasted Salted Cashews (50 / 200 -> threshold 50)
+      final cashews = store.allProducts.firstWhere((p) => p.id == '23');
+      expect(cashews.stockLeft, 50);
+      expect(cashews.effectiveReorderThreshold, 50);
+      expect(cashews.isLowStock, isTrue);
+      expect(cashews.isImminentLowStock, isFalse);
+
+      // 2. Open Table with 30ml Jawan (₹35) + 60ml Jawan (₹70), increment 30ml 1->2 => ₹140 total, 0 GST
+      final jawan = store.allProducts.firstWhere((p) => p.id == '3');
+      final initialJawanStock = jawan.stockLeft;
+      expect(store.addToCart(jawan), isTrue);
+      final openOrder = await store.processCheckout(paymentMethod: 'Open Tab', keepOpen: true);
+      expect(openOrder, isNotNull);
+      expect(openOrder!.total, 35.0);
+
+      // Increment qty 1 -> 2 in Edit Items -> MUST remain GST exempt (total ₹70.00, cgst 0, sgst 0, roundOff 0)
+      final editOk = await store.editOpenBillItemQuantity(
+        orderId: openOrder.id,
+        itemIndex: 0,
+        newQuantity: 2,
+        reason: 'QA qty +1',
+      );
+      expect(editOk, isTrue);
+      final edited = store.openOrders.firstWhere((o) => o.id == openOrder.id);
+      expect(edited.cgst, 0.0);
+      expect(edited.sgst, 0.0);
+      expect(edited.roundOff, 0.0);
+      expect(edited.total, 70.0);
+      expect(store.allProducts.firstWhere((p) => p.id == '3').stockLeft, initialJawanStock - 60);
+
+      // Add a +60ml Jawan KOT on a second open table and cancel only that KOT -> MUST restore full 60ml stock
+      store.selectTableOrder('BAR-2');
+      final before60Stock = store.allProducts.firstWhere((p) => p.id == '3').stockLeft;
+      expect(store.addToCart(jawan, selectedOption: 'Large 60ml', priceOverride: 70), isTrue);
+      final order60 = await store.processCheckout(paymentMethod: 'Open Tab', keepOpen: true);
+      expect(order60, isNotNull);
+      expect(store.allProducts.firstWhere((p) => p.id == '3').stockLeft, before60Stock - 60);
+      final kot60 = store.kots.firstWhere((k) => k.orderId == order60!.id);
+      expect(await store.cancelKOTOrder(kot60.id), isTrue);
+      expect(store.allProducts.firstWhere((p) => p.id == '3').stockLeft, before60Stock);
+
+      // 3. Full refund excludes bill from dailySettlement imfl/card/gpay/cash
+      expect(store.addToCart(jawan), isTrue);
+      final paid = await store.processCheckout(paymentMethod: 'UPI');
+      expect(paid, isNotNull);
+      expect(store.dailySettlement.gpayReceived, paid!.total);
+      expect(
+        await store.issueRefund(
+          orderId: paid.id,
+          amount: paid.total,
+          reason: 'QA full refund',
+        ),
+        isNotNull,
+      );
+      expect(store.dailySettlement.gpayReceived, 0.0);
+      expect(store.dailySettlement.imflSales, 0.0);
+    });
+
+    test('Mixed BAR+REST attributes exact ₹35/₹168 split and Daily Closing subtracts Room Charge from Cash', () async {
+      final store = POSStore();
+      await store.initialize();
+      await store.loginWithPosCredentials('admin@varkalapark.in', 'posadmin123');
+
+      final jawan = store.allProducts.firstWhere((p) => p.id == '3'); // ₹35 GST-exempt
+      final vegBiriyani = store.allProducts.firstWhere((p) => p.id == '31'); // ₹160 + 5% GST = ₹168
+
+      // 1. Mixed BAR+REST order: ₹35 liquor + ₹160 food + ₹8 GST = ₹203
+      expect(store.addToCart(jawan), isTrue);
+      expect(store.addToCart(vegBiriyani), isTrue);
+      final mixed = await store.processCheckout(paymentMethod: 'UPI');
+      expect(mixed, isNotNull);
+      expect(mixed!.total, 203.0);
+
+      final split = store.computeSectionBreakdown(mixed);
+      expect(split.barTotal, 35.0);
+      expect(split.barTax, 0.0);
+      expect(split.kitchenTotal, 168.0);
+      expect(split.kitchenTax, 8.0);
+
+      // Verify DailySettlement keeps exact IMFL ₹35.00 & Food ₹168.00 (no decimal GST leak onto liquor)
+      final ds1 = store.dailySettlement;
+      expect(ds1.imflSales, 35.0);
+      expect(ds1.foodSales, 168.0);
+      expect(ds1.gpayReceived, 203.0);
+      expect(ds1.netCashCollected, 0.0);
+
+      // 2. Verify Room Charge subtraction in DailySettlementSheet model + section filter
+      final sheetWithRoom = DailySettlementSheet(
+        date: DateTime(2026, 12, 12),
+        openingBalance: 0.0,
+        imflSales: 35.0,
+        foodSales: 26.0,
+        sodaSoftDrinksSales: 0.0,
+        nutsSales: 0.0,
+        advanceRoomRent: 0.0,
+        cardReceived: 0.0,
+        gpayReceived: 0.0,
+        pinLabReceived: 0.0,
+        complimentaryNC: 0.0,
+        roomChargeReceived: 61.0,
+        expenses: const [],
+      );
+      expect(sheetWithRoom.totalRevenue, 61.0);
+      expect(sheetWithRoom.totalNonCash, 61.0);
+      expect(sheetWithRoom.netCashCollected, 0.0);
+      expect(sheetWithRoom.closingBalance, 0.0);
+
+      // 3. Delete mixed bill -> records tombstone and clears dailySettlement
+      await store.deleteBill(mixed.id);
+      expect(store.dailySettlement.totalRevenue, 0.0);
+      expect(
+        store.offlineSync.loadStringList('deleted_order_ids')?.contains(mixed.id),
+        isTrue,
+      );
+    });
+
+    test('Bar Only and Restaurant Only settlementFor and computeLiveShiftTotals never leak cross-section items on mixed bills', () async {
+      final store = POSStore();
+      await store.initialize();
+      await store.loginWithPosCredentials('admin@varkalapark.in', 'posadmin123');
+
+      final shift = await store.openShift(2000.0, notes: 'QA Scoped Shift');
+      final jawan = store.allProducts.firstWhere((p) => p.id == '3'); // ₹35 GST-exempt
+      final vegBiriyani = store.allProducts.firstWhere((p) => p.id == '31'); // ₹160 + 5% GST = ₹168
+
+      // Order 1: Bar Only ₹35 Cash
+      expect(store.addToCart(jawan), isTrue);
+      final barOrder = await store.processCheckout(paymentMethod: 'Cash');
+      expect(barOrder, isNotNull);
+      expect(barOrder!.total, 35.0);
+
+      // Order 2: Mixed BAR+REST in Restaurant (₹35 liquor + ₹160 food + ₹8 GST = ₹203 UPI)
+      store.setActiveVenue('restaurant_1');
+      // Use direct pricing parity check or add Jawan (+₹20 = ₹55 in Restaurant 1 -> wait switch back to local_bar price override 35)
+      store.setActiveVenue('local_bar');
+      expect(store.addToCart(jawan), isTrue);
+      expect(store.addToCart(vegBiriyani), isTrue);
+      final mixedOrder = await store.processCheckout(paymentMethod: 'UPI');
+      expect(mixedOrder, isNotNull);
+      expect(mixedOrder!.total, 203.0);
+
+      // Combined = ₹238
+      final combined = store.settlementFor(sectionFilter: 'all');
+      expect(combined.imflSales, 70.0);
+      expect(combined.foodSales, 168.0);
+      expect(combined.totalRevenue, 238.0);
+      expect(combined.gpayReceived, 203.0);
+      expect(combined.netCashCollected, 35.0);
+
+      // Bar Only = ₹70 IMFL, ₹0 Food, ₹35 Cash, ₹35 UPI (zero Veg Biriyani ₹168 leak)
+      final barOnly = store.settlementFor(sectionFilter: 'bar');
+      expect(barOnly.imflSales, 70.0);
+      expect(barOnly.foodSales, 0.0);
+      expect(barOnly.sodaSoftDrinksSales, 0.0);
+      expect(barOnly.nutsSales, 0.0);
+      expect(barOnly.totalRevenue, 70.0);
+      expect(barOnly.gpayReceived, 35.0);
+      expect(barOnly.netCashCollected, 35.0);
+
+      // Restaurant Only = ₹0 IMFL, ₹168 Food, ₹168 UPI, ₹0 Cash
+      final restOnly = store.settlementFor(sectionFilter: 'restaurant');
+      expect(restOnly.imflSales, 0.0);
+      expect(restOnly.foodSales, 168.0);
+      expect(restOnly.totalRevenue, 168.0);
+      expect(restOnly.gpayReceived, 168.0);
+      expect(restOnly.netCashCollected, 0.0);
+
+      // Scoped Shift Cash Drawer totals match exactly
+      final shiftAll = store.computeLiveShiftTotals(shift, sectionFilter: 'all');
+      expect(shiftAll.cash, 35.0);
+      expect(shiftAll.upi, 203.0);
+
+      final shiftBar = store.computeLiveShiftTotals(shift, sectionFilter: 'bar');
+      expect(shiftBar.cash, 35.0);
+      expect(shiftBar.upi, 35.0);
+
+      final shiftRest = store.computeLiveShiftTotals(shift, sectionFilter: 'restaurant');
+      expect(shiftRest.cash, 0.0);
+      expect(shiftRest.upi, 168.0);
+    });
+
+    testWidgets('ReportsScreen syncs Bar Only filter from Sales Summary into Daily Cash Closing', (tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+
+      final store = POSStore();
+      addTearDown(store.dispose);
+      await tester.runAsync(() async {
+        await store.initialize();
+        await store.loginWithPosCredentials('admin@varkalapark.in', 'posadmin123');
+        for (final existing in List<BillOrder>.from(store.orders)) {
+          await store.deleteBill(existing.id);
+        }
+        final jawan = store.allProducts.firstWhere((p) => p.id == '3');
+        final vegBiriyani = store.allProducts.firstWhere((p) => p.id == '31');
+        store.addToCart(jawan);
+        await store.processCheckout(paymentMethod: 'Cash');
+        store.addToCart(jawan);
+        store.addToCart(vegBiriyani);
+        await store.processCheckout(paymentMethod: 'UPI');
+      });
+
+      await tester.pumpWidget(
+        ChangeNotifierProvider<POSStore>.value(
+          value: store,
+          child: const MaterialApp(
+            home: Scaffold(body: ReportsScreen()),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      expect(find.textContaining('₹238.00'), findsWidgets);
+
+      // Tap Bar Only in Sales Summary -> Sales Summary updates to ₹70.00 and excludes Veg Biriyani
+      await tester.tap(find.text('Bar Only').first);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.textContaining('₹70.00'), findsWidgets);
+      expect(find.textContaining('₹238.00'), findsNothing);
+      expect(find.text('Veg Biriyani'), findsNothing);
+
+      // Switch to Daily Cash Closing -> Bar Only stays selected and shows ₹70.00 (never ₹238.00 / Food ₹168.00)
+      await tester.tap(find.text('Daily Cash Closing'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byType(SettlementScreen), findsOneWidget);
+      expect(find.textContaining('₹70.00'), findsWidgets);
+      expect(find.textContaining('₹168.00'), findsNothing);
+    });
+
+    test('Group headcount distributes evenly across multi-room bookings and ApiService.rtdbUri skips local fbt_ tokens', () {
+      List<int> splitHeadcount(int total, int rooms) {
+        final base = total ~/ rooms;
+        final rem = total % rooms;
+        return List.generate(rooms, (i) => base + (i < rem ? 1 : 0));
+      }
+
+      expect(splitHeadcount(4, 2), [2, 2]);
+      expect(splitHeadcount(5, 2), [3, 2]);
+      expect(splitHeadcount(1, 2), [1, 0]);
+      expect(splitHeadcount(7, 3), [3, 2, 2]);
+      expect(splitHeadcount(4, 2).reduce((a, b) => a + b), 4);
+
+      ApiService.setAuthToken('fbt_123456');
+      expect(
+        ApiService.rtdbUri('https://example.firebasedatabase.app/reservations.json')
+            .queryParameters
+            .containsKey('auth'),
+        isFalse,
+      );
+
+      ApiService.setAuthToken('eyJhbGciOiJSUzI1NiJ9.real.token');
+      expect(
+        ApiService.rtdbUri('https://example.firebasedatabase.app/settings.json?shallow=true')
+            .queryParameters['auth'],
+        'eyJhbGciOiJSUzI1NiJ9.real.token',
+      );
+      expect(
+        ApiService.rtdbUri('https://example.firebasedatabase.app/settings.json?shallow=true')
+            .queryParameters['shallow'],
+        'true',
+      );
+      ApiService.setAuthToken(null);
+    });
+
+    test('Juice Menu items exist with exact prices, categories, and veg flags', () async {
+      final store = POSStore();
+      await store.initialize();
+
+      expect(store.restaurantCategories.contains('Juice Menu'), isTrue);
+
+      final lime = store.allProducts.firstWhere((p) => p.id == '77');
+      final pineapple = store.allProducts.firstWhere((p) => p.id == '78');
+      final watermelon = store.allProducts.firstWhere((p) => p.id == '79');
+
+      expect(lime.name, 'Lime Juice');
+      expect(lime.price, 50.0);
+      expect(lime.category, 'Juice Menu');
+      expect(lime.section, 'restaurant');
+      expect(lime.type, 'kitchen');
+      expect(lime.isVeg, isTrue);
+
+      expect(pineapple.name, 'Pineapple Juice');
+      expect(pineapple.price, 70.0);
+      expect(pineapple.category, 'Juice Menu');
+      expect(pineapple.isVeg, isTrue);
+
+      expect(watermelon.name, 'Watermelon Juice');
+      expect(watermelon.price, 70.0);
+      expect(watermelon.category, 'Juice Menu');
+      expect(watermelon.isVeg, isTrue);
+    });
+
+    test('Waiter qty 1->0 voids bill cleanly, KDS SERVED->Recall restores ticket, and POS session persists until logout', () async {
+      final store = POSStore();
+      await store.initialize();
+      await store.loginWithPosCredentials('waiter@varkalapark.in', 'waiter123');
+      expect(store.currentUser, isNotNull);
+      expect(store.currentUser!.role, UserRole.waiter);
+
+      // Session persists across re-initialize (simulating reload) until explicit logout
+      final reloadedStore = POSStore();
+      await reloadedStore.initialize();
+      expect(reloadedStore.currentUser?.email, 'waiter@varkalapark.in');
+      await reloadedStore.logout();
+
+      final postLogoutStore = POSStore();
+      await postLogoutStore.initialize();
+      expect(postLogoutStore.currentUser, isNull);
+
+      // Log back in as Waiter, place single-item open order on BAR-1, decrease qty 1 -> 0
+      await postLogoutStore.loginWithPosCredentials('waiter@varkalapark.in', 'waiter123');
+      final lime = postLogoutStore.allProducts.firstWhere((p) => p.id == '77');
+      final initialLimeStock = lime.stockLeft;
+      expect(postLogoutStore.addToCart(lime), isTrue);
+      final openOrder = await postLogoutStore.processCheckout(paymentMethod: 'Open Tab', keepOpen: true);
+      expect(openOrder, isNotNull);
+      expect(postLogoutStore.allProducts.firstWhere((p) => p.id == '77').stockLeft, initialLimeStock - 1);
+
+      final voided = await postLogoutStore.editOpenBillItemQuantity(
+        orderId: openOrder!.id,
+        itemIndex: 0,
+        newQuantity: 0,
+        reason: 'Guest cancelled lime juice',
+      );
+      expect(voided, isTrue);
+      expect(postLogoutStore.openOrders.any((o) => o.id == openOrder.id), isFalse);
+      expect(postLogoutStore.allProducts.firstWhere((p) => p.id == '77').stockLeft, initialLimeStock);
+
+      // Bump a fresh KOT to SERVED and verify Recall restores it back to READY
+      postLogoutStore.selectTableOrder('BAR-2');
+      expect(postLogoutStore.addToCart(lime), isTrue);
+      final bumpOrder = await postLogoutStore.processCheckout(paymentMethod: 'Open Tab', keepOpen: true);
+      expect(bumpOrder, isNotNull);
+      final kot = postLogoutStore.kots.firstWhere((k) => k.orderId == bumpOrder!.id);
+      expect(await postLogoutStore.advanceKOTStatus(kot.id), isTrue); // PENDING -> PREPARING
+      expect(await postLogoutStore.advanceKOTStatus(kot.id), isTrue); // PREPARING -> READY
+      expect(await postLogoutStore.advanceKOTStatus(kot.id), isTrue); // READY -> SERVED
+      expect(postLogoutStore.kots.firstWhere((k) => k.id == kot.id).status, KOTStatus.served);
+
+      final recalled = await postLogoutStore.recallLastServedKOT(destination: 'kitchen');
+      expect(recalled, isTrue);
+      expect(postLogoutStore.kots.firstWhere((k) => k.id == kot.id).status, KOTStatus.ready);
+      await postLogoutStore.logout();
+    });
+
+    test('PMS to POS switcher respects Admin-controlled allowManagerPosAccess and role scope', () async {
+      const def = pms_models.PropertySettings();
+      expect(def.allowManagerPosAccess, isFalse);
+      final enabled = def.copyWithMap({'allowManagerPosAccess': true});
+      expect(enabled.allowManagerPosAccess, isTrue);
+      expect(pms_models.PropertySettings.fromJson(enabled.toJson()).allowManagerPosAccess, isTrue);
+
+      final auth = pms_auth.AuthService();
+      auth.updateManagerPermissions(allowPosAccess: false);
+      expect(pms_auth.AuthService.getAllowedRoutesForRole(pms_auth.UserRole.managerAdmin).contains(13), isTrue);
+      expect(pms_auth.AuthService.getAllowedRoutesForRole(pms_auth.UserRole.superAdmin).contains(13), isTrue);
+      expect(pms_auth.AuthService.getAllowedRoutesForRole(pms_auth.UserRole.frontDesk).contains(13), isFalse);
+      expect(pms_auth.AuthService.getAllowedRoutesForRole(pms_auth.UserRole.manager).contains(13), isFalse);
+
+      auth.updateManagerPermissions(allowPosAccess: true);
+      expect(pms_auth.AuthService.getAllowedRoutesForRole(pms_auth.UserRole.manager).contains(13), isTrue);
+      auth.updateManagerPermissions(allowPosAccess: false);
+
+      final store = POSStore();
+      await store.initialize();
+      await store.enterPosFromPms(
+        name: 'Admin 1 (Owner)',
+        email: 'admin1@varkalapark.com',
+        isManager: false,
+      );
+      expect(store.currentUser?.id, 'pms_pos_admin');
+      expect(store.currentUser?.role, UserRole.admin);
+
+      store.clearSessionSilent();
+      expect(store.currentUser, isNull);
+
+      await store.enterPosFromPms(
+        name: 'Resort Manager',
+        email: 'manager@varkalapark.com',
+        isManager: true,
+      );
+      expect(store.currentUser?.id, 'pms_pos_manager');
+      expect(store.currentUser?.role, UserRole.manager);
+      await store.logout();
+    });
+
+    test('Cancelling KOT and parent bill never double-restores stock; Edit Items keeps excludeLiquor math & removes coupon on liquor-only; Table capacity blocks oversize', () async {
+      final store = POSStore();
+      await store.initialize();
+      await store.loginWithPosCredentials('admin@varkalapark.in', 'posadmin123');
+
+      final jawan = store.allProducts.firstWhere((p) => p.id == '3'); // Jawan 30ml, initial 4500 ml
+      final biriyani = store.allProducts.firstWhere((p) => p.id == '29'); // Chicken Biriyani ₹200
+      final startJawanStock = jawan.stockLeft;
+
+      // 1. No double stock restoration when cancelling 750ml KOT then parent bill (settled bill + open bill)
+      store.selectTableOrder('BAR-1');
+      expect(store.addToCart(jawan, selectedOption: 'Large 60ml', priceOverride: 70), isTrue);
+      expect(store.addToCart(jawan, selectedOption: 'Full Bottle 750ml', priceOverride: 800), isTrue);
+      final settled = await store.processCheckout(paymentMethod: 'UPI');
+      expect(settled, isNotNull);
+      expect(store.allProducts.firstWhere((p) => p.id == '3').stockLeft, startJawanStock - 810);
+
+      final settledKot = store.kots.firstWhere((k) => k.orderId == settled!.id);
+      expect(await store.cancelKOTOrder(settledKot.id), isTrue);
+      expect(store.allProducts.firstWhere((p) => p.id == '3').stockLeft, startJawanStock);
+
+      // Now cancel parent bill -> stock MUST remain at startJawanStock (NOT startJawanStock + 810)
+      expect(await store.cancelBill(settled!.id, reason: 'QA cancel settled'), isNotNull);
+      expect(store.allProducts.firstWhere((p) => p.id == '3').stockLeft, startJawanStock);
+
+      // 2. Edit Items with excludeLiquor coupon (QATEST50: 50% off food up to ₹50)
+      store.addCoupon(
+        'QATEST50',
+        'percent',
+        50,
+        0,
+        maxDiscountCap: 50,
+        excludeLiquor: true,
+      );
+      final qaCouponId = store.coupons.firstWhere((c) => c.code == 'QATEST50').id;
+      store.selectTableOrder('Table D1');
+      expect(store.addToCart(biriyani), isTrue); // ₹200 Food
+      expect(store.applyCouponCode('QATEST50'), isNull);
+      final openMixed = await store.processCheckout(paymentMethod: 'Open Tab', keepOpen: true);
+      expect(openMixed, isNotNull);
+      expect(openMixed!.cgst, 3.75);
+      expect(openMixed.sgst, 3.75);
+      expect(openMixed.total, 158.0); // 200 - 50 + 7.50 = 157.50 -> 158.0
+
+      // Add 2x Jawan Rum (₹70 liquor) onto openMixed
+      expect(store.addToCart(jawan), isTrue);
+      expect(store.addToCart(jawan), isTrue);
+      final afterAddLiquor = await store.processCheckout(paymentMethod: 'Open Tab', keepOpen: true);
+      expect(afterAddLiquor, isNotNull);
+
+      // Increment Jawan qty 2 -> 3 in Edit Items -> Food GST MUST remain 3.75 + 3.75 (never prorate ₹50 onto liquor!)
+      final rumIdx = afterAddLiquor!.items.indexWhere((i) => i['productId'] == '3');
+      expect(rumIdx, isNonNegative);
+      expect(
+        await store.editOpenBillItemQuantity(
+          orderId: afterAddLiquor.id,
+          itemIndex: rumIdx,
+          newQuantity: 3,
+          reason: 'Add 1 peg',
+        ),
+        isTrue,
+      );
+      final afterRumEdit = store.openOrders.firstWhere((o) => o.id == afterAddLiquor.id);
+      expect(afterRumEdit.discount, 50.0);
+      expect(afterRumEdit.cgst, 3.75);
+      expect(afterRumEdit.sgst, 3.75);
+      expect(afterRumEdit.total, 323.0); // Restaurant 1 (+₹20 Alc): 150 Food + 7.50 GST + 165 Rum (3x55) = 322.50 -> 323.0
+
+      // Remove Chicken Biriyani leaving ONLY 3x Jawan (₹165) -> QATEST50 must clear cleanly (total ₹165, discount ₹0)
+      final foodIdx = afterRumEdit.items.indexWhere((i) => i['productId'] == '29');
+      expect(
+        await store.editOpenBillItemQuantity(
+          orderId: afterRumEdit.id,
+          itemIndex: foodIdx,
+          newQuantity: 0,
+          reason: 'Remove food',
+        ),
+        isTrue,
+      );
+      final liquorOnly = store.openOrders.firstWhere((o) => o.id == afterRumEdit.id);
+      expect(liquorOnly.discount, 0.0);
+      expect(liquorOnly.couponCode, '');
+      expect(liquorOnly.cgst, 0.0);
+      expect(liquorOnly.total, 165.0);
+
+      // 3. Table booking capacity enforcement (BAR-1 holds max 2 seats)
+      final oversizeErr = await store.addReservation(TableReservation(
+        id: 'res_over',
+        guestName: 'QA Over',
+        phone: '9999999999',
+        partySize: 4,
+        tableNumber: 'BAR-1',
+        reservationDate: '2026-12-20',
+        timeSlot: '08:00 PM',
+        status: 'Confirmed',
+      ));
+      expect(oversizeErr, isNotNull);
+      expect(oversizeErr, contains('maximum of 2 seats'));
+
+      // Clean up test bill & coupon
+      await store.cancelBill(liquorOnly.id, reason: 'Cleanup');
+      await store.deleteCoupon(qaCouponId);
+      await store.logout();
+    });
+  });
+}

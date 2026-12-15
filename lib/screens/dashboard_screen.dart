@@ -157,7 +157,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   // Arrivals table filtering and sorting
-  String _arrivalsDateFilter = 'TODAY'; // ALL, TODAY, UPCOMING, IN_HOUSE
+  String _arrivalsDateFilter = 'ALL'; // ALL, TODAY, UPCOMING, IN_HOUSE
   String _arrivalsSortColumn = 'checkInDate'; // checkInDate, guestName, roomNumber, totalAmount
   bool _arrivalsSortAscending = true;
   String _arrivalsSearchQuery = '';
@@ -897,7 +897,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       final card1 = _stitchKpiCard(
                         label: 'Occupancy Rate',
                         value: '$occupancyPct%',
-                        badge: occupancyPct > 0 ? '▲ $occupancyPct%' : '0%',
                         subtitle: '$filled of $totalRooms rooms filled',
                         icon: Icons.bed,
                         iconBg: AppTheme.primaryFixed.withValues(alpha: 0.6),
@@ -916,7 +915,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
                       final card2 = _stitchKpiCard(
                         label: "Today's Check-ins",
-                        value: '$arrivals Guests',
+                        value: '$arrivals ${arrivals == 1 ? 'Guest' : 'Guests'}',
                         subtitle: '$checkedInToday checked in · $pendingArrivalsToday pending',
                         icon: Icons.login,
                         iconBg: AppTheme.secondaryContainer.withValues(alpha: 0.55),
@@ -936,7 +935,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
                       final card3 = _stitchKpiCard(
                         label: "Today's Check-outs",
-                        value: '$departuresToday Guests',
+                        value: '$departuresToday ${departuresToday == 1 ? 'Guest' : 'Guests'}',
                         subtitle: '$checkedOutToday departed · $pendingDeparturesToday due out ($inHouseGuests in-house)',
                         icon: Icons.logout,
                         iconBg: AppTheme.surfaceContainer,

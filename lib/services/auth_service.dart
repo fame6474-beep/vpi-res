@@ -248,11 +248,33 @@ class AuthService extends ChangeNotifier {
       }
     } catch (_) {}
 
-    // Enforce explicit login on cold startup (clear cached auto-login session).
+    // Restore cached authenticated session across browser reloads if within 12h
     try {
+      final cachedSession = _offline.readCache('auth_session');
+      if (cachedSession is Map && cachedSession['loginId'] != null) {
+        final savedAtStr = cachedSession['savedAt']?.toString() ?? '';
+        final savedAt = DateTime.tryParse(savedAtStr);
+        final withinWindow = savedAt == null ||
+            DateTime.now().difference(savedAt).inHours < 12;
+        if (withinWindow) {
+          final restored = _mapStaffJsonToProfile(
+            Map<String, dynamic>.from(cachedSession),
+          );
+          if (!_emergencyLockdown || restored.role == UserRole.superAdmin) {
+            final tok = cachedSession['token']?.toString();
+            ApiService.setAuthToken(
+              (tok != null && tok.isNotEmpty) ? tok : null,
+            );
+            _currentUser = restored;
+            _isAuthenticated = true;
+            notifyListeners();
+            return true;
+          }
+        }
+      }
       await _offline.saveCache('auth_session', null);
     } catch (_) {}
-    ApiService.authToken = null;
+    ApiService.setAuthToken(null);
     _isAuthenticated = false;
     _currentUser = presetUsers[UserRole.frontDesk]!;
     notifyListeners();
@@ -282,6 +304,7 @@ class AuthService extends ChangeNotifier {
         'shift': _currentUser.shift,
         'status': _currentUser.status,
         'token': ApiService.authToken,
+        'savedAt': DateTime.now().toIso8601String(),
       };
       await _offline.saveCache('auth_session', sessionData);
     } catch (_) {}
@@ -322,6 +345,7 @@ class AuthService extends ChangeNotifier {
   bool _managerHousekeepingApproved = true;
   bool _managerGuestDirectoryApproved = true;
   bool _managerFrontDeskApproved = true;
+  bool _managerPosAccessApproved = false;
 
   // Global Hotel PMS module switches (Admin ON/OFF)
   bool _moduleCalendarEnabled = true;
@@ -341,6 +365,12 @@ class AuthService extends ChangeNotifier {
   bool get managerHousekeepingApproved => _managerHousekeepingApproved;
   bool get managerGuestDirectoryApproved => _managerGuestDirectoryApproved;
   bool get managerFrontDeskApproved => _managerFrontDeskApproved;
+  bool get managerPosAccessApproved => _managerPosAccessApproved;
+  bool get canSwitchToPos =>
+      _isAuthenticated &&
+      (_currentUser.role == UserRole.superAdmin ||
+          _currentUser.role == UserRole.managerAdmin ||
+          (_currentUser.role == UserRole.manager && _managerPosAccessApproved));
 
   void setManagerDashboardApproved(bool value) {
     if (_managerDashboardApproved != value) {
@@ -359,6 +389,7 @@ class AuthService extends ChangeNotifier {
     bool? allowHousekeeping,
     bool? allowGuestDirectory,
     bool? allowFrontDesk,
+    bool? allowPosAccess,
   }) {
     bool changed = false;
     if (allowDashboard != null && _managerDashboardApproved != allowDashboard) {
@@ -395,6 +426,10 @@ class AuthService extends ChangeNotifier {
     }
     if (allowFrontDesk != null && _managerFrontDeskApproved != allowFrontDesk) {
       _managerFrontDeskApproved = allowFrontDesk;
+      changed = true;
+    }
+    if (allowPosAccess != null && _managerPosAccessApproved != allowPosAccess) {
+      _managerPosAccessApproved = allowPosAccess;
       changed = true;
     }
     if (changed) notifyListeners();
@@ -496,10 +531,10 @@ class AuthService extends ChangeNotifier {
     List<int> base;
     switch (role) {
       case UserRole.superAdmin:
-        base = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12];
+        base = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13];
         break;
       case UserRole.managerAdmin:
-        base = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11];
+        base = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 13];
         break;
       case UserRole.manager:
         final routes = <int>[1]; // Calendar is always preferred first for manager
@@ -511,6 +546,7 @@ class AuthService extends ChangeNotifier {
         if (_instance._managerOtaSyncApproved) routes.add(6);
         if (_instance._managerStaffManagementApproved) routes.add(8);
         if (_instance._managerSettingsEditApproved) routes.add(11);
+        if (_instance._managerPosAccessApproved) routes.add(13);
         base = routes;
         break;
       case UserRole.frontDesk:
@@ -777,7 +813,7 @@ class AuthService extends ChangeNotifier {
     final res = await _api.login(cleanId, password);
     if (res['success'] == true && res['user'] is Map<String, dynamic>) {
       if (res['token'] != null && res['token'].toString().isNotEmpty) {
-        ApiService.authToken = res['token'].toString();
+        ApiService.setAuthToken(res['token'].toString());
       }
       final profile = _mapStaffJsonToProfile(res['user'] as Map<String, dynamic>);
       _currentUser = profile;
@@ -981,7 +1017,7 @@ class AuthService extends ChangeNotifier {
       );
     }
     _isAuthenticated = false;
-    ApiService.authToken = null;
+    ApiService.setAuthToken(null);
     _currentUser = presetUsers[UserRole.frontDesk]!;
     await _offline.saveCache('auth_session', null);
     notifyListeners();

@@ -59,6 +59,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _allowManagerHousekeeping = true;
   bool _allowManagerGuestDirectory = true;
   bool _allowManagerFrontDesk = true;
+  bool _allowManagerPosAccess = false;
 
   @override
   void initState() {
@@ -98,6 +99,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _allowManagerHousekeeping = p.allowManagerHousekeeping;
     _allowManagerGuestDirectory = p.allowManagerGuestDirectory;
     _allowManagerFrontDesk = p.allowManagerFrontDesk;
+    _allowManagerPosAccess = p.allowManagerPosAccess;
   }
 
   void _onConfigUpdated() {
@@ -134,6 +136,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _allowManagerHousekeeping = p.allowManagerHousekeeping;
     _allowManagerGuestDirectory = p.allowManagerGuestDirectory;
     _allowManagerFrontDesk = p.allowManagerFrontDesk;
+    _allowManagerPosAccess = p.allowManagerPosAccess;
     if (mounted) setState(() => _loading = false);
   }
 
@@ -197,6 +200,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       'allowManagerHousekeeping': _allowManagerHousekeeping,
       'allowManagerGuestDirectory': _allowManagerGuestDirectory,
       'allowManagerFrontDesk': _allowManagerFrontDesk,
+      'allowManagerPosAccess': _allowManagerPosAccess,
     });
     _auth.updateManagerPermissions(
       allowDashboard: _allowManagerDashboard,
@@ -208,6 +212,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       allowHousekeeping: _allowManagerHousekeeping,
       allowGuestDirectory: _allowManagerGuestDirectory,
       allowFrontDesk: _allowManagerFrontDesk,
+      allowPosAccess: _allowManagerPosAccess,
     );
     if (!mounted) return;
     if (res['success'] == true) {
@@ -1457,8 +1462,43 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           title: 'Front Desk Operations Access',
                           subtitle: 'Check-in arrivals, issue keys, and process guest check-outs.',
                           value: _allowManagerFrontDesk,
-                          onChanged: _auth.currentUser.role == UserRole.managerAdmin
+                          onChanged: (_auth.currentUser.role == UserRole.managerAdmin ||
+                                  _auth.currentUser.role == UserRole.superAdmin)
                               ? (v) => setState(() => _allowManagerFrontDesk = v)
+                              : null,
+                        ),
+                        _managerSwitch(
+                          title: 'Bar & Restaurant POS Portal Switch',
+                          subtitle: 'Allow Resort Manager to switch into Bar & Restaurant POS without signing out (Admin-controlled).',
+                          value: _allowManagerPosAccess,
+                          onChanged: (_auth.currentUser.role == UserRole.managerAdmin ||
+                                  _auth.currentUser.role == UserRole.superAdmin)
+                              ? (v) async {
+                                  setState(() => _allowManagerPosAccess = v);
+                                  _auth.updateManagerPermissions(allowPosAccess: v);
+                                  await _config.updateSettings({'allowManagerPosAccess': v});
+                                  await AuditService().logEvent(
+                                    actor: '${_auth.currentUser.name} (${_auth.currentUser.roleCode})',
+                                    action: v ? 'MANAGER_POS_ACCESS_ENABLED' : 'MANAGER_POS_ACCESS_DISABLED',
+                                    entity: 'Manager Portal Permissions',
+                                    desc: v
+                                        ? 'Admin enabled Resort Manager switching to Bar & Restaurant POS.'
+                                        : 'Admin disabled Resort Manager switching to Bar & Restaurant POS.',
+                                    category: 'SECURITY',
+                                  );
+                                  if (!mounted || !context.mounted) return;
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        v
+                                            ? 'Resort Manager Bar & Restaurant POS switch is now ENABLED.'
+                                            : 'Resort Manager Bar & Restaurant POS switch is now DISABLED.',
+                                      ),
+                                      backgroundColor: v ? const Color(0xFF16A34A) : const Color(0xFFDC2626),
+                                      duration: const Duration(seconds: 3),
+                                    ),
+                                  );
+                                }
                               : null,
                         ),
                       ],
