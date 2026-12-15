@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import 'package:varkala_park/models/models.dart' as pms_models;
 import 'package:varkala_park/pos/models/models.dart';
 import 'package:varkala_park/pos/screens/pos_screen.dart';
+import 'package:varkala_park/pos/screens/public_menu_screen.dart';
 import 'package:varkala_park/pos/screens/reports_screen.dart';
 import 'package:varkala_park/pos/screens/settlement_screen.dart';
 import 'package:varkala_park/pos/services/pdf_export_service.dart';
@@ -813,6 +814,47 @@ void main() {
       expect(shareText, contains(resolved.address));
       expect(shareText, contains('Tel: ${resolved.phone}'));
       expect(shareText, contains('GSTIN: ${resolved.gstin}'));
+    });
+
+    testWidgets('QR PublicMenuScreen renders Menu & Rates only with zero booking or ordering options', (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+
+      final store = POSStore();
+      addTearDown(store.dispose);
+      await tester.runAsync(() async {
+        await store.initialize();
+      });
+
+      await tester.pumpWidget(
+        ChangeNotifierProvider<POSStore>.value(
+          value: store,
+          child: const MaterialApp(
+            home: PublicMenuScreen(tableName: 'BAR-1'),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      expect(find.text('BAR-1 • Menu & Rates Only'), findsOneWidget);
+      expect(find.text('RATES ONLY'), findsOneWidget);
+      expect(find.textContaining('Lemount Black Rum'), findsWidgets);
+
+      await tester.enterText(find.byType(TextField), 'Jawan');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      expect(find.textContaining('Jawan Deluxe XXX Rum'), findsWidgets);
+      expect(find.text('30ml ₹35'), findsOneWidget);
+      expect(find.text('60ml ₹70'), findsOneWidget);
+
+      // No booking or ordering actions present on QR menu
+      expect(find.text('Start Order'), findsNothing);
+      expect(find.text('Book Table'), findsNothing);
+      expect(find.text('Book Room'), findsNothing);
+      expect(find.text('Add to Cart'), findsNothing);
     });
   });
 }

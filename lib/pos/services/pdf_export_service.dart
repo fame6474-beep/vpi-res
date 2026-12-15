@@ -779,9 +779,10 @@ class PdfExportService {
     }
   }
 
-  /// Generates and downloads printable Table QR Poster PDF.
+  /// Generates and downloads printable read-only Menu & Rates QR Poster PDF.
   static Future<void> downloadQRPosterPdf(
       List<String> tables, StoreProfile profile, String baseUrl) async {
+    final store = resolveStoreProfile(profile);
     final pdf = pw.Document();
     pdf.addPage(
       pw.MultiPage(
@@ -790,7 +791,7 @@ class PdfExportService {
           pw.Header(
             level: 0,
             child: pw.Text(
-              '${profile.hotelName} - Table QR Self-Order Posters',
+              '${store.hotelName} - Digital Menu & Rates QR Posters',
               style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold),
             ),
           ),
@@ -798,7 +799,10 @@ class PdfExportService {
             spacing: 16,
             runSpacing: 16,
             children: tables.map((t) {
-              final url = '$baseUrl/?table=${Uri.encodeComponent(t)}';
+              final isRoom = t.startsWith('Room ');
+              final url = isRoom
+                  ? '$baseUrl/?menu=1&room=${Uri.encodeComponent(t.replaceFirst('Room ', ''))}'
+                  : '$baseUrl/?menu=1&table=${Uri.encodeComponent(t)}';
               return pw.Container(
                 width: 150,
                 padding: const pw.EdgeInsets.all(10),
@@ -819,7 +823,7 @@ class PdfExportService {
                       height: 100,
                     ),
                     pw.SizedBox(height: 6),
-                    pw.Text('Scan to Order Menu',
+                    pw.Text('Scan to View Menu & Rates',
                         style: const pw.TextStyle(fontSize: 8)),
                   ],
                 ),
@@ -831,10 +835,10 @@ class PdfExportService {
     );
     final bytes = await pdf.save();
     if (kIsWeb) {
-      dl.downloadBytes(bytes, 'Hotel_Varkala_Park_Table_QR_Posters.pdf');
+      dl.downloadBytes(bytes, 'Hotel_Varkala_Park_Menu_QR_Posters.pdf');
     } else {
       await Printing.sharePdf(
-          bytes: bytes, filename: 'Hotel_Varkala_Park_Table_QR_Posters.pdf');
+          bytes: bytes, filename: 'Hotel_Varkala_Park_Menu_QR_Posters.pdf');
     }
   }
 

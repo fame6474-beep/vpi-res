@@ -9,6 +9,7 @@ import '../models/models.dart';
 import '../services/download_helper.dart' as dl;
 import '../services/pdf_export_service.dart';
 import '../state/pos_store.dart';
+import 'public_menu_screen.dart';
 
 class CrmTablesScreen extends StatelessWidget {
   const CrmTablesScreen({super.key});
@@ -120,7 +121,7 @@ class _TableQrTabState extends State<_TableQrTab> {
 
     final qrOrigin = (kIsWeb && Uri.base.scheme.startsWith('http'))
         ? Uri.base.origin
-        : 'https://varkalapark-pos.web.app';
+        : 'https://hotel-varkala-park-pms.web.app';
     return Padding(
       padding: const EdgeInsets.all(24),
       child: Column(
@@ -142,7 +143,7 @@ class _TableQrTabState extends State<_TableQrTab> {
                         color: Color(0xFF111827),
                       )),
                   Text(
-                      'Print QR posters for Bar/Dining Tables & Hotel Rooms or tap to start an order',
+                      'Print QR posters for Bar/Dining Tables & Hotel Rooms (Menu & Rates Only)',
                       style: TextStyle(color: Color(0xFF374151), fontSize: 15)),
                 ],
               ),
@@ -196,8 +197,8 @@ class _TableQrTabState extends State<_TableQrTab> {
                 final isBar = !isRoom && store.barTables.contains(t);
                 final accent = isRoom ? roomBlue : (isBar ? barDarkGold : restRed);
                 final qrData = isRoom
-                    ? '$qrOrigin/?room=${Uri.encodeComponent(t.replaceFirst('Room ', ''))}'
-                    : '$qrOrigin/?table=${Uri.encodeComponent(t)}';
+                    ? '$qrOrigin/?menu=1&room=${Uri.encodeComponent(t.replaceFirst('Room ', ''))}'
+                    : '$qrOrigin/?menu=1&table=${Uri.encodeComponent(t)}';
 
                 return Container(
                   padding: const EdgeInsets.all(14),
@@ -263,23 +264,21 @@ class _TableQrTabState extends State<_TableQrTab> {
                             minimumSize: const Size(0, 42),
                           ),
                           onPressed: () {
-                            store.setActiveSection(
-                                isBar ? 'bar' : 'restaurant');
-                            store.setTable(t);
-                            final canBothSections =
-                                (store.currentUser?.role.canAccessBar ??
-                                        false) &&
-                                    (store.currentUser?.role
-                                            .canAccessRestaurant ??
-                                        false) &&
-                                    store.storeProfile.barBillingEnabled &&
-                                    store.storeProfile.kitchenBillingEnabled;
-                            store.setNavIndex(
-                                (!isBar && canBothSections) ? 1 : 0);
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => PublicMenuScreen(
+                                  tableName: isRoom ? null : t,
+                                  roomNumber: isRoom
+                                      ? t.replaceFirst('Room ', '')
+                                      : null,
+                                  onClose: () => Navigator.of(context).pop(),
+                                ),
+                              ),
+                            );
                           },
-                          child: const Text('Start Order',
+                          child: const Text('View Menu & Rates',
                               style: TextStyle(
-                                  fontSize: 14, fontWeight: FontWeight.w800)),
+                                  fontSize: 13.5, fontWeight: FontWeight.w800)),
                         ),
                       ),
                     ],

@@ -1347,15 +1347,16 @@ class POSStore extends ChangeNotifier {
     return false;
   }
 
-  double venueAlcoholSurchargeForProduct(Product p) {
-    if (isRestaurantVenueActive && isAlcoholPriceEligible(p)) {
+  double venueAlcoholSurchargeForProduct(Product p, {String? venueId}) {
+    final targetVenue = venueId ?? activeVenue;
+    if (storeProfile.isRestaurantVenue(targetVenue) && isAlcoholPriceEligible(p)) {
       return storeProfile.restaurantAlcoholSurcharge;
     }
     return 0.0;
   }
 
-  double venueBasePriceForProduct(Product p) =>
-      p.price + venueAlcoholSurchargeForProduct(p);
+  double venueBasePriceForProduct(Product p, {String? venueId}) =>
+      p.price + venueAlcoholSurchargeForProduct(p, venueId: venueId);
 
   BillOrder? get latestPaidOrder =>
       _orders.where((o) => o.isPaid).firstOrNull;
@@ -1728,8 +1729,8 @@ class POSStore extends ChangeNotifier {
     }
   }
 
-  double effectivePriceForProduct(Product product) {
-    final venueBase = venueBasePriceForProduct(product);
+  double effectivePriceForProduct(Product product, {String? venueId}) {
+    final venueBase = venueBasePriceForProduct(product, venueId: venueId);
     if (isHappyHourNow &&
         product.section == 'bar' &&
         product.type == 'bar' &&
@@ -1743,12 +1744,12 @@ class POSStore extends ChangeNotifier {
   }
 
   /// Resolves 30ml / 60ml / 90ml / 750ml price honoring custom modifiers, venue +₹20 surcharge, and Happy Hour.
-  double pourPrice(Product product, int ml) {
-    if (ml == 30) return effectivePriceForProduct(product);
+  double pourPrice(Product product, int ml, {String? venueId}) {
+    if (ml == 30) return effectivePriceForProduct(product, venueId: venueId);
     final key = ml == 60
         ? 'Large 60ml'
         : (ml == 90 ? '90ml Triple' : 'Full Bottle 750ml');
-    final surcharge = venueAlcoholSurchargeForProduct(product);
+    final surcharge = venueAlcoholSurchargeForProduct(product, venueId: venueId);
     final eligibleHappy = isHappyHourNow &&
         product.section == 'bar' &&
         product.type == 'bar' &&

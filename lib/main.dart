@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'pos/pos_app.dart';
+import 'pos/screens/public_menu_screen.dart';
 import 'pos/state/pos_store.dart';
 import 'theme/app_theme.dart';
 import 'services/api_service.dart';
@@ -971,6 +973,18 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    if (kIsWeb) {
+      final qp = Uri.base.queryParameters;
+      final isPublicQrMenu = qp['menu'] == '1' ||
+          qp.containsKey('table') ||
+          qp.containsKey('room');
+      if (isPublicQrMenu) {
+        return PublicMenuScreen(
+          tableName: qp['table'],
+          roomNumber: qp['room'],
+        );
+      }
+    }
     final posStore = context.watch<POSStore>();
     if (_auth.isAuthenticated || posStore.currentUser != null) {
       _idleLockTimer ??= Timer(_idleTimeout, _lockDueToInactivity);
