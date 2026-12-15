@@ -497,7 +497,6 @@ class PdfExportService {
               _receiptMeta('Bill No:', order.id),
               _receiptMeta('Table/Room:', order.tableNumber),
               _receiptMeta('Date:', dateStr),
-              _receiptMeta('Cashier:', order.cashierName),
               if (order.guestName.isNotEmpty)
                 _receiptMeta(
                   'Guest:',
@@ -982,7 +981,6 @@ class PdfExportService {
   <div class="meta"><span>Bill No:</span><span class="bold">${_escapeHtml(order.id)}</span></div>
   <div class="meta"><span>Table/Room:</span><span class="bold">${_escapeHtml(order.tableNumber)}</span></div>
   <div class="meta"><span>Date:</span><span>$dateStr</span></div>
-  <div class="meta"><span>Cashier:</span><span>${_escapeHtml(order.cashierName)}</span></div>
   ${order.guestName.isNotEmpty ? '<div class="meta"><span>Guest:</span><span>${_escapeHtml(order.guestName)}</span></div>' : ''}
   <div class="dashed"></div>
   <table>

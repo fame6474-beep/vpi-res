@@ -744,7 +744,6 @@ class ThermalReceiptPaper extends StatelessWidget {
             _metaRow('Bill No:', order.id, boldValue: true),
             _metaRow('Table/Room:', order.tableNumber, boldValue: true),
             _metaRow('Date:', dateStr),
-            _metaRow('Cashier:', order.cashierName),
             if (order.guestName.isNotEmpty)
               _metaRow(
                 'Guest:',
