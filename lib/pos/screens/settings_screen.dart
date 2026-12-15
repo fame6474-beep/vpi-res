@@ -878,65 +878,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
 
-          const SizedBox(height: 18),
-
-          // Cloud Sync Box
-          Card(
-            color: Colors.white,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-              side: const BorderSide(color: Color(0xFFCBD5E1), width: 1.5),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Icon(
-                        store.firebase.isConnected
-                            ? Icons.cloud_done
-                            : Icons.wifi,
-                        color:
-                            store.firebase.isConnected ? darkGreen : barDarkGold,
-                        size: 28,
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'Cloud Backup & Live Sync Status',
-                              style: TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.w800,
-                                color: Color(0xFF111827),
-                              ),
-                            ),
-                            Text(
-                              store.firebase.statusMessage,
-                              style: const TextStyle(
-                                  color: Color(0xFF374151), fontSize: 14),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  const Divider(height: 24),
-                  const Text(
-                    '• Every bill, kitchen order, and stock update saves automatically while online.\n'
-                    '• Connect your own Firebase keys in lib/firebase_options.dart for multi-counter cloud backup.',
-                    style: TextStyle(
-                        color: Color(0xFF374151), fontSize: 14, height: 1.5),
-                  ),
-                ],
-              ),
-            ),
-          ),
-
           const SizedBox(height: 20),
           const Text(
             'Recent Bills & Sync Log',
