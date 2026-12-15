@@ -9,9 +9,11 @@ import 'package:varkala_park/pos/models/models.dart';
 import 'package:varkala_park/pos/screens/pos_screen.dart';
 import 'package:varkala_park/pos/screens/reports_screen.dart';
 import 'package:varkala_park/pos/screens/settlement_screen.dart';
+import 'package:varkala_park/pos/services/pdf_export_service.dart';
 import 'package:varkala_park/pos/state/pos_store.dart';
 import 'package:varkala_park/services/api_service.dart';
 import 'package:varkala_park/services/auth_service.dart' as pms_auth;
+import 'package:varkala_park/services/config_service.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -717,6 +719,100 @@ void main() {
       await store.cancelBill(liquorOnly.id, reason: 'Cleanup');
       await store.deleteCoupon(qaCouponId);
       await store.logout();
+    });
+
+    test('POS active-room filter shows Booked & Checked-In until check-out time or confirmed check-out, and receipts sync Hotel GSTIN, Address & Tel', () async {
+      pms_models.Reservation makeRes({
+        required String id,
+        required String room,
+        required String status,
+        required String checkOutDate,
+      }) =>
+          pms_models.Reservation(
+            id: id,
+            reservationNumber: 'VP-$id',
+            guestName: 'Guest $id',
+            guestEmail: '',
+            adults: 2,
+            children: 0,
+            checkInDate: '2026-12-15',
+            checkOutDate: checkOutDate,
+            status: status,
+            totalAmount: 2100,
+            paymentStatus: 'PAID',
+            roomNumber: room,
+            roomTypeName: 'Deluxe AC Room',
+            channelName: 'Direct',
+            channelCode: 'DIRECT',
+          );
+
+      ApiService.configuredCheckOutTime = '11:00';
+      final beforeCheckoutCutoff = DateTime(2026, 12, 16, 10, 30);
+      final afterCheckoutCutoff = DateTime(2026, 12, 16, 11, 30);
+
+      final confirmedActive = makeRes(
+        id: '1',
+        room: '201',
+        status: 'CONFIRMED',
+        checkOutDate: '2026-12-16',
+      );
+      final checkedInActive = makeRes(
+        id: '2',
+        room: '202',
+        status: 'CHECKED_IN',
+        checkOutDate: '2026-12-16',
+      );
+      final checkedOutEarly = makeRes(
+        id: '3',
+        room: '203',
+        status: 'CHECKED_OUT',
+        checkOutDate: '2026-12-18',
+      );
+      final cancelledBooking = makeRes(
+        id: '4',
+        room: '204',
+        status: 'CANCELLED',
+        checkOutDate: '2026-12-18',
+      );
+
+      // Before checkout time (10:30 AM): both CONFIRMED & CHECKED_IN appear; CHECKED_OUT & CANCELLED are hidden
+      expect(ApiService.isReservationActiveForPosRoom(confirmedActive, now: beforeCheckoutCutoff), isTrue);
+      expect(ApiService.isReservationActiveForPosRoom(checkedInActive, now: beforeCheckoutCutoff), isTrue);
+      expect(ApiService.isReservationActiveForPosRoom(checkedOutEarly, now: beforeCheckoutCutoff), isFalse);
+      expect(ApiService.isReservationActiveForPosRoom(cancelledBooking, now: beforeCheckoutCutoff), isFalse);
+
+      // Once checkout time (11:00 AM) passes: both CONFIRMED & CHECKED_IN disappear
+      expect(ApiService.isReservationActiveForPosRoom(confirmedActive, now: afterCheckoutCutoff), isFalse);
+      expect(ApiService.isReservationActiveForPosRoom(checkedInActive, now: afterCheckoutCutoff), isFalse);
+
+      // Hotel GSTIN, Address & Contact Number resolve from hotel property billing settings
+      final resolved = PdfExportService.resolveStoreProfile(StoreProfile());
+      final hotelProp = ConfigService().property;
+      expect(resolved.address, hotelProp.address);
+      expect(resolved.phone, hotelProp.phone);
+      expect(resolved.gstin, hotelProp.gstNumber);
+
+      final shareText = PdfExportService.buildReceiptShareText(
+        BillOrder(
+          id: 'BAR-TST',
+          section: 'bar',
+          tableNumber: 'BAR-1',
+          items: const [{'name': 'Jawan Deluxe XXX Rum 30ml', 'price': 35.0, 'quantity': 1}],
+          subtotal: 35.0,
+          discount: 0.0,
+          cgst: 0.0,
+          sgst: 0.0,
+          serviceCharge: 0.0,
+          total: 35.0,
+          paymentMethod: 'UPI',
+          cashierName: 'Owner',
+          createdAt: DateTime(2026, 12, 15, 16, 0),
+        ),
+        profile: StoreProfile(),
+      );
+      expect(shareText, contains(resolved.address));
+      expect(shareText, contains('Tel: ${resolved.phone}'));
+      expect(shareText, contains('GSTIN: ${resolved.gstin}'));
     });
   });
 }

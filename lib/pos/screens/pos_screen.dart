@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../../models/models.dart' as hotel_models;
 import '../models/models.dart';
 import '../services/pdf_export_service.dart';
 import '../state/pos_store.dart';
@@ -1356,7 +1357,7 @@ class _ProductGridState extends State<ProductGrid> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Checked-In Hotel Rooms (${store.inHouseRooms.length} In-House • Tap to Auto-Fill Guest & Room)',
+                    'Active Booked & Checked-In Rooms (${store.inHouseRooms.length} Active • Tap to Auto-Fill Guest & Room)',
                     style: const TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w800,
@@ -2473,7 +2474,7 @@ class _CartSectionState extends State<CartSection> {
     if (method == 'Room Charge' && store.roomNumber.trim().isEmpty) {
       final picked = await _pickCheckedInRoomForBilling(context, store);
       if (picked == null) return;
-      store.setTable('Room $picked');
+      store.selectRoomOrder(picked);
     }
     final double tendered = method == 'Cash'
         ? (double.tryParse(_cashTenderedCtrl.text.trim()) ??
@@ -2867,7 +2868,7 @@ class _CartSectionState extends State<CartSection> {
     );
   }
 
-  Future<String?> _pickCheckedInRoomForBilling(
+  Future<hotel_models.Reservation?> _pickCheckedInRoomForBilling(
     BuildContext context,
     POSStore store,
   ) async {
@@ -2877,17 +2878,17 @@ class _CartSectionState extends State<CartSection> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
-            'No checked-in hotel rooms found right now. Check a guest in via Front Desk first.',
+            'No active booked or checked-in hotel rooms right now (checked-out / expired rooms are hidden).',
           ),
         ),
       );
       return null;
     }
 
-    return showDialog<String>(
+    return showDialog<hotel_models.Reservation>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Charge to Occupied Hotel Room'),
+        title: const Text('Charge to Booked / Active Room'),
         content: SizedBox(
           width: 420,
           height: 300,
@@ -2896,6 +2897,7 @@ class _CartSectionState extends State<CartSection> {
             separatorBuilder: (_, _) => const Divider(),
             itemBuilder: (_, i) {
               final r = rooms[i];
+              final isCheckedIn = r.status.trim().toUpperCase() == 'CHECKED_IN';
               return ListTile(
                 leading: CircleAvatar(
                   backgroundColor: const Color(0xFFDBEAFE),
@@ -2913,10 +2915,10 @@ class _CartSectionState extends State<CartSection> {
                   style: const TextStyle(fontWeight: FontWeight.bold),
                 ),
                 subtitle: Text(
-                  '${r.reservationNumber} • Check-out: ${r.checkOutDate}',
+                  '${r.reservationNumber} • ${isCheckedIn ? 'Checked-In' : 'Booked'} (${r.checkInDate} → ${r.checkOutDate})',
                   style: const TextStyle(fontSize: 12.5),
                 ),
-                onTap: () => Navigator.pop(ctx, r.roomNumber),
+                onTap: () => Navigator.pop(ctx, r),
               );
             },
           ),
@@ -3577,7 +3579,7 @@ class _CartSectionState extends State<CartSection> {
                               final picked = await _pickCheckedInRoomForBilling(context, store);
                               if (!mounted) return;
                               if (picked != null) {
-                                store.setTable('Room $picked');
+                                store.selectRoomOrder(picked);
                               }
                             }
                           } else {
@@ -3661,7 +3663,7 @@ class _CartSectionState extends State<CartSection> {
                                     ),
                                     onPressed: () => store.refreshInHouseRooms(),
                                     icon: const Icon(Icons.refresh, size: 16),
-                                    label: const Text('Load Checked-In Rooms', style: TextStyle(fontSize: 12.5)),
+                                    label: const Text('Load Active Rooms', style: TextStyle(fontSize: 12.5)),
                                   )
                                 : Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
@@ -3679,13 +3681,16 @@ class _CartSectionState extends State<CartSection> {
                                       underline: const SizedBox(),
                                       dropdownColor: Colors.white,
                                       items: store.inHouseRooms.map((r) {
+                                        final tag = r.status.trim().toUpperCase() == 'CHECKED_IN'
+                                            ? 'In-House'
+                                            : r.checkInDate;
                                         return DropdownMenuItem(
                                           value: r.id,
                                           child: Text(
-                                            'Room ${r.roomNumber} • ${r.guestName}',
+                                            'Room ${r.roomNumber} • ${r.guestName} ($tag)',
                                             overflow: TextOverflow.ellipsis,
                                             style: const TextStyle(
-                                              fontSize: 13.5,
+                                              fontSize: 13,
                                               color: Color(0xFF1E3A8A),
                                               fontWeight: FontWeight.w800,
                                             ),
@@ -3909,9 +3914,10 @@ class _CartSectionState extends State<CartSection> {
                               : (store.roomNumber.trim().isNotEmpty ? store.roomNumber : null);
                           if (confirmed == 'Room Charge' &&
                               (chosenRoom == null || chosenRoom.isEmpty)) {
-                            chosenRoom = await _pickCheckedInRoomForBilling(context, store);
-                            if (chosenRoom == null) return;
-                            store.roomNumber = chosenRoom;
+                            final pickedRoom = await _pickCheckedInRoomForBilling(context, store);
+                            if (pickedRoom == null) return;
+                            store.selectRoomOrder(pickedRoom);
+                            chosenRoom = pickedRoom.roomNumber;
                           }
                           final settled = await store.settleOpenOrder(
                             openOrder.id,
@@ -4489,7 +4495,7 @@ class _CartSectionState extends State<CartSection> {
                               await _pickCheckedInRoomForBilling(context, store);
                           if (!mounted) return;
                           if (picked != null) {
-                            store.setTable('Room $picked');
+                            store.selectRoomOrder(picked);
                             setState(() => _paymentMethod = next);
                           }
                         } else {

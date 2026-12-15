@@ -111,14 +111,34 @@ class ApiService {
     return (hour: hour.clamp(0, 23), minute: minute);
   }
 
-  static bool isReservationDueForAutoCheckOut(Reservation res, {DateTime? now}) {
-    if (res.status.trim().toUpperCase() != 'CHECKED_IN') return false;
+  static bool isCheckoutTimeOver(Reservation res, {DateTime? now}) {
     final outDate = DateTime.tryParse(res.checkOutDate.trim());
     if (outDate == null) return false;
     final clock = _parseCheckOutClock(configuredCheckOutTime);
-    final scheduledOut = DateTime(outDate.year, outDate.month, outDate.day, clock.hour, clock.minute);
+    final scheduledOut = DateTime(
+      outDate.year,
+      outDate.month,
+      outDate.day,
+      clock.hour,
+      clock.minute,
+    );
     final current = now ?? DateTime.now();
     return !current.isBefore(scheduledOut);
+  }
+
+  static bool isReservationDueForAutoCheckOut(Reservation res, {DateTime? now}) {
+    if (res.status.trim().toUpperCase() != 'CHECKED_IN') return false;
+    return isCheckoutTimeOver(res, now: now);
+  }
+
+  /// Rooms visible in POS Room billing: active Booked (`CONFIRMED`) or
+  /// `CHECKED_IN` stays whose check-out is neither confirmed (`CHECKED_OUT`)
+  /// nor past the scheduled check-out date/time.
+  static bool isReservationActiveForPosRoom(Reservation res, {DateTime? now}) {
+    if (res.roomNumber.trim().isEmpty) return false;
+    final status = res.status.trim().toUpperCase();
+    if (status != 'CHECKED_IN' && status != 'CONFIRMED') return false;
+    return !isCheckoutTimeOver(res, now: now);
   }
 
   static bool get isLocalhost {
@@ -1709,6 +1729,7 @@ class ApiService {
     required String section,
     required double amount,
     required String summary,
+    String? reservationId,
   }) async {
     if (amount <= 0) return false;
     final cleanRoom = roomNumber
@@ -1717,14 +1738,30 @@ class ApiService {
     if (cleanRoom.isEmpty) return false;
 
     final list = await getReservations();
-    final idx = list.indexWhere(
-      (r) =>
-          r.status.trim().toUpperCase() == 'CHECKED_IN' &&
-          r.roomNumber.trim() == cleanRoom,
-    );
-    if (idx == -1) return false;
+    final activeForRoom = list
+        .where(
+          (r) =>
+              isReservationActiveForPosRoom(r) &&
+              r.roomNumber.trim() == cleanRoom,
+        )
+        .toList();
+    if (activeForRoom.isEmpty) return false;
 
-    final target = list[idx];
+    Reservation target;
+    if (reservationId != null && reservationId.trim().isNotEmpty) {
+      target = activeForRoom.firstWhere(
+        (r) => r.id == reservationId || r.reservationNumber == reservationId,
+        orElse: () => activeForRoom.first,
+      );
+    } else {
+      activeForRoom.sort((a, b) {
+        final aIn = a.status.trim().toUpperCase() == 'CHECKED_IN' ? 0 : 1;
+        final bIn = b.status.trim().toUpperCase() == 'CHECKED_IN' ? 0 : 1;
+        if (aIn != bIn) return aIn.compareTo(bIn);
+        return a.checkInDate.compareTo(b.checkInDate);
+      });
+      target = activeForRoom.first;
+    }
     final updatedCharges = List<Map<String, dynamic>>.from(target.extraCharges);
     final alreadyExists = updatedCharges.any((c) => c['orderId'] == orderId);
     if (!alreadyExists) {

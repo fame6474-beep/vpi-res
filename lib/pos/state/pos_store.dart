@@ -5,6 +5,7 @@ import '../../models/models.dart' as hotel_models;
 import '../../services/api_service.dart';
 import '../../services/audit_service.dart';
 import '../../services/auth_service.dart' as hotel_auth;
+import '../../services/config_service.dart';
 import '../../services/security_service.dart';
 import '../models/models.dart';
 import '../services/ai_inventory_service.dart';
@@ -24,6 +25,7 @@ class POSStore extends ChangeNotifier {
 
   bool isInitialized = false;
   bool isSyncing = false;
+  bool _disposed = false;
   String? lastSyncError;
   VoidCallback? onSnapshotCommit;
   int navIndex = 0;
@@ -1134,10 +1136,17 @@ class POSStore extends ChangeNotifier {
       final remoteProf = await ApiService().getPosStoreProfile();
       if (remoteProf != null && remoteProf.isNotEmpty) {
         storeProfile = StoreProfile.fromMap(remoteProf);
-        includeServiceCharge = storeProfile.autoApplyServiceCharge;
-        _enforceModuleConstraints();
-        await offlineSync.saveStoreProfile(storeProfile);
       }
+      final hotelProp = ConfigService().property;
+      storeProfile = storeProfile.copyWith(
+        hotelName: hotelProp.name.trim().isNotEmpty ? hotelProp.name.trim() : null,
+        address: hotelProp.address.trim().isNotEmpty ? hotelProp.address.trim() : null,
+        phone: hotelProp.phone.trim().isNotEmpty ? hotelProp.phone.trim() : null,
+        gstin: hotelProp.gstNumber.trim().isNotEmpty ? hotelProp.gstNumber.trim() : null,
+      );
+      includeServiceCharge = storeProfile.autoApplyServiceCharge;
+      _enforceModuleConstraints();
+      await offlineSync.saveStoreProfile(storeProfile);
     } catch (_) {}
     await _syncWithHostHistory();
     await refreshInHouseRooms(silent: true);
@@ -1310,7 +1319,14 @@ class POSStore extends ChangeNotifier {
   }
 
   @override
+  void notifyListeners() {
+    if (_disposed) return;
+    super.notifyListeners();
+  }
+
+  @override
   void dispose() {
+    _disposed = true;
     _prodSub?.cancel();
     _kotSub?.cancel();
     _ordersSub?.cancel();
@@ -2041,10 +2057,21 @@ class POSStore extends ChangeNotifier {
   Future<List<hotel_models.Reservation>> fetchInHouseHotelRooms() async {
     try {
       final all = await ApiService().getReservations();
-      return all
-          .where((r) => r.status.trim().toUpperCase() == 'CHECKED_IN')
-          .toList()
-        ..sort((a, b) => a.roomNumber.compareTo(b.roomNumber));
+      final active = all
+          .where((r) => ApiService.isReservationActiveForPosRoom(r))
+          .toList();
+      active.sort((a, b) {
+        final aIn = a.status.trim().toUpperCase() == 'CHECKED_IN' ? 0 : 1;
+        final bIn = b.status.trim().toUpperCase() == 'CHECKED_IN' ? 0 : 1;
+        if (aIn != bIn) return aIn.compareTo(bIn);
+        final dateCmp = a.checkInDate.compareTo(b.checkInDate);
+        if (dateCmp != 0) return dateCmp;
+        final aNum = int.tryParse(a.roomNumber.trim()) ?? 999999;
+        final bNum = int.tryParse(b.roomNumber.trim()) ?? 999999;
+        if (aNum != bNum) return aNum.compareTo(bNum);
+        return a.roomNumber.compareTo(b.roomNumber);
+      });
+      return active;
     } catch (_) {
       return const [];
     }
@@ -2673,20 +2700,25 @@ class POSStore extends ChangeNotifier {
 
     if (!keepOpen && paymentMethod == 'Room Charge') {
       if (order.roomNumber.trim().isEmpty) {
-        lastSyncError = 'Please select a checked-in Room before posting a Room Charge.';
+        lastSyncError = 'Please select an active Booked or Checked-In Room before posting a Room Charge.';
         notifyListeners();
         return null;
       }
+      final resId = (selectedInHouseRoom != null &&
+              selectedInHouseRoom!.roomNumber.trim() == order.roomNumber.trim())
+          ? selectedInHouseRoom!.id
+          : null;
       final folioPosted = await ApiService().postPosChargeToRoom(
         roomNumber: order.roomNumber,
         orderId: order.id,
         section: order.section,
         amount: order.total,
         summary: '${order.items.fold<int>(0, (s, i) => s + ((i['quantity'] as num?)?.toInt() ?? 1))} item(s) • ${_formatTargetLabel(order.tableNumber)}',
+        reservationId: resId,
       );
       if (!folioPosted) {
         lastSyncError =
-            'Could not post Room Charge to Room ${order.roomNumber} (check guest is checked in).';
+            'Could not post Room Charge to Room ${order.roomNumber} (check booking is active and not checked out).';
         notifyListeners();
         return null;
       }
@@ -2827,20 +2859,25 @@ class POSStore extends ChangeNotifier {
 
     if (paymentMethod == 'Room Charge') {
       if (settled.roomNumber.trim().isEmpty) {
-        lastSyncError = 'Please select a checked-in Room before posting a Room Charge.';
+        lastSyncError = 'Please select an active Booked or Checked-In Room before posting a Room Charge.';
         notifyListeners();
         return null;
       }
+      final resId = (selectedInHouseRoom != null &&
+              selectedInHouseRoom!.roomNumber.trim() == settled.roomNumber.trim())
+          ? selectedInHouseRoom!.id
+          : null;
       final folioPosted = await ApiService().postPosChargeToRoom(
         roomNumber: settled.roomNumber,
         orderId: settled.id,
         section: settled.section,
         amount: settled.total,
         summary: '${settled.items.fold<int>(0, (s, i) => s + ((i['quantity'] as num?)?.toInt() ?? 1))} item(s) • ${_formatTargetLabel(settled.tableNumber)}',
+        reservationId: resId,
       );
       if (!folioPosted) {
         lastSyncError =
-            'Could not post Room Charge to Room ${settled.roomNumber} (check guest is checked in).';
+            'Could not post Room Charge to Room ${settled.roomNumber} (check booking is active and not checked out).';
         notifyListeners();
         return null;
       }

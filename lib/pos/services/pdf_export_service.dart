@@ -4,10 +4,25 @@ import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
+import '../../services/config_service.dart';
 import '../models/models.dart';
 import 'download_helper.dart' as dl;
 
 class PdfExportService {
+  /// Merges the hotel's live billing metadata (name, address, phone, GSTIN)
+  /// from [ConfigService] with the POS [StoreProfile] so every POS receipt
+  /// displays the exact same hotel GST number, address, and contact number
+  /// used on hotel invoices.
+  static StoreProfile resolveStoreProfile(StoreProfile? profile) {
+    final base = profile ?? StoreProfile();
+    final hotel = ConfigService().property;
+    return base.copyWith(
+      hotelName: hotel.name.trim().isNotEmpty ? hotel.name.trim() : base.hotelName,
+      address: hotel.address.trim().isNotEmpty ? hotel.address.trim() : base.address,
+      phone: hotel.phone.trim().isNotEmpty ? hotel.phone.trim() : base.phone,
+      gstin: hotel.gstNumber.trim().isNotEmpty ? hotel.gstNumber.trim() : base.gstin,
+    );
+  }
   static Future<Uint8List> generateSettlementPdf(
       DailySettlementSheet sheet) async {
     final pdf = pw.Document();
@@ -430,7 +445,7 @@ class PdfExportService {
   /// Generates a formatted 80mm thermal customer bill/receipt PDF for a single [BillOrder].
   static Future<Uint8List> generateReceiptPdf(BillOrder order,
       {StoreProfile? profile}) async {
-    final store = profile ?? StoreProfile();
+    final store = resolveStoreProfile(profile);
     final pdf = pw.Document();
     final dateStr = DateFormat('dd-MM-yyyy hh:mm a').format(order.createdAt);
 
@@ -467,13 +482,14 @@ class PdfExportService {
               ),
               pw.Center(
                 child: pw.Text(
-                  'FL3 Lic: ${store.licenseNo}',
-                  style: const pw.TextStyle(fontSize: 7),
+                  'Tel: ${store.phone}',
+                  style: const pw.TextStyle(fontSize: 7.5),
                 ),
               ),
               pw.Center(
                 child: pw.Text(
-                  'GSTIN: ${store.gstin} • Ph: ${store.phone}',
+                  'GSTIN: ${store.gstin} • FL3 Lic: ${store.licenseNo}',
+                  textAlign: pw.TextAlign.center,
                   style: const pw.TextStyle(fontSize: 7),
                 ),
               ),
@@ -891,7 +907,7 @@ class PdfExportService {
 
   /// Shares digital receipt summary via Email or SMS (WhatsApp intentionally excluded).
   static String buildReceiptShareText(BillOrder order, {StoreProfile? profile}) {
-    final store = profile ?? StoreProfile();
+    final store = resolveStoreProfile(profile);
     final dateStr = DateFormat('dd-MM-yyyy hh:mm a').format(order.createdAt);
     final itemsText = order.items.map((i) {
       final qty = (i['quantity'] as num?)?.toInt() ?? 1;
@@ -899,6 +915,8 @@ class PdfExportService {
       return '- ${qty}x ${i['name']}: Rs.${(qty * price).toStringAsFixed(2)}';
     }).join('\n');
     return '${store.hotelName}\n'
+        '${store.address}\n'
+        'Tel: ${store.phone}\n'
         'GSTIN: ${store.gstin} | FL3: ${store.licenseNo}\n'
         'Bill: ${order.id} (${order.tableNumber})\n'
         'Date: $dateStr\n'
@@ -935,7 +953,7 @@ class PdfExportService {
       .replaceAll('>', '&gt;');
 
   static String _buildThermalHtml(BillOrder order, {StoreProfile? profile}) {
-    final store = profile ?? StoreProfile();
+    final store = resolveStoreProfile(profile);
     final dateStr = DateFormat('dd-MM-yyyy hh:mm a').format(order.createdAt);
     final rows = order.items.map((item) {
       final name = _escapeHtml(item['name']?.toString() ?? 'Item');
@@ -972,9 +990,9 @@ class PdfExportService {
 </head>
 <body>
   <div class="center bold" style="font-size:14px;">${_escapeHtml(store.hotelName.toUpperCase())}</div>
-  <div class="center" style="font-size:10px;">${_escapeHtml(store.address)}</div>
-  <div class="center" style="font-size:10px;">FL3 Lic: ${_escapeHtml(store.licenseNo)}</div>
-  <div class="center" style="font-size:10px;">GSTIN: ${_escapeHtml(store.gstin)} • ${_escapeHtml(store.phone)}</div>
+  <div class="center" style="font-size:10.5px;">${_escapeHtml(store.address)}</div>
+  <div class="center" style="font-size:10.5px;">Tel: ${_escapeHtml(store.phone)}</div>
+  <div class="center" style="font-size:10.5px;">GSTIN: ${_escapeHtml(store.gstin)} • FL3 Lic: ${_escapeHtml(store.licenseNo)}</div>
   <div class="dashed"></div>
   <div class="center bold">${order.isCancelled ? '*** CANCELLED BILL ***' : (order.isOpen ? 'PROVISIONAL RUNNING BILL' : 'TAX INVOICE / RECEIPT${order.reprintCount > 0 ? ' (COPY #${order.reprintCount})' : ''}')}</div>
   <div class="dashed"></div>

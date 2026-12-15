@@ -646,6 +646,7 @@ class ThermalReceiptPaper extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final dateStr = DateFormat('dd-MM-yyyy hh:mm a').format(order.createdAt);
+    final resolved = PdfExportService.resolveStoreProfile(profile);
 
     return Container(
       width: double.infinity,
@@ -672,7 +673,7 @@ class ThermalReceiptPaper extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              profile.hotelName.toUpperCase(),
+              resolved.hotelName.toUpperCase(),
               textAlign: TextAlign.center,
               style: const TextStyle(
                 fontSize: 15,
@@ -680,14 +681,14 @@ class ThermalReceiptPaper extends StatelessWidget {
                 color: Colors.black,
               ),
             ),
-            const SizedBox(height: 2),
+            const SizedBox(height: 3),
             Text(
-              '${profile.address}\nFL3 Lic: ${profile.licenseNo}\nGSTIN: ${profile.gstin} • ${profile.phone}',
+              '${resolved.address}\nTel: ${resolved.phone}\nGSTIN: ${resolved.gstin} • FL3 Lic: ${resolved.licenseNo}',
               textAlign: TextAlign.center,
               style: const TextStyle(
-                fontSize: 10.5,
+                fontSize: 11,
                 fontWeight: FontWeight.w600,
-                color: Color(0xFF1F2937),
+                color: Color(0xFF111827),
               ),
             ),
             const _DashedDivider(),
