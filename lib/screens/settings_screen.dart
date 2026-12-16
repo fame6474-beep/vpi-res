@@ -405,6 +405,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _openRoomDialog({Room? existing}) async {
     final numCtrl = TextEditingController(text: existing?.roomNumber ?? '');
     final floorCtrl = TextEditingController(text: (existing?.floor ?? 1).toString());
+    final bookingIdCtrl = TextEditingController(text: existing?.otaMappings['booking'] ?? '');
+    final agodaIdCtrl = TextEditingController(text: existing?.otaMappings['agoda'] ?? '');
+    final airbnbIdCtrl = TextEditingController(text: existing?.otaMappings['airbnb'] ?? '');
     bool isAc = existing != null
         ? (existing.roomTypeName.toLowerCase().contains('ac') && !existing.roomTypeName.toLowerCase().contains('non'))
         : true;
@@ -435,8 +438,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ],
           ),
           content: SizedBox(
-            width: 420,
-            child: Column(
+            width: 440,
+            child: SingleChildScrollView(
+              child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -569,7 +573,51 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                   ],
                 ),
+                const SizedBox(height: 14),
+                const Text('OTA Room Mappings (Optional)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: bookingIdCtrl,
+                        style: const TextStyle(fontSize: 12),
+                        decoration: InputDecoration(
+                          labelText: 'Booking.com Room ID',
+                          hintText: 'e.g. 9481023-101',
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: agodaIdCtrl,
+                        style: const TextStyle(fontSize: 12),
+                        decoration: InputDecoration(
+                          labelText: 'Agoda Room ID',
+                          hintText: 'e.g. 8849102-101',
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: airbnbIdCtrl,
+                  style: const TextStyle(fontSize: 12),
+                  decoration: InputDecoration(
+                    labelText: 'Airbnb Listing ID / Room iCal URL',
+                    hintText: 'e.g. https://www.airbnb.com/calendar/ical/...ics',
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  ),
+                ),
               ],
+            ),
             ),
           ),
           actions: [
@@ -611,6 +659,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       setModalState(() => saving = true);
                       final rNum = numCtrl.text.trim();
                       final fl = int.tryParse(floorCtrl.text.trim()) ?? 1;
+                      final Map<String, String> mappings = {
+                        if (bookingIdCtrl.text.trim().isNotEmpty) 'booking': bookingIdCtrl.text.trim(),
+                        if (agodaIdCtrl.text.trim().isNotEmpty) 'agoda': agodaIdCtrl.text.trim(),
+                        if (airbnbIdCtrl.text.trim().isNotEmpty) 'airbnb': airbnbIdCtrl.text.trim(),
+                      };
                       await _api.saveRoom({
                         if (existing != null && existing.id.isNotEmpty) 'id': existing.id,
                         'propertyId': _config.property.id,
@@ -621,6 +674,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         'roomTypeCode': isAc ? 'DELUXE_AC' : 'DELUXE_NON_AC',
                         'roomTypeName': isAc ? 'Deluxe AC Room' : 'Deluxe Non-AC Room',
                         'basePrice': isAc ? 2000.0 : 1700.0,
+                        'otaMappings': mappings,
                       });
                       if (ctx.mounted) Navigator.pop(ctx);
                       await _config.refresh();
@@ -645,6 +699,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     } finally {
       numCtrl.dispose();
       floorCtrl.dispose();
+      bookingIdCtrl.dispose();
+      agodaIdCtrl.dispose();
+      airbnbIdCtrl.dispose();
     }
   }
 
@@ -2318,15 +2375,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                         decoration: BoxDecoration(
-                          color: ch.isActive ? AppTheme.cleanGreenLight : AppTheme.surfaceLow,
+                          color: !ch.isActive
+                              ? AppTheme.surfaceLow
+                              : (ch.syncStatus == 'CONNECTED'
+                                  ? AppTheme.cleanGreenLight
+                                  : AppTheme.dirtyAmberLight),
                           borderRadius: BorderRadius.circular(10),
                         ),
                         child: Text(
-                          ch.isActive ? 'ACTIVE' : 'OFF',
+                          !ch.isActive
+                              ? 'OFF'
+                              : (ch.syncStatus == 'CONNECTED'
+                                  ? 'ACTIVE • SYNCED'
+                                  : 'SETUP REQUIRED'),
                           style: TextStyle(
                             fontSize: 9.5,
                             fontWeight: FontWeight.w800,
-                            color: ch.isActive ? AppTheme.cleanGreen : AppTheme.textMuted,
+                            color: !ch.isActive
+                                ? AppTheme.textMuted
+                                : (ch.syncStatus == 'CONNECTED'
+                                    ? AppTheme.cleanGreen
+                                    : AppTheme.dirtyAmber),
                           ),
                         ),
                       ),

@@ -12,12 +12,18 @@ class PdfPreviewDialog extends StatefulWidget {
   final Uint8List bytes;
   final String fileName;
   final String title;
+  final String? initialInvoiceGuestName;
+  final String? defaultInvoiceGuestName;
+  final Future<Uint8List> Function(String guestName)? onRegenerateWithGuestName;
 
   const PdfPreviewDialog({
     super.key,
     required this.bytes,
     required this.fileName,
     required this.title,
+    this.initialInvoiceGuestName,
+    this.defaultInvoiceGuestName,
+    this.onRegenerateWithGuestName,
   });
 
   static Future<void> show(
@@ -25,6 +31,9 @@ class PdfPreviewDialog extends StatefulWidget {
     required Uint8List bytes,
     required String fileName,
     String? title,
+    String? initialInvoiceGuestName,
+    String? defaultInvoiceGuestName,
+    Future<Uint8List> Function(String guestName)? onRegenerateWithGuestName,
   }) async {
     await showDialog(
       context: context,
@@ -32,6 +41,9 @@ class PdfPreviewDialog extends StatefulWidget {
         bytes: bytes,
         fileName: fileName,
         title: title ?? 'PDF Invoice Preview',
+        initialInvoiceGuestName: initialInvoiceGuestName,
+        defaultInvoiceGuestName: defaultInvoiceGuestName,
+        onRegenerateWithGuestName: onRegenerateWithGuestName,
       ),
     );
   }
@@ -43,13 +55,76 @@ class PdfPreviewDialog extends StatefulWidget {
 class _PdfPreviewDialogState extends State<PdfPreviewDialog> {
   bool _printing = false;
   bool _downloading = false;
+  late Uint8List _currentBytes;
+  int _pdfVersion = 0;
+  late String _currentGuestName;
+  bool _editingGuestName = false;
+  bool _savingGuestName = false;
+  late final TextEditingController _guestNameController;
+
+  @override
+  void initState() {
+    super.initState();
+    _currentBytes = widget.bytes;
+    _currentGuestName = widget.initialInvoiceGuestName?.trim() ?? '';
+    _guestNameController = TextEditingController(text: _currentGuestName);
+  }
+
+  @override
+  void dispose() {
+    _guestNameController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _applyGuestNameEdit([String? overrideName]) async {
+    final regenerator = widget.onRegenerateWithGuestName;
+    if (regenerator == null || _savingGuestName) return;
+    final raw = (overrideName ?? _guestNameController.text).trim();
+    final fallbackName = (widget.defaultInvoiceGuestName ?? '').trim();
+    final effectiveName = raw.isNotEmpty ? raw : fallbackName;
+
+    setState(() => _savingGuestName = true);
+    try {
+      final updatedBytes = await regenerator(effectiveName);
+      if (!mounted) return;
+      setState(() {
+        _currentBytes = updatedBytes;
+        _pdfVersion++;
+        _currentGuestName = effectiveName;
+        _guestNameController.text = effectiveName;
+        _editingGuestName = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            effectiveName.isNotEmpty
+                ? 'Checkout bill guest name updated to "$effectiveName"'
+                : 'Checkout bill guest name updated',
+          ),
+          backgroundColor: AppTheme.cleanGreen,
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Could not update guest name: $e'),
+            backgroundColor: AppTheme.errorRed,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _savingGuestName = false);
+    }
+  }
 
   Future<void> _handlePrint() async {
     setState(() => _printing = true);
     try {
       await Printing.layoutPdf(
         name: widget.fileName,
-        onLayout: (_) async => widget.bytes,
+        onLayout: (_) async => _currentBytes,
       );
     } catch (e) {
       if (mounted) {
@@ -69,7 +144,7 @@ class _PdfPreviewDialogState extends State<PdfPreviewDialog> {
     setState(() => _downloading = true);
     try {
       await PdfExporter.exportPdf(
-        bytes: widget.bytes,
+        bytes: _currentBytes,
         fileName: widget.fileName,
       );
       if (mounted) {
@@ -90,7 +165,7 @@ class _PdfPreviewDialogState extends State<PdfPreviewDialog> {
   Widget build(BuildContext context) {
     final screenW = MediaQuery.of(context).size.width;
     final screenH = MediaQuery.of(context).size.height;
-    final sizeKb = (widget.bytes.length / 1024).toStringAsFixed(1);
+    final sizeKb = (_currentBytes.length / 1024).toStringAsFixed(1);
 
     return Dialog(
       insetPadding: EdgeInsets.symmetric(
@@ -188,14 +263,136 @@ class _PdfPreviewDialogState extends State<PdfPreviewDialog> {
               ),
             ),
 
+            // Optional Checkout Bill Guest Name editor (only for Hotel Room Checkout invoices)
+            if (widget.onRegenerateWithGuestName != null)
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                decoration: const BoxDecoration(
+                  color: Color(0xFFF8FAFC),
+                  border: Border(bottom: BorderSide(color: AppTheme.border)),
+                ),
+                child: _editingGuestName
+                    ? Row(
+                        children: [
+                          const Icon(Icons.badge_outlined, size: 17, color: AppTheme.primary),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: SizedBox(
+                              height: 36,
+                              child: TextField(
+                                controller: _guestNameController,
+                                autofocus: true,
+                                enabled: !_savingGuestName,
+                                style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
+                                decoration: const InputDecoration(
+                                  hintText: 'Enter guest / company name for checkout bill',
+                                  contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                  filled: true,
+                                  fillColor: Colors.white,
+                                ),
+                                onSubmitted: (_) => _applyGuestNameEdit(),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          ElevatedButton.icon(
+                            onPressed: _savingGuestName ? null : () => _applyGuestNameEdit(),
+                            icon: const Icon(Icons.check, size: 15),
+                            label: Text(
+                              _savingGuestName ? 'Updating...' : 'Update Bill',
+                              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                            ),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppTheme.primaryContainer,
+                              foregroundColor: Colors.white,
+                              elevation: 0,
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          TextButton(
+                            onPressed: _savingGuestName
+                                ? null
+                                : () => setState(() {
+                                      _guestNameController.text = _currentGuestName;
+                                      _editingGuestName = false;
+                                    }),
+                            child: const Text('Cancel', style: TextStyle(fontSize: 11.5, color: AppTheme.textMuted)),
+                          ),
+                        ],
+                      )
+                    : Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 10,
+                        runSpacing: 6,
+                        children: [
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(Icons.person_outline, size: 16, color: AppTheme.primary),
+                              const SizedBox(width: 6),
+                              const Text(
+                                'Checkout Bill Guest: ',
+                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.textSecondary),
+                              ),
+                              Flexible(
+                                child: Text(
+                                  _currentGuestName.isNotEmpty ? _currentGuestName : 'Guest',
+                                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ],
+                          ),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (widget.defaultInvoiceGuestName != null &&
+                                  widget.defaultInvoiceGuestName!.trim().isNotEmpty &&
+                                  _currentGuestName != widget.defaultInvoiceGuestName!.trim()) ...[
+                                TextButton(
+                                  onPressed: _savingGuestName
+                                      ? null
+                                      : () => _applyGuestNameEdit(widget.defaultInvoiceGuestName!.trim()),
+                                  child: const Text('Reset', style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary)),
+                                ),
+                                const SizedBox(width: 4),
+                              ],
+                              OutlinedButton.icon(
+                                onPressed: () => setState(() {
+                                  _guestNameController.text = _currentGuestName;
+                                  _editingGuestName = true;
+                                }),
+                                icon: const Icon(Icons.edit_outlined, size: 14),
+                                label: const Text('Edit Guest Name', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: AppTheme.primary,
+                                  backgroundColor: Colors.white,
+                                  side: const BorderSide(color: Color(0xFFBFDBFE)),
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+              ),
+
             // Embedded PDF Preview Body
             Expanded(
               child: Container(
                 color: const Color(0xFFE2E8F0),
                 padding: const EdgeInsets.all(12),
-                child: buildPdfPreviewPane(
-                  bytes: widget.bytes,
-                  fileName: widget.fileName,
+                child: KeyedSubtree(
+                  key: ValueKey(_pdfVersion),
+                  child: buildPdfPreviewPane(
+                    bytes: _currentBytes,
+                    fileName: widget.fileName,
+                  ),
                 ),
               ),
             ),

@@ -138,6 +138,19 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
       reservation: fresh,
       property: ConfigService().property,
       context: context,
+      onInvoiceGuestNameChanged: (updatedName) {
+        if (!mounted) return;
+        setState(() {
+          final idx = _reservations.indexWhere((r) => r.id == fresh.id);
+          if (idx != -1) {
+            _reservations[idx] = _reservations[idx].copyWith(
+              invoiceGuestName: updatedName,
+              clearInvoiceGuestName:
+                  updatedName == null || updatedName.trim().isEmpty,
+            );
+          }
+        });
+      },
     );
   }
 
@@ -746,7 +759,14 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
     );
     final descController = TextEditingController();
     final amountController = TextEditingController();
-    String collectMethod = 'UPI';
+    final billGuestController =
+        TextEditingController(text: res.effectiveInvoiceGuestName);
+    String collectMethod = (res.checkoutPaymentMethod != null &&
+            res.checkoutPaymentMethod!.trim().isNotEmpty)
+        ? res.checkoutPaymentMethod!.trim()
+        : ((res.paymentStatus == 'PAID' && res.unpaidExtraChargesTotal <= 0.01)
+            ? 'Pre-Paid'
+            : 'UPI');
     bool collectionConfirmed =
         res.paymentStatus == 'PAID' && res.unpaidExtraChargesTotal <= 0.01;
 
@@ -936,6 +956,33 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
                         const SizedBox(height: 12),
                       ],
 
+                      const Text(
+                        'Guest Name on Checkout Bill (Optional):',
+                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppTheme.textSecondary),
+                      ),
+                      const SizedBox(height: 4),
+                      TextField(
+                        controller: billGuestController,
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                        decoration: InputDecoration(
+                          hintText: 'Guest / company name printed on checkout Tax Invoice',
+                          helperText: 'Applies only to this hotel room checkout bill.',
+                          helperStyle: const TextStyle(fontSize: 10.5, color: AppTheme.textMuted),
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                          suffixIcon: billGuestController.text.trim() != res.guestName.trim()
+                              ? IconButton(
+                                  tooltip: 'Reset to booking guest name',
+                                  icon: const Icon(Icons.refresh, size: 16),
+                                  onPressed: () => setDialogState(
+                                    () => billGuestController.text = res.guestName,
+                                  ),
+                                )
+                              : null,
+                        ),
+                        onChanged: (_) => setDialogState(() {}),
+                      ),
+                      const SizedBox(height: 12),
+
                       Container(
                         padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(
@@ -968,26 +1015,34 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
                           ],
                         ),
                       ),
+                      const SizedBox(height: 12),
+                      Text(
+                        dueNow > 0.01
+                            ? 'Collect Unpaid Folio Balance (Checkout Mode of Payment):'
+                            : 'Mode of Payment During Room Check-Out:',
+                        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: AppTheme.textPrimary),
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: (dueNow > 0.01
+                                ? const ['UPI', 'Cash', 'Card', 'Bank Transfer']
+                                : const ['Pre-Paid', 'UPI', 'Cash', 'Card', 'Bank Transfer'])
+                            .map((m) {
+                          final activeMethod = (dueNow > 0.01 && collectMethod == 'Pre-Paid')
+                              ? 'UPI'
+                              : collectMethod;
+                          final selected = activeMethod == m;
+                          return ChoiceChip(
+                            label: Text(m, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: selected ? Colors.white : AppTheme.textPrimary)),
+                            selected: selected,
+                            selectedColor: AppTheme.primaryContainer,
+                            onSelected: (_) => setDialogState(() => collectMethod = m),
+                          );
+                        }).toList(),
+                      ),
                       if (dueNow > 0.01) ...[
-                        const SizedBox(height: 12),
-                        const Text(
-                          'Collect Unpaid Folio Balance:',
-                          style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: AppTheme.textPrimary),
-                        ),
-                        const SizedBox(height: 6),
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 6,
-                          children: ['UPI', 'Cash', 'Card', 'Bank Transfer'].map((m) {
-                            final selected = collectMethod == m;
-                            return ChoiceChip(
-                              label: Text(m, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: selected ? Colors.white : AppTheme.textPrimary)),
-                              selected: selected,
-                              selectedColor: AppTheme.primaryContainer,
-                              onSelected: (_) => setDialogState(() => collectMethod = m),
-                            );
-                          }).toList(),
-                        ),
                         const SizedBox(height: 8),
                         CheckboxListTile(
                           value: collectionConfirmed,
@@ -996,7 +1051,7 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
                           contentPadding: EdgeInsets.zero,
                           activeColor: AppTheme.primaryContainer,
                           title: Text(
-                            'Confirmed payment of ${fmtMoney(dueNow)} received via $collectMethod',
+                            'Confirmed payment of ${fmtMoney(dueNow)} received via ${(dueNow > 0.01 && collectMethod == 'Pre-Paid') ? 'UPI' : collectMethod}',
                             style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
                           ),
                         ),
@@ -1010,21 +1065,89 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
                   onPressed: () => Navigator.pop(ctx),
                   child: const Text('Cancel', style: TextStyle(color: AppTheme.textMuted, fontSize: 12)),
                 ),
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    final rawBillName = billGuestController.text.trim();
+                    final normalizedBillName =
+                        (rawBillName.isEmpty || rawBillName == res.guestName.trim())
+                            ? null
+                            : rawBillName;
+                    final previewCharges = addedCharges.map((c) {
+                      final copy = Map<String, dynamic>.from(c);
+                      copy['description'] =
+                          (copy['description'] ?? copy['desc'] ?? 'Room / POS Charge').toString();
+                      copy.remove('desc');
+                      return copy;
+                    }).toList();
+                    final previewRes = res.copyWith(
+                      additionalCharges: extraCharges,
+                      extraCharges: previewCharges,
+                      invoiceGuestName: normalizedBillName,
+                      clearInvoiceGuestName: normalizedBillName == null,
+                    );
+                    await PdfService.generateAndPrintInvoice(
+                      reservation: previewRes,
+                      property: ConfigService().property,
+                      context: context,
+                      allowEditInvoiceGuestName: true,
+                      onInvoiceGuestNameChanged: (updatedName) {
+                        final resolved = (updatedName != null && updatedName.trim().isNotEmpty)
+                            ? updatedName.trim()
+                            : res.guestName;
+                        billGuestController.text = resolved;
+                        if (ctx.mounted) {
+                          setDialogState(() {});
+                        }
+                        if (mounted) {
+                          setState(() {
+                            final idx = _reservations.indexWhere((r) => r.id == res.id);
+                            if (idx != -1) {
+                              _reservations[idx] = _reservations[idx].copyWith(
+                                invoiceGuestName: updatedName,
+                                clearInvoiceGuestName:
+                                    updatedName == null || updatedName.trim().isEmpty,
+                              );
+                            }
+                          });
+                        }
+                      },
+                    );
+                  },
+                  icon: const Icon(Icons.picture_as_pdf_outlined, size: 15),
+                  label: const Text('Preview Bill', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppTheme.textPrimary,
+                    side: const BorderSide(color: AppTheme.borderStrong),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  ),
+                ),
                 ElevatedButton(
                   onPressed: (dueNow > 0.01 && !collectionConfirmed)
                       ? null
                       : () async {
+                    final effectivePayMethod =
+                        (dueNow > 0.01 && collectMethod == 'Pre-Paid')
+                            ? 'UPI'
+                            : collectMethod;
+                    final rawBillName = billGuestController.text.trim();
+                    final normalizedBillName =
+                        (rawBillName.isEmpty || rawBillName == res.guestName.trim())
+                            ? ''
+                            : rawBillName;
                     Navigator.pop(ctx);
                     final finalChargesList = addedCharges.map((c) {
                       final copy = Map<String, dynamic>.from(c);
                       copy['description'] = (copy['description'] ?? copy['desc'] ?? 'Room / POS Charge').toString();
                       copy['settled'] = true;
                       if (c['settled'] != true) {
-                        copy['collectedMethod'] = collectMethod;
+                        copy['collectedMethod'] = effectivePayMethod;
                       }
                       copy.remove('desc');
                       return copy;
                     }).toList();
+                    final checkoutNotesStr = dueNow > 0.01
+                        ? 'Collected ${fmtMoney(dueNow)} via $effectivePayMethod at Check-Out'
+                        : 'Settled via $effectivePayMethod at Check-Out';
                     setState(() {
                       final index = _reservations.indexWhere((r) => r.id == res.id);
                       if (index != -1) {
@@ -1033,6 +1156,10 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
                           paymentStatus: 'PAID',
                           additionalCharges: extraCharges,
                           extraCharges: finalChargesList,
+                          invoiceGuestName: normalizedBillName.isNotEmpty ? normalizedBillName : null,
+                          clearInvoiceGuestName: normalizedBillName.isEmpty,
+                          checkoutPaymentMethod: effectivePayMethod,
+                          checkoutNotes: checkoutNotesStr,
                         );
                       }
                     });
@@ -1041,7 +1168,9 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
                       paymentStatus: 'PAID',
                       additionalCharges: extraCharges,
                       extraCharges: finalChargesList,
-                      checkoutNotes: dueNow > 0.01 ? 'Collected ${fmtMoney(dueNow)} via $collectMethod at Check-Out' : null,
+                      checkoutNotes: checkoutNotesStr,
+                      invoiceGuestName: normalizedBillName,
+                      checkoutPaymentMethod: effectivePayMethod,
                     );
                     final actor = _auth.currentUser;
                     await AuditService().logEvent(
@@ -1049,13 +1178,13 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
                       action: 'GUEST_CHECK_OUT',
                       category: 'CHECKIN',
                       entity: 'Room ${res.roomNumber} • #${res.reservationNumber}',
-                      desc: 'Checked out ${res.guestName} from Room ${res.roomNumber} (Total: ${fmtMoney(total)}).',
+                      desc: 'Checked out ${res.guestName} from Room ${res.roomNumber} ($effectivePayMethod • Total: ${fmtMoney(total)}).',
                     );
                     if (!ctx.mounted) return;
                     if (mounted) {
                       ScaffoldMessenger.of(ctx).showSnackBar(
                         SnackBar(
-                          content: Text('${res.guestName} checked out! Room ${res.roomNumber} marked Dirty • ${dueNow > 0.01 ? 'Collected ${fmtMoney(dueNow)} ($collectMethod)' : 'Total settled: ${fmtMoney(total)}'}'),
+                          content: Text('${res.guestName} checked out! Room ${res.roomNumber} marked Dirty • ${dueNow > 0.01 ? 'Collected ${fmtMoney(dueNow)} ($effectivePayMethod)' : 'Total settled: ${fmtMoney(total)} ($effectivePayMethod)'}'),
                           backgroundColor: AppTheme.primaryContainer,
                         ),
                       );
@@ -1084,6 +1213,7 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
     } finally {
       descController.dispose();
       amountController.dispose();
+      billGuestController.dispose();
     }
   }
 

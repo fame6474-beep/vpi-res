@@ -444,15 +444,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 geminiApiKey: _geminiKeyCtrl.text.trim(),
                                 localBarName:
                                     _localBarNameCtrl.text.trim().isEmpty
-                                        ? 'Local Bar'
+                                        ? 'Regular Bar'
                                         : _localBarNameCtrl.text.trim(),
                                 restaurant1Name:
                                     _rest1NameCtrl.text.trim().isEmpty
-                                        ? 'Restaurant 1'
+                                        ? 'Executive Bar'
                                         : _rest1NameCtrl.text.trim(),
                                 restaurant2Name:
                                     _rest2NameCtrl.text.trim().isEmpty
-                                        ? 'Restaurant 2'
+                                        ? 'Restaurant'
                                         : _rest2NameCtrl.text.trim(),
                                 restaurantAlcoholSurcharge: (double.tryParse(
                                             _restAlcSurchargeCtrl.text.trim()) ??
@@ -649,7 +649,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                       child: TextField(
                                         controller: _localBarNameCtrl,
                                         decoration: const InputDecoration(
-                                          labelText: 'Local Bar Name',
+                                          labelText: 'Regular Bar Name',
                                           isDense: true,
                                         ),
                                       ),
@@ -659,7 +659,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                       child: TextField(
                                         controller: _rest1NameCtrl,
                                         decoration: const InputDecoration(
-                                          labelText: 'Restaurant 1 Name',
+                                          labelText: 'Executive Bar Name',
                                           isDense: true,
                                         ),
                                       ),
@@ -669,7 +669,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                       child: TextField(
                                         controller: _rest2NameCtrl,
                                         decoration: const InputDecoration(
-                                          labelText: 'Restaurant 2 Name',
+                                          labelText: 'Restaurant Name',
                                           isDense: true,
                                         ),
                                       ),

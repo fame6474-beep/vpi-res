@@ -745,7 +745,10 @@ class ThermalReceiptPaper extends StatelessWidget {
             _metaRow('Bill No:', order.id, boldValue: true),
             _metaRow('Table/Room:', order.tableNumber, boldValue: true),
             _metaRow('Date:', dateStr),
-            if (order.guestName.isNotEmpty)
+            if (order.guestName.isNotEmpty &&
+                !(context.read<POSStore>().hideRoomOccupantName &&
+                    (order.roomNumber.isNotEmpty ||
+                        order.tableNumber.toLowerCase().startsWith('room'))))
               _metaRow(
                 'Guest:',
                 '${order.guestName}${order.guestPhone.isNotEmpty ? ' (${order.guestPhone})' : ''}',
@@ -826,7 +829,7 @@ class ThermalReceiptPaper extends StatelessWidget {
               _amountRow(
                 profile.liquorTaxPercent > 0
                     ? 'Bar Liquor (${profile.liquorTaxLabel})'
-                    : 'Liquor (GST Exempt / Bar)',
+                    : 'Liquor / Alcohol (No GST)',
                 order.alcoholSubtotal,
               ),
             if (order.couponDiscount > 0 || order.adHocDiscount > 0) ...[

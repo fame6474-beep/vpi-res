@@ -11,6 +11,7 @@ class ConfigService extends ChangeNotifier {
   ConfigService._internal() {
     ApiService.onRoomUpdated = (room) => updateRoom(room);
     ApiService.onRoomsUpdated = (roomsList) => setRooms(roomsList);
+    ApiService.onChannelsUpdated = (channelsList) => setChannels(channelsList);
   }
 
   final ApiService _api = ApiService();
@@ -132,6 +133,11 @@ class ConfigService extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setChannels(List<OtaChannel> newChannels) {
+    _channels = List.from(newChannels);
+    notifyListeners();
+  }
+
   Future<void> applySnapshot({
     PropertySettings? property,
     List<RoomCatalogItem>? roomCatalog,
@@ -210,6 +216,13 @@ class ConfigService extends ChangeNotifier {
       final freshRooms = await _api.getRooms();
       if (freshRooms.isNotEmpty) {
         _rooms = freshRooms;
+      }
+    } catch (_) {}
+
+    try {
+      final freshChannels = await _api.getChannelIntegrations();
+      if (freshChannels.isNotEmpty) {
+        _channels = freshChannels;
       }
     } catch (_) {}
 

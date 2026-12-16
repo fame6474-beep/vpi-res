@@ -194,7 +194,10 @@ class _TableQrTabState extends State<_TableQrTab> {
               itemBuilder: (context, idx) {
                 final t = shownTargets[idx];
                 final isRoom = t.startsWith('Room ');
-                final isBar = !isRoom && store.barTables.contains(t);
+                final isExec = !isRoom &&
+                    (t.toUpperCase().startsWith('EB-') ||
+                        t.toLowerCase().contains('exec'));
+                final isBar = !isRoom && !isExec && store.barTables.contains(t);
                 final accent = isRoom ? roomBlue : (isBar ? barDarkGold : restRed);
                 final qrData = isRoom
                     ? '$qrOrigin/?menu=1&room=${Uri.encodeComponent(t.replaceFirst('Room ', ''))}'
@@ -231,7 +234,11 @@ class _TableQrTabState extends State<_TableQrTab> {
                               borderRadius: BorderRadius.circular(6),
                             ),
                             child: Text(
-                                isRoom ? 'ROOM' : (isBar ? 'BAR' : 'DINING'),
+                                isRoom
+                                    ? 'ROOM'
+                                    : (isExec
+                                        ? 'EXE BAR'
+                                        : (isBar ? 'REG BAR' : 'DINING')),
                                 style: TextStyle(
                                     fontSize: 11,
                                     fontWeight: FontWeight.w800,

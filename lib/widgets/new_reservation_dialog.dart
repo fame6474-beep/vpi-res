@@ -1999,7 +1999,7 @@ class _NewReservationDialogState extends State<NewReservationDialog> {
                             borderRadius: BorderRadius.circular(6),
                           ),
                           child: Text(
-                            '$_nightsCount Nights Stay Duration',
+                            '$_nightsCount ${_nightsCount == 1 ? 'Night' : 'Nights'} Stay Duration',
                             style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF0369A1)),
                           ),
                         ),

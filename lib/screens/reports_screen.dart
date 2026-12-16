@@ -40,10 +40,13 @@ enum _DateRangeFilter {
 class _AuditRow {
   final String source; // 'ROOM' | 'BAR' | 'RESTAURANT'
   final String ref;
+  final String? reservationId;
   final String party;
   final String dateLabel;
   final DateTime sortDate;
+  final int stayDays;
   final String methodOrChannel;
+  final String checkoutPayMode;
   final String itemsDetail;
   final double netAmount;
   final double taxAmount;
@@ -53,10 +56,13 @@ class _AuditRow {
   const _AuditRow({
     required this.source,
     required this.ref,
+    this.reservationId,
     required this.party,
     required this.dateLabel,
     required this.sortDate,
+    this.stayDays = 1,
     required this.methodOrChannel,
+    required this.checkoutPayMode,
     required this.itemsDetail,
     required this.netAmount,
     required this.taxAmount,
@@ -80,6 +86,8 @@ class _ReportDataset {
   final double roomsTax;
   final int roomsCount;
   final int roomNights;
+  final int distinctRoomsCount;
+  final List<GuestOccupancySummary> occupancySummaries;
   final double barGross;
   final double barTax;
   final int barCount;
@@ -102,6 +110,8 @@ class _ReportDataset {
     required this.roomsTax,
     required this.roomsCount,
     required this.roomNights,
+    required this.distinctRoomsCount,
+    required this.occupancySummaries,
     required this.barGross,
     required this.barTax,
     required this.barCount,
@@ -124,6 +134,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
   List<Reservation> _reservations = [];
   bool _loading = true;
   String _searchQuery = '';
+  String _payModeFilter = 'All';
   _ReportScope _scope = _ReportScope.combined;
   _DateRangeFilter _range = _DateRangeFilter.all;
   DateTimeRange? _customRange;
@@ -218,25 +229,36 @@ class _ReportsScreenState extends State<ReportsScreen> {
       final gst = _config.extractTaxPortion(r.totalAmount);
       final inDt = DateTime.tryParse(r.checkInDate);
       final outDt = DateTime.tryParse(r.checkOutDate);
-      final nights = (inDt != null && outDt != null) ? outDt.difference(inDt).inDays : 1;
-      roomNights += nights > 0 ? nights : 1;
+      final nights = r.stayDays;
+      roomNights += nights;
       roomsGross += r.totalAmount;
       roomsTax += gst;
+      final payMode = r.effectiveCheckoutPaymentMethod;
 
       roomRows.add(_AuditRow(
         source: 'ROOM',
         ref: '#${r.reservationNumber}',
-        party: '${r.guestName} (Rm ${r.roomNumber})',
-        dateLabel: '${r.checkInDate} → ${r.checkOutDate}',
+        reservationId: r.id,
+        party: '${r.effectiveInvoiceGuestName} (Rm ${r.roomNumber})',
+        dateLabel: '${r.checkInDate} -> ${r.checkOutDate}',
         sortDate: outDt ?? inDt ?? DateTime.now(),
+        stayDays: nights,
         methodOrChannel: r.channelName,
-        itemsDetail: '${r.roomTypeName} • ${nights > 0 ? nights : 1} night(s)',
+        checkoutPayMode: payMode,
+        itemsDetail: '${r.roomTypeName} • $nights day(s)',
         netAmount: base,
         taxAmount: gst,
         totalAmount: r.totalAmount,
         status: r.status,
       ));
     }
+
+    final occupancySummaries = Reservation.summarizeOccupancy(settledRooms);
+    final distinctRoomsCount = settledRooms
+        .map((r) => r.roomNumber.trim())
+        .where((rm) => rm.isNotEmpty)
+        .toSet()
+        .length;
 
     double barGross = 0;
     double barTax = 0;
@@ -283,6 +305,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
           dateLabel: dateStr,
           sortDate: o.createdAt,
           methodOrChannel: o.paymentMethod,
+          checkoutPayMode: o.paymentMethod,
           itemsDetail: barNames.isNotEmpty ? barNames.join(', ') : '${o.items.length} bar item(s)',
           netAmount: (split.barTotal - split.barTax).clamp(0.0, split.barTotal),
           taxAmount: split.barTax,
@@ -304,6 +327,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
           dateLabel: dateStr,
           sortDate: o.createdAt,
           methodOrChannel: o.paymentMethod,
+          checkoutPayMode: o.paymentMethod,
           itemsDetail: restNames.isNotEmpty ? restNames.join(', ') : '${o.items.length} food item(s)',
           netAmount: (split.kitchenTotal - split.kitchenTax).clamp(0.0, split.kitchenTotal),
           taxAmount: split.kitchenTax,
@@ -329,6 +353,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
         dateLabel: dateStr,
         sortDate: o.createdAt,
         methodOrChannel: o.paymentMethod,
+        checkoutPayMode: o.paymentMethod,
         itemsDetail: [...barNames, ...restNames].join(', '),
         netAmount: (netOrderTotal - posTax).clamp(0.0, netOrderTotal),
         taxAmount: posTax,
@@ -392,7 +417,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
     final Map<String, double> methodMap = {};
     for (final row in selectedRows) {
-      methodMap[row.methodOrChannel] = (methodMap[row.methodOrChannel] ?? 0.0) + row.totalAmount;
+      methodMap[row.checkoutPayMode] =
+          (methodMap[row.checkoutPayMode] ?? 0.0) + row.totalAmount;
     }
 
     return _ReportDataset(
@@ -410,6 +436,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
       roomsTax: roomsTax,
       roomsCount: settledRooms.length,
       roomNights: roomNights,
+      distinctRoomsCount: distinctRoomsCount,
+      occupancySummaries: (scope == _ReportScope.rooms || scope == _ReportScope.combined)
+          ? occupancySummaries
+          : const [],
       barGross: barGross,
       barTax: barTax,
       barCount: barBills,
@@ -420,15 +450,44 @@ class _ReportsScreenState extends State<ReportsScreen> {
   }
 
   List<_AuditRow> _filterRows(List<_AuditRow> rows) {
-    if (_searchQuery.trim().isEmpty) return rows;
-    final q = _searchQuery.toLowerCase().trim();
     return rows.where((r) {
+      if (_payModeFilter != 'All' &&
+          r.checkoutPayMode.toLowerCase() != _payModeFilter.toLowerCase()) {
+        return false;
+      }
+      if (_searchQuery.trim().isEmpty) return true;
+      final q = _searchQuery.toLowerCase().trim();
       return r.source.toLowerCase().contains(q) ||
           r.ref.toLowerCase().contains(q) ||
           r.party.toLowerCase().contains(q) ||
           r.methodOrChannel.toLowerCase().contains(q) ||
+          r.checkoutPayMode.toLowerCase().contains(q) ||
           r.itemsDetail.toLowerCase().contains(q);
     }).toList();
+  }
+
+  Future<void> _updateRoomCheckoutPayMode(String reservationId, String newMethod) async {
+    setState(() {
+      final idx = _reservations.indexWhere((r) => r.id == reservationId);
+      if (idx != -1) {
+        _reservations[idx] = _reservations[idx].copyWith(
+          checkoutPaymentMethod: newMethod,
+        );
+      }
+    });
+    final ok = await _api.updateReservationCheckoutPaymentMethod(reservationId, newMethod);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          ok
+              ? 'Updated room checkout payment mode to $newMethod'
+              : 'Saved locally (offline sync queued) for $newMethod',
+        ),
+        backgroundColor: ok ? const Color(0xFF166534) : const Color(0xFFB45309),
+        duration: const Duration(seconds: 2),
+      ),
+    );
   }
 
   Future<void> _exportDatasetPdf(_ReportScope targetScope, POSStore posStore) async {
@@ -520,12 +579,17 @@ class _ReportsScreenState extends State<ReportsScreen> {
                 'ref': r.ref,
                 'party': r.party,
                 'date': r.dateLabel,
-                'method': r.methodOrChannel,
+                'days': r.source == 'ROOM' ? '${r.stayDays}' : '-',
+                'channel': r.methodOrChannel,
+                'payMode': r.checkoutPayMode,
                 'net': r.netAmount.toStringAsFixed(2),
                 'tax': r.taxAmount.toStringAsFixed(2),
                 'total': r.totalAmount.toStringAsFixed(2),
               })
           .toList(),
+      occupancySummaries: ds.occupancySummaries,
+      distinctRoomsCount: ds.distinctRoomsCount,
+      totalRoomDays: ds.roomNights,
       context: context,
     );
   }
@@ -536,14 +600,27 @@ class _ReportsScreenState extends State<ReportsScreen> {
     final buffer = StringBuffer();
 
     buffer.writeln('${ds.title} (${ds.subtitle})');
-    buffer.writeln('Source,Ref #,Guest / Table,Date,Channel / Payment,Items / Details,Net (INR),Tax / GST (INR),Total (INR),Status');
+    buffer.writeln('Source,Ref #,Guest / Table,Date,Days,Channel,Checkout Payment Mode,Items / Details,Net (INR),Tax / GST (INR),Total (INR),Status');
 
     String esc(String s) => '"${s.replaceAll('"', '""')}"';
 
     for (final r in rows) {
       buffer.writeln(
-        '${esc(r.source)},${esc(r.ref)},${esc(r.party)},${esc(r.dateLabel)},${esc(r.methodOrChannel)},${esc(r.itemsDetail)},"${r.netAmount.toStringAsFixed(2)}","${r.taxAmount.toStringAsFixed(2)}","${r.totalAmount.toStringAsFixed(2)}",${esc(r.status)}',
+        '${esc(r.source)},${esc(r.ref)},${esc(r.party)},${esc(r.dateLabel)},${r.source == 'ROOM' ? r.stayDays : '-'},${esc(r.methodOrChannel)},${esc(r.checkoutPayMode)},${esc(r.itemsDetail)},"${r.netAmount.toStringAsFixed(2)}","${r.taxAmount.toStringAsFixed(2)}","${r.totalAmount.toStringAsFixed(2)}",${esc(r.status)}',
       );
+    }
+
+    if (ds.occupancySummaries.isNotEmpty) {
+      buffer.writeln('');
+      buffer.writeln('ROOM OCCUPANCY SUMMARY');
+      buffer.writeln('Guest / Group,Rooms Occupied Count,Room Numbers,Stay Dates,Days / Stay,Total Room-Days,Checkout Payment Mode,Total Billing (INR)');
+      for (final o in ds.occupancySummaries) {
+        buffer.writeln(
+          '${esc(o.guestName)},"${o.roomsOccupiedCount}",${esc(o.roomNumbers.join(', '))},${esc(o.dateRangeLabel)},"${o.daysPerStay}","${o.totalRoomDays}",${esc(o.checkoutPaymentMode)},"${o.totalBilling.toStringAsFixed(2)}"',
+        );
+      }
+      buffer.writeln('"Distinct Rooms Occupied","${ds.distinctRoomsCount}"');
+      buffer.writeln('"Total Occupied Room-Days","${ds.roomNights}"');
     }
 
     buffer.writeln('');
@@ -1072,6 +1149,11 @@ class _ReportsScreenState extends State<ReportsScreen> {
                 _buildBreakdownRow(ds, currency),
               ],
 
+              if (_scope == _ReportScope.rooms || _scope == _ReportScope.combined) ...[
+                const SizedBox(height: 20),
+                _buildRoomOccupancySummaryCard(ds, currency),
+              ],
+
               if (_scope != _ReportScope.rooms) ...[
                 const SizedBox(height: 20),
                 _buildGranularPosReportCard(posStore, currency),
@@ -1110,27 +1192,62 @@ class _ReportsScreenState extends State<ReportsScreen> {
                               ),
                             ],
                           ),
-                          SizedBox(
-                            width: 240,
-                            height: 36,
-                            child: TextField(
-                              onChanged: (v) => setState(() => _searchQuery = v),
-                              style: const TextStyle(fontSize: 12),
-                              decoration: const InputDecoration(
-                                prefixIcon: Icon(Icons.search, size: 17, color: AppTheme.secondary),
-                                hintText: 'Filter rows, room, bill, pay...',
-                                contentPadding: EdgeInsets.symmetric(horizontal: 10),
+                          Wrap(
+                            spacing: 10,
+                            runSpacing: 8,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Container(
+                                height: 36,
+                                padding: const EdgeInsets.symmetric(horizontal: 10),
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(color: AppTheme.borderStrong),
+                                ),
+                                child: DropdownButtonHideUnderline(
+                                  child: DropdownButton<String>(
+                                    value: _payModeFilter,
+                                    isDense: true,
+                                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
+                                    items: const [
+                                      DropdownMenuItem(value: 'All', child: Text('Pay Mode: All')),
+                                      DropdownMenuItem(value: 'UPI', child: Text('Pay Mode: UPI')),
+                                      DropdownMenuItem(value: 'Cash', child: Text('Pay Mode: Cash')),
+                                      DropdownMenuItem(value: 'Card', child: Text('Pay Mode: Card')),
+                                      DropdownMenuItem(value: 'Bank Transfer', child: Text('Pay Mode: Bank Transfer')),
+                                      DropdownMenuItem(value: 'Pre-Paid', child: Text('Pay Mode: Pre-Paid')),
+                                      DropdownMenuItem(value: 'Pending', child: Text('Pay Mode: Pending')),
+                                    ],
+                                    onChanged: (v) {
+                                      if (v != null) setState(() => _payModeFilter = v);
+                                    },
+                                  ),
+                                ),
                               ),
-                            ),
+                              SizedBox(
+                                width: 220,
+                                height: 36,
+                                child: TextField(
+                                  onChanged: (v) => setState(() => _searchQuery = v),
+                                  style: const TextStyle(fontSize: 12),
+                                  decoration: const InputDecoration(
+                                    prefixIcon: Icon(Icons.search, size: 17, color: AppTheme.secondary),
+                                    hintText: 'Filter rows, room, bill, pay...',
+                                    contentPadding: EdgeInsets.symmetric(horizontal: 10),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),
                     ),
                     LayoutBuilder(
                       builder: (ctx, boxConstraints) {
-                        final tableWidth = boxConstraints.maxWidth < 920 ? 920.0 : boxConstraints.maxWidth;
+                        final tableWidth = boxConstraints.maxWidth < 1060 ? 1060.0 : boxConstraints.maxWidth;
                         return Scrollbar(
-                          thumbVisibility: boxConstraints.maxWidth < 920,
+                          thumbVisibility: boxConstraints.maxWidth < 1060,
                           child: SingleChildScrollView(
                             scrollDirection: Axis.horizontal,
                             child: SizedBox(
@@ -1146,7 +1263,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
                                       Expanded(flex: 2, child: Text('REF #', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: AppTheme.textSecondary))),
                                       Expanded(flex: 3, child: Text('GUEST / TABLE', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: AppTheme.textSecondary))),
                                       Expanded(flex: 3, child: Text('ITEMS / STAY', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: AppTheme.textSecondary))),
-                                      Expanded(flex: 2, child: Text('PAY / CHANNEL', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: AppTheme.textSecondary))),
+                                      Expanded(flex: 1, child: Text('DAYS', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: AppTheme.textSecondary))),
+                                      Expanded(flex: 2, child: Text('CHANNEL / INFO', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: AppTheme.textSecondary))),
+                                      Expanded(flex: 3, child: Text('CHECKOUT PAY MODE', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: AppTheme.textSecondary))),
                                       Expanded(flex: 2, child: Text('NET', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: AppTheme.textSecondary))),
                                       Expanded(flex: 2, child: Text('TAX / GST', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: AppTheme.textSecondary))),
                                       Expanded(flex: 2, child: Text('TOTAL', textAlign: TextAlign.right, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: AppTheme.textSecondary))),
@@ -1224,6 +1343,13 @@ class _ReportsScreenState extends State<ReportsScreen> {
                                               child: Text(r.itemsDetail, style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary), maxLines: 2, overflow: TextOverflow.ellipsis),
                                             ),
                                             Expanded(
+                                              flex: 1,
+                                              child: Text(
+                                                r.source == 'ROOM' ? '${r.stayDays}d' : '-',
+                                                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+                                              ),
+                                            ),
+                                            Expanded(
                                               flex: 2,
                                               child: Align(
                                                 alignment: Alignment.centerLeft,
@@ -1233,6 +1359,52 @@ class _ReportsScreenState extends State<ReportsScreen> {
                                                   child: Text(r.methodOrChannel, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: AppTheme.onSecondaryFixed), overflow: TextOverflow.ellipsis),
                                                 ),
                                               ),
+                                            ),
+                                            Expanded(
+                                              flex: 3,
+                                              child: r.source == 'ROOM' && r.reservationId != null && r.reservationId!.isNotEmpty
+                                                  ? Align(
+                                                      alignment: Alignment.centerLeft,
+                                                      child: Container(
+                                                        height: 28,
+                                                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                                                        decoration: BoxDecoration(
+                                                          color: const Color(0xFFF8FAFC),
+                                                          borderRadius: BorderRadius.circular(8),
+                                                          border: Border.all(color: const Color(0xFFCBD5E1)),
+                                                        ),
+                                                        child: DropdownButtonHideUnderline(
+                                                          child: DropdownButton<String>(
+                                                            value: const ['UPI', 'Cash', 'Card', 'Bank Transfer', 'Pre-Paid', 'Pending']
+                                                                    .contains(r.checkoutPayMode)
+                                                                ? r.checkoutPayMode
+                                                                : null,
+                                                            hint: Text(
+                                                              r.checkoutPayMode,
+                                                              style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+                                                            ),
+                                                            isDense: true,
+                                                            style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+                                                            items: const ['UPI', 'Cash', 'Card', 'Bank Transfer', 'Pre-Paid', 'Pending']
+                                                                .map((m) => DropdownMenuItem(value: m, child: Text(m)))
+                                                                .toList(),
+                                                            onChanged: (newMode) {
+                                                              if (newMode != null && newMode != r.checkoutPayMode) {
+                                                                _updateRoomCheckoutPayMode(r.reservationId!, newMode);
+                                                              }
+                                                            },
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    )
+                                                  : Align(
+                                                      alignment: Alignment.centerLeft,
+                                                      child: Container(
+                                                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                                        decoration: BoxDecoration(color: const Color(0xFFF1F5F9), borderRadius: BorderRadius.circular(12)),
+                                                        child: Text(r.checkoutPayMode, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: AppTheme.textPrimary), overflow: TextOverflow.ellipsis),
+                                                      ),
+                                                    ),
                                             ),
                                             Expanded(flex: 2, child: Text(currency.format(r.netAmount), style: const TextStyle(fontSize: 12, color: AppTheme.textPrimary))),
                                             Expanded(flex: 2, child: Text(currency.format(r.taxAmount), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.tertiary))),
@@ -1283,6 +1455,154 @@ class _ReportsScreenState extends State<ReportsScreen> {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildRoomOccupancySummaryCard(_ReportDataset ds, NumberFormat currency) {
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: AppTheme.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppTheme.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 12,
+            runSpacing: 8,
+            children: [
+              const Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Room Occupancy Summary (Rooms Occupied & Stay Days)',
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+                  ),
+                  Text(
+                    'Number of rooms occupied by each guest/group and total days stayed during selected period',
+                    style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                  ),
+                ],
+              ),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFDBEAFE),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Text(
+                      '${ds.distinctRoomsCount} Distinct Room(s) Occupied',
+                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF1D4ED8)),
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFDCFCE7),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Text(
+                      '${ds.roomNights} Total Occupied Day(s)',
+                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF166534)),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          if (ds.occupancySummaries.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 16),
+              child: Text(
+                'No settled room occupancy records found in this date range.',
+                style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary),
+              ),
+            )
+          else
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final w = constraints.maxWidth < 860 ? 860.0 : constraints.maxWidth;
+                return SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: SizedBox(
+                    width: w,
+                    child: Column(
+                      children: [
+                        Container(
+                          color: AppTheme.surfaceLow,
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                          child: const Row(
+                            children: [
+                              Expanded(flex: 3, child: Text('GUEST / GROUP', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: AppTheme.textSecondary))),
+                              Expanded(flex: 2, child: Text('ROOMS OCCUPIED', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: AppTheme.textSecondary))),
+                              Expanded(flex: 2, child: Text('ROOM NOS.', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: AppTheme.textSecondary))),
+                              Expanded(flex: 3, child: Text('STAY DATES', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: AppTheme.textSecondary))),
+                              Expanded(flex: 2, child: Text('DAYS / STAY', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: AppTheme.textSecondary))),
+                              Expanded(flex: 2, child: Text('ROOM-DAYS', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: AppTheme.textSecondary))),
+                              Expanded(flex: 2, child: Text('CHECKOUT PAY MODE', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: AppTheme.textSecondary))),
+                              Expanded(flex: 2, child: Text('BILLING', textAlign: TextAlign.right, style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: AppTheme.textSecondary))),
+                            ],
+                          ),
+                        ),
+                        ...ds.occupancySummaries.map((o) => Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                              decoration: const BoxDecoration(
+                                border: Border(bottom: BorderSide(color: Color(0x1AC3C6D7))),
+                              ),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    flex: 3,
+                                    child: Text(o.guestName, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textPrimary), overflow: TextOverflow.ellipsis),
+                                  ),
+                                  Expanded(
+                                    flex: 2,
+                                    child: Text('${o.roomsOccupiedCount} room(s)', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppTheme.primary)),
+                                  ),
+                                  Expanded(
+                                    flex: 2,
+                                    child: Text(o.roomNumbers.join(', '), style: const TextStyle(fontSize: 11.5, color: AppTheme.textPrimary), overflow: TextOverflow.ellipsis),
+                                  ),
+                                  Expanded(
+                                    flex: 3,
+                                    child: Text(o.dateRangeLabel, style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary), overflow: TextOverflow.ellipsis),
+                                  ),
+                                  Expanded(
+                                    flex: 2,
+                                    child: Text('${o.daysPerStay} day(s)', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: AppTheme.textPrimary)),
+                                  ),
+                                  Expanded(
+                                    flex: 2,
+                                    child: Text('${o.totalRoomDays} day(s)', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF166534))),
+                                  ),
+                                  Expanded(
+                                    flex: 2,
+                                    child: Text(o.checkoutPaymentMode, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppTheme.textPrimary), overflow: TextOverflow.ellipsis),
+                                  ),
+                                  Expanded(
+                                    flex: 2,
+                                    child: Text(currency.format(o.totalBilling), textAlign: TextAlign.right, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textPrimary)),
+                                  ),
+                                ],
+                              ),
+                            )),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+        ],
       ),
     );
   }

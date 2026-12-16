@@ -52,7 +52,7 @@ void main() {
       expect(UserRole.kitchen.canAccessRestaurant, isTrue);
     });
 
-    test('Local Bar vs Restaurant 1 & Restaurant 2 applies +₹20 on alcohol only and reprices cart live', () async {
+    test('Regular Bar vs Executive Bar & Restaurant applies +₹20 on alcohol only and reprices cart live', () async {
       final store = POSStore();
       await store.initialize();
 
@@ -101,15 +101,15 @@ void main() {
       expect(store.cart.firstWhere((c) => c.product.id == '10').priceOverride, 110.0);
       expect(store.cart.firstWhere((c) => c.product.id == '29').priceOverride, 200.0);
 
-      // 3. Switch to Restaurant 2 -> stays +₹20 on alcohol & tables match Restaurant 2
+      // 3. Switch to Restaurant -> stays +₹20 on alcohol & tables match Restaurant
       store.setActiveVenue('restaurant_2');
-      expect(store.activeTable, 'Rooftop R1');
+      expect(store.activeTable, 'Table 1');
       expect(store.pourPrice(brandy, 90), 155.0);
       expect(store.cart.firstWhere((c) => c.product.id == '10').priceOverride, 110.0);
 
-      // 4. Switch back to Local Bar -> reprices down cleanly
+      // 4. Switch back to Regular Bar -> reprices down cleanly
       store.setActiveVenue('local_bar');
-      expect(store.activeTable, startsWith('BAR-'));
+      expect(store.activeTable, startsWith('RB-'));
       expect(store.cart.firstWhere((c) => c.product.id == '10').priceOverride, 90.0);
     });
 
@@ -126,26 +126,26 @@ void main() {
       expect(store.quickPourMl, 90);
 
       final profile = store.storeProfile.copyWith(
-        localBarName: 'Local Bar',
-        restaurant1Name: 'Restaurant 1',
-        restaurant2Name: 'Restaurant 2',
+        localBarName: 'Regular Bar',
+        restaurant1Name: 'Executive Bar',
+        restaurant2Name: 'Restaurant',
         restaurantAlcoholSurcharge: 20.0,
         instantPrintOnPay: true,
       );
       final restoredProfile = StoreProfile.fromMap(profile.toMap());
-      expect(restoredProfile.localBarName, 'Local Bar');
-      expect(restoredProfile.restaurant1Name, 'Restaurant 1');
-      expect(restoredProfile.restaurant2Name, 'Restaurant 2');
+      expect(restoredProfile.localBarName, 'Regular Bar');
+      expect(restoredProfile.restaurant1Name, 'Executive Bar');
+      expect(restoredProfile.restaurant2Name, 'Restaurant');
       expect(restoredProfile.restaurantAlcoholSurcharge, 20.0);
       expect(restoredProfile.instantPrintOnPay, isTrue);
-      expect(restoredProfile.venueLabel('restaurant_1'), 'Restaurant 1');
+      expect(restoredProfile.venueLabel('restaurant_1'), 'Executive Bar');
 
       final order = BillOrder(
         id: 'RES-TEST1',
-        tableNumber: 'REST1-T1',
+        tableNumber: 'EB-1',
         section: 'bar',
         venueId: 'restaurant_1',
-        venueName: 'Restaurant 1',
+        venueName: 'Executive Bar',
         items: const [],
         subtotal: 65,
         cgst: 0,
@@ -158,7 +158,7 @@ void main() {
       );
       final restoredOrder = BillOrder.fromMap(order.toMap());
       expect(restoredOrder.venueId, 'restaurant_1');
-      expect(restoredOrder.venueName, 'Restaurant 1');
+      expect(restoredOrder.venueName, 'Executive Bar');
     });
 
     testWidgets('POSScreen renders 3 venues, All menu, quick pours & quick pay without overflow', (tester) async {
@@ -184,16 +184,16 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
 
-      expect(find.textContaining('Local Bar'), findsWidgets);
-      expect(find.textContaining('Restaurant 1'), findsWidgets);
-      expect(find.textContaining('Restaurant 2'), findsWidgets);
+      expect(find.textContaining('Regular Bar'), findsWidgets);
+      expect(find.textContaining('Executive Bar'), findsWidgets);
+      expect(find.textContaining('Restaurant'), findsWidgets);
       expect(find.text('All'), findsWidgets);
       expect(find.textContaining('Tap Pour:'), findsOneWidget);
       expect(find.textContaining('UPI + Print'), findsOneWidget);
       expect(find.textContaining('Auto-Print ON'), findsOneWidget);
 
-      // Switch to Restaurant 1 and filter to Spirits -> confirm +₹20 badge & updated pricing render cleanly
-      await tester.tap(find.textContaining('Restaurant 1').first);
+      // Switch to Executive Bar and filter to Spirits -> confirm +₹20 badge & updated pricing render cleanly
+      await tester.tap(find.textContaining('Executive Bar').first);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
       expect(store.activeVenue, 'restaurant_1');
@@ -890,6 +890,77 @@ void main() {
       final bad = await store.loginWithPosCredentials('waiter3', 'waiter2123');
       expect(bad['success'], isFalse);
       expect(store.currentUser, isNull);
+    });
+
+    test('Sections (Regular Bar 16, Executive Bar 8, Restaurant 8), Food-only 5% GST, Juice images, and Waiter hides room occupant names', () async {
+      final store = POSStore();
+      await store.initialize();
+
+      // 1. Section names and exact 16 / 8 / 8 table counts
+      expect(store.storeProfile.localBarName, 'Regular Bar');
+      expect(store.storeProfile.restaurant1Name, 'Executive Bar');
+      expect(store.storeProfile.restaurant2Name, 'Restaurant');
+      expect(store.tablesForVenue('local_bar').length, 16);
+      expect(store.tablesForVenue('restaurant_1').length, 8);
+      expect(store.tablesForVenue('restaurant_2').length, 8);
+      expect(store.allTables.length, 32);
+
+      // 2. Juice images (77.jpg, 78.jpg, 79.jpg) exist on disk
+      for (final id in ['77', '78', '79']) {
+        final f = File('assets/images/$id.jpg');
+        expect(f.existsSync(), isTrue, reason: 'Missing assets/images/$id.jpg');
+        expect(f.lengthSync(), greaterThan(1000));
+      }
+
+      // 3. Alcohol 0% GST vs Food 5% GST (only food gets 5% GST)
+      final rum = store.allProducts.firstWhere((p) => p.id == '3'); // ₹35
+      final biriyani = store.allProducts.firstWhere((p) => p.id == '29'); // ₹200
+      final lime = store.allProducts.firstWhere((p) => p.id == '77'); // ₹50
+      store.clearCart();
+      expect(store.addToCart(rum), isTrue);
+      expect(store.cartAlcoholSubtotal, 35.0);
+      expect(store.cartCGST, 0.0);
+      expect(store.cartSGST, 0.0);
+      expect(store.cartGrandTotal, 35.0);
+
+      expect(store.addToCart(biriyani), isTrue); // +₹200 food -> ₹10 GST
+      expect(store.addToCart(lime), isTrue); // +₹50 food/juice -> ₹2.50 GST
+      expect(store.cartAlcoholSubtotal, 35.0);
+      expect(store.cartCGST, 6.25); // 2.5% of ₹250 food only
+      expect(store.cartSGST, 6.25); // 2.5% of ₹250 food only
+      expect(store.cartGrandTotal, 298.0); // 285 + 12.50 = 297.50 -> 298
+      store.clearCart();
+
+      // 4. Waiter hides room occupant name, shows ONLY room number; Admin sees full name
+      final sampleRes = pms_models.Reservation(
+        id: 'res_room_101',
+        reservationNumber: 'VP-2026-9999',
+        guestName: 'Confidential Guest Name',
+        guestEmail: 'guest@example.com',
+        guestPhone: '9876543210',
+        adults: 2,
+        children: 0,
+        checkInDate: '2026-12-16',
+        checkOutDate: '2026-12-17',
+        status: 'CHECKED_IN',
+        totalAmount: 2100,
+        paymentStatus: 'PAID',
+        roomNumber: '101',
+        roomTypeName: 'Deluxe Non-AC Room',
+        channelName: 'Direct',
+        channelCode: 'DIRECT',
+      );
+
+      await store.loginWithPosCredentials('waiter1', 'waiter1123');
+      expect(store.hideRoomOccupantName, isTrue);
+      expect(store.formatRoomLabelForStaff(sampleRes), 'Room 101');
+      expect(store.formatRoomLabelForStaff(sampleRes, includeTag: true), 'Room 101 (In-House)');
+      await store.logout();
+
+      await store.loginWithPosCredentials('admin@varkalapark.in', 'posadmin123');
+      expect(store.hideRoomOccupantName, isFalse);
+      expect(store.formatRoomLabelForStaff(sampleRes), 'Room 101 • Confidential Guest Name');
+      await store.logout();
     });
   });
 }

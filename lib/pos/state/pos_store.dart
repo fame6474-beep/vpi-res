@@ -155,34 +155,37 @@ class POSStore extends ChangeNotifier {
   String _searchQuery = '';
   String restaurantDietaryFilter = 'All'; // 'All' | 'Veg' | 'Non-Veg'
 
-  // Tables
+  // Tables: Regular Bar (16), Executive Bar (8), Restaurant (8)
   List<String> barTables = [
-    'BAR-1', 'BAR-2', 'BAR-3', 'Lounge L1', 'Lounge L2', 'Lounge L3', 'Poolside P1', 'Poolside P2'
+    'RB-1', 'RB-2', 'RB-3', 'RB-4', 'RB-5', 'RB-6', 'RB-7', 'RB-8',
+    'RB-9', 'RB-10', 'RB-11', 'RB-12', 'RB-13', 'RB-14', 'RB-15', 'RB-16',
+    'EB-1', 'EB-2', 'EB-3', 'EB-4', 'EB-5', 'EB-6', 'EB-7', 'EB-8',
   ];
 
   List<String> restaurantTables = [
-    'Table D1', 'Table D2', 'Table D3', 'Table D4', 'Family AC 1', 'Family AC 2',
-    'Rooftop R1', 'Rooftop R2',
+    'Table 1', 'Table 2', 'Table 3', 'Table 4',
+    'Table 5', 'Table 6', 'Table 7', 'Table 8',
   ];
 
   List<String> tablesForVenue(String venueId) {
     switch (venueId) {
       case 'restaurant_1':
-        final r1 = physicalRestaurantTables
-            .where((t) => !t.toLowerCase().contains('rooftop') && !t.toLowerCase().contains('garden'))
+        final eb = barTables
+            .where((t) =>
+                t.toUpperCase().startsWith('EB-') ||
+                t.toLowerCase().contains('exec'))
             .toList();
-        return r1.isNotEmpty ? r1 : physicalRestaurantTables;
+        return eb.isNotEmpty ? eb : barTables;
       case 'restaurant_2':
-        final r2 = <String>[
-          ...physicalRestaurantTables.where((t) => t.toLowerCase().contains('rooftop') || t.toLowerCase().contains('garden')),
-          ...barTables.where((t) => t.toLowerCase().contains('poolside')),
-        ];
-        return r2.isNotEmpty ? r2 : physicalRestaurantTables;
+        return physicalRestaurantTables;
       default:
-        final lb = barTables
-            .where((t) => !t.toLowerCase().contains('poolside'))
+        final rb = barTables
+            .where((t) =>
+                !t.toUpperCase().startsWith('EB-') &&
+                !t.toLowerCase().contains('exec') &&
+                !t.toLowerCase().contains('poolside'))
             .toList();
-        return lb.isNotEmpty ? lb : barTables;
+        return rb.isNotEmpty ? rb : barTables;
     }
   }
 
@@ -190,14 +193,21 @@ class POSStore extends ChangeNotifier {
 
   String venueForTable(String table) {
     final lower = table.toLowerCase();
-    if (lower.contains('rooftop') || lower.contains('poolside') || lower.contains('garden')) {
-      return 'restaurant_2';
+    if (lower.startsWith('eb-') || lower.contains('exec')) {
+      return 'restaurant_1';
     }
-    if (lower.startsWith('bar-') || lower.contains('lounge')) {
+    if (lower.startsWith('rb-') ||
+        lower.startsWith('bar-') ||
+        lower.contains('lounge')) {
       return 'local_bar';
     }
-    if (physicalRestaurantTables.contains(table) || lower.contains('table') || lower.contains('family')) {
-      return 'restaurant_1';
+    if (physicalRestaurantTables.contains(table) ||
+        lower.contains('table') ||
+        lower.contains('family') ||
+        lower.contains('rooftop') ||
+        lower.contains('poolside') ||
+        lower.contains('garden')) {
+      return 'restaurant_2';
     }
     return activeVenue;
   }
@@ -207,24 +217,38 @@ class POSStore extends ChangeNotifier {
 
   int tableCapacity(String table) {
     final lower = table.toLowerCase();
-    if (lower.startsWith('bar-')) return 2;
+    if (lower.startsWith('rb-') || lower.startsWith('bar-')) return 2;
     if (lower.contains('family')) return 6;
-    if (lower.contains('lounge') ||
-        lower.contains('poolside') ||
-        lower.contains('rooftop') ||
-        lower.contains('table')) {
-      return 4;
-    }
     return 4;
   }
 
   String tableSectionZone(String table) {
     final lower = table.toLowerCase();
-    if (lower.contains('poolside') || lower.contains('rooftop')) {
-      return 'Outdoor';
+    if (lower.startsWith('eb-') || lower.contains('exec')) {
+      return storeProfile.restaurant1Name;
     }
-    if (barTables.contains(table)) return 'Bar & Lounge';
-    return 'Indoor Dining';
+    if (barTables.contains(table) ||
+        lower.startsWith('rb-') ||
+        lower.startsWith('bar-') ||
+        lower.contains('lounge')) {
+      return storeProfile.localBarName;
+    }
+    return storeProfile.restaurant2Name;
+  }
+
+  bool get hideRoomOccupantName => currentUser?.role == UserRole.waiter;
+
+  String formatRoomLabelForStaff(
+    hotel_models.Reservation res, {
+    bool includeTag = false,
+  }) {
+    final tag = res.status.trim().toUpperCase() == 'CHECKED_IN'
+        ? 'In-House'
+        : res.checkInDate;
+    final base = hideRoomOccupantName
+        ? 'Room ${res.roomNumber}'
+        : 'Room ${res.roomNumber} • ${res.guestName}';
+    return includeTag ? '$base ($tag)' : base;
   }
 
   String assignedWaiterForTable(String table) => tableWaiters[table] ?? '';
@@ -240,7 +264,7 @@ class POSStore extends ChangeNotifier {
   }
 
   PosOrderType orderType = PosOrderType.table;
-  String _activeTable = 'BAR-1';
+  String _activeTable = 'RB-1';
   String roomNumber = '';
   List<hotel_models.Reservation> inHouseRooms = [];
   hotel_models.Reservation? selectedInHouseRoom;
@@ -453,12 +477,23 @@ class POSStore extends ChangeNotifier {
 
   double _r2(double v) => (v * 100).roundToDouble() / 100.0;
 
+  static bool _isNonAlcoholBarCategory(String cat) {
+    final lower = cat.trim().toLowerCase();
+    return lower == 'mixers & snacks' ||
+        lower == 'mixers' ||
+        lower == 'snacks' ||
+        lower == 'soft drinks' ||
+        lower == 'water' ||
+        lower == 'soda' ||
+        lower == 'juice' ||
+        lower == 'juice menu' ||
+        lower == 'food';
+  }
+
   bool _isPureAlcoholProduct(Product p) =>
       p.section == 'bar' &&
       p.type == 'bar' &&
-      (p.category == 'Spirits' ||
-          p.category == 'Beers' ||
-          p.category == 'Cocktails');
+      !_isNonAlcoholBarCategory(p.category);
 
   double _productAlcoholFraction(Product p) {
     if (p.recipeBom.isNotEmpty) {
@@ -550,9 +585,7 @@ class POSStore extends ChangeNotifier {
     if (m['isAlcohol'] == true) return true;
     return m['section'] == 'bar' &&
         m['type'] == 'bar' &&
-        (m['category'] == 'Spirits' ||
-            m['category'] == 'Beers' ||
-            m['category'] == 'Cocktails');
+        !_isNonAlcoholBarCategory(m['category']?.toString() ?? '');
   }
 
   bool _isBarRevenueItem(Map<String, dynamic> m, String fallbackSection) {
@@ -1023,9 +1056,22 @@ class POSStore extends ChangeNotifier {
       ..clear()
       ..addAll(offlineSync.loadStringList('pos_rotated_pw_ids') ?? const []);
 
-    barTables = offlineSync.loadStringList('bar_tables') ?? barTables;
-    restaurantTables =
-        offlineSync.loadStringList('restaurant_tables') ?? restaurantTables;
+    final tablesMigrated =
+        offlineSync.loadStringList('sections_tables_v3') ?? const [];
+    if (!tablesMigrated.contains('16_8_8')) {
+      await offlineSync.saveStringList('bar_tables', barTables);
+      await offlineSync.saveStringList('restaurant_tables', restaurantTables);
+      await offlineSync.saveStringList('sections_tables_v3', ['16_8_8']);
+    } else {
+      barTables = offlineSync.loadStringList('bar_tables') ?? barTables;
+      restaurantTables =
+          offlineSync.loadStringList('restaurant_tables') ?? restaurantTables;
+    }
+    if (activeVenue == 'local_bar' &&
+        !barTables.contains(_activeTable) &&
+        barTables.isNotEmpty) {
+      _activeTable = tablesForVenue('local_bar').first;
+    }
     barCategories =
         offlineSync.loadStringList('bar_categories') ?? barCategories;
     restaurantCategories =
@@ -2057,6 +2103,12 @@ class POSStore extends ChangeNotifier {
     }
 
     currentUser = matched;
+    if (!ApiService.hasFirebaseIdToken) {
+      await ApiService.signInFirebaseRest(
+        email: matched.email,
+        password: password.trim(),
+      );
+    }
     _cart.clear();
     appliedCoupon = null;
     selectedGuest = null;
@@ -2724,14 +2776,24 @@ class POSStore extends ChangeNotifier {
           (appliedCoupon?.excludeLiquor == true) ? cartCouponDiscount : 0.0,
     );
 
+    final hasBarRev =
+        mergedItems.any((i) => isBarOrderItem(i, activeSection));
+    final hasRestRev =
+        mergedItems.any((i) => !isBarOrderItem(i, activeSection));
+    final derivedSection = existingOpen != null &&
+            (existingOpen.section == 'bar' || existingOpen.section == 'restaurant')
+        ? ((hasBarRev && !hasRestRev)
+            ? 'bar'
+            : (!hasBarRev && hasRestRev
+                ? 'restaurant'
+                : existingOpen.section))
+        : (hasBarRev && !hasRestRev
+            ? 'bar'
+            : (!hasBarRev && hasRestRev ? 'restaurant' : activeSection));
+
     final order = BillOrder(
       id: orderId,
-      section: existingOpen?.section ??
-          (barItems.isNotEmpty && kitchenItems.isEmpty
-              ? 'bar'
-              : (kitchenItems.isNotEmpty && barItems.isEmpty
-                  ? 'restaurant'
-                  : activeSection)),
+      section: derivedSection,
       venueId: existingOpen?.venueId ?? activeVenue,
       venueName: existingOpen?.venueName ?? storeProfile.venueLabel(activeVenue),
       tableNumber: tableUsed,

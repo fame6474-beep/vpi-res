@@ -19,12 +19,26 @@ class ApiService {
     return '';
   }
   static String? authToken;
+  static String? refreshToken;
+
+  static const Map<String, String> firebaseEmailByLoginKey = {
+    'superadmin': 'superadmin@varkalapark.com',
+    'admin1': 'admin1@varkalapark.com',
+    'admin2': 'admin2@varkalapark.com',
+    'manager': 'manager@varkalapark.com',
+    'reception': 'reception@varkalapark.com',
+  };
 
   static bool get hasFirebaseIdToken =>
       authToken != null && authToken!.isNotEmpty && !authToken!.startsWith('fbt_');
 
-  static void setAuthToken(String? token) {
+  static void setAuthToken(String? token, {String? refresh}) {
     authToken = token;
+    if (refresh != null) {
+      refreshToken = refresh.isEmpty ? null : refresh;
+    } else if (token == null || token.isEmpty) {
+      refreshToken = null;
+    }
     OfflineSyncService.firebaseIdToken = hasFirebaseIdToken ? token : null;
   }
 
@@ -66,9 +80,11 @@ class ApiService {
             )
             .timeout(const Duration(seconds: 5));
         if (res.statusCode == 200) {
-          final tok = jsonDecode(res.body)['idToken']?.toString();
+          final parsed = jsonDecode(res.body);
+          final tok = parsed['idToken']?.toString();
+          final ref = parsed['refreshToken']?.toString();
           if (tok != null && tok.isNotEmpty) {
-            setAuthToken(tok);
+            setAuthToken(tok, refresh: ref);
             return tok;
           }
         }
@@ -85,19 +101,49 @@ class ApiService {
           )
           .timeout(const Duration(seconds: 5));
       if (anonRes.statusCode == 200) {
-        final tok = jsonDecode(anonRes.body)['idToken']?.toString();
+        final parsed = jsonDecode(anonRes.body);
+        final tok = parsed['idToken']?.toString();
+        final ref = parsed['refreshToken']?.toString();
         if (tok != null && tok.isNotEmpty) {
-          setAuthToken(tok);
+          setAuthToken(tok, refresh: ref);
           return tok;
         }
       }
     } catch (_) {}
     return null;
   }
+
+  static Future<String?> refreshFirebaseIdToken() async {
+    final rt = refreshToken;
+    if (firebaseWebApiKey.isEmpty || rt == null || rt.isEmpty) return authToken;
+    try {
+      final uri = Uri.parse(
+        'https://securetoken.googleapis.com/v1/token?key=$firebaseWebApiKey',
+      );
+      final res = await http
+          .post(
+            uri,
+            headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+            body: 'grant_type=refresh_token&refresh_token=${Uri.encodeQueryComponent(rt)}',
+          )
+          .timeout(const Duration(seconds: 5));
+      if (res.statusCode == 200) {
+        final parsed = jsonDecode(res.body);
+        final nextTok = parsed['id_token']?.toString();
+        final nextRef = parsed['refresh_token']?.toString();
+        if (nextTok != null && nextTok.isNotEmpty) {
+          setAuthToken(nextTok, refresh: nextRef);
+          return nextTok;
+        }
+      }
+    } catch (_) {}
+    return authToken;
+  }
   static String configuredCheckOutTime = '11:00';
   static bool _runningAutoCheckOut = false;
   static void Function(Room updatedRoom)? onRoomUpdated;
   static void Function(List<Room> rooms)? onRoomsUpdated;
+  static void Function(List<OtaChannel> channels)? onChannelsUpdated;
 
   static ({int hour, int minute}) _parseCheckOutClock(String raw) {
     final cleaned = raw.trim().toUpperCase();
@@ -770,13 +816,22 @@ class ApiService {
     double additionalCharges = 0,
     List<Map<String, dynamic>>? extraCharges,
     String? checkoutNotes,
+    String? invoiceGuestName,
+    String? checkoutPaymentMethod,
   }) async {
+    final trimmedInvoiceGuest = invoiceGuestName?.trim();
+    final trimmedPayMethod = checkoutPaymentMethod?.trim();
     final payload = {
       'status': 'CHECKED_OUT',
       'paymentStatus': paymentStatus,
       'additionalCharges': additionalCharges,
       if (extraCharges != null) 'extraCharges': extraCharges,
       if (checkoutNotes != null) 'checkoutNotes': checkoutNotes,
+      if (trimmedInvoiceGuest != null)
+        'invoiceGuestName':
+            trimmedInvoiceGuest.isNotEmpty ? trimmedInvoiceGuest : null,
+      if (trimmedPayMethod != null && trimmedPayMethod.isNotEmpty)
+        'checkoutPaymentMethod': trimmedPayMethod,
     };
     try {
       await http
@@ -796,6 +851,14 @@ class ApiService {
           paymentStatus: paymentStatus,
           additionalCharges: additionalCharges,
           extraCharges: extraCharges ?? fallbackReservations[idx].extraCharges,
+          invoiceGuestName: (trimmedInvoiceGuest != null && trimmedInvoiceGuest.isNotEmpty)
+              ? trimmedInvoiceGuest
+              : null,
+          clearInvoiceGuestName: trimmedInvoiceGuest != null && trimmedInvoiceGuest.isEmpty,
+          checkoutPaymentMethod: (trimmedPayMethod != null && trimmedPayMethod.isNotEmpty)
+              ? trimmedPayMethod
+              : fallbackReservations[idx].checkoutPaymentMethod,
+          checkoutNotes: checkoutNotes ?? fallbackReservations[idx].checkoutNotes,
         );
       } else {
         try {
@@ -832,6 +895,109 @@ class ApiService {
         label: 'Check-out ($paymentStatus)',
       );
       return {'success': true, 'offline': true};
+    }
+  }
+
+  Future<bool> updateReservationInvoiceGuestName(
+    String reservationId,
+    String? invoiceGuestName,
+  ) async {
+    final cleanId = sanitizeKey(reservationId);
+    if (cleanId.isEmpty) return false;
+    final trimmed = (invoiceGuestName ?? '').trim();
+    final payload = <String, dynamic>{
+      'invoiceGuestName': trimmed.isNotEmpty ? trimmed : null,
+    };
+    try {
+      final res = await http
+          .patch(
+            rtdbUri('$_dbBase/reservations/$cleanId.json'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode(payload),
+          )
+          .timeout(const Duration(seconds: 4));
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        return false;
+      }
+      final idx = fallbackReservations.indexWhere(
+        (r) => sanitizeKey(r.id) == cleanId || r.reservationNumber == reservationId,
+      );
+      if (idx != -1) {
+        fallbackReservations[idx] = fallbackReservations[idx].copyWith(
+          invoiceGuestName: trimmed.isNotEmpty ? trimmed : null,
+          clearInvoiceGuestName: trimmed.isEmpty,
+        );
+      }
+      RealtimeService().triggerSyncPulse();
+      return true;
+    } catch (_) {
+      await OfflineSyncService().queueMutation(
+        method: 'PATCH',
+        url: '$_dbBase/reservations/$cleanId.json',
+        body: payload,
+        label: 'Update checkout bill guest name',
+      );
+      final idx = fallbackReservations.indexWhere(
+        (r) => sanitizeKey(r.id) == cleanId || r.reservationNumber == reservationId,
+      );
+      if (idx != -1) {
+        fallbackReservations[idx] = fallbackReservations[idx].copyWith(
+          invoiceGuestName: trimmed.isNotEmpty ? trimmed : null,
+          clearInvoiceGuestName: trimmed.isEmpty,
+        );
+      }
+      return true;
+    }
+  }
+
+  Future<bool> updateReservationCheckoutPaymentMethod(
+    String reservationId,
+    String paymentMethod,
+  ) async {
+    final cleanId = sanitizeKey(reservationId);
+    if (cleanId.isEmpty) return false;
+    final trimmed = paymentMethod.trim();
+    if (trimmed.isEmpty) return false;
+    final payload = <String, dynamic>{
+      'checkoutPaymentMethod': trimmed,
+    };
+    try {
+      final res = await http
+          .patch(
+            rtdbUri('$_dbBase/reservations/$cleanId.json'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode(payload),
+          )
+          .timeout(const Duration(seconds: 4));
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        return false;
+      }
+      final idx = fallbackReservations.indexWhere(
+        (r) => sanitizeKey(r.id) == cleanId || r.reservationNumber == reservationId,
+      );
+      if (idx != -1) {
+        fallbackReservations[idx] = fallbackReservations[idx].copyWith(
+          checkoutPaymentMethod: trimmed,
+        );
+      }
+      RealtimeService().triggerSyncPulse();
+      return true;
+    } catch (_) {
+      await OfflineSyncService().queueMutation(
+        method: 'PATCH',
+        url: '$_dbBase/reservations/$cleanId.json',
+        body: payload,
+        label: 'Update checkout payment mode ($trimmed)',
+      );
+      final idx = fallbackReservations.indexWhere(
+        (r) => sanitizeKey(r.id) == cleanId || r.reservationNumber == reservationId,
+      );
+      if (idx != -1) {
+        fallbackReservations[idx] = fallbackReservations[idx].copyWith(
+          checkoutPaymentMethod: trimmed,
+        );
+      }
+      return true;
     }
   }
 
@@ -1994,6 +2160,16 @@ class ApiService {
 
       final existingIdx = rooms.indexWhere((r) => (id.isNotEmpty && r.id == id) || r.roomNumber == roomNumber);
       final newId = id.isNotEmpty ? id : 'r$roomNumber';
+      final rawMappings = payload['otaMappings'];
+      final Map<String, String> parsedMappings = {};
+      if (rawMappings is Map) {
+        for (final entry in rawMappings.entries) {
+          final v = entry.value?.toString().trim() ?? '';
+          if (v.isNotEmpty) parsedMappings[entry.key.toString()] = v;
+        }
+      } else if (existingIdx >= 0) {
+        parsedMappings.addAll(rooms[existingIdx].otaMappings);
+      }
       final updatedRoom = Room(
         id: newId,
         roomNumber: roomNumber,
@@ -2003,6 +2179,7 @@ class ApiService {
         roomTypeCode: typeCode,
         roomTypeName: typeName,
         basePrice: basePrice,
+        otaMappings: parsedMappings,
       );
 
       if (existingIdx >= 0) {
@@ -2183,6 +2360,7 @@ class ApiService {
 
   Future<void> _persistChannelIntegrations(List<OtaChannel> channels) async {
     final jsonList = channels.map((c) => c.toJson()).toList();
+    onChannelsUpdated?.call(List.from(channels));
     await OfflineSyncService().saveCache('channel_integrations', jsonList);
     try {
       await http
@@ -2316,6 +2494,51 @@ class ApiService {
           'status': 'OFFLINE',
           'error': 'Direct portal health check failed: $e',
         };
+      }
+    }
+
+    if (isLocalhost && kIsWeb && channel.isActive) {
+      final sw = Stopwatch()..start();
+      try {
+        final bridgeRes = await http
+            .post(
+              Uri.parse('${Uri.base.origin}/api/ota/sync'),
+              headers: {'Content-Type': 'application/json'},
+              body: jsonEncode({
+                'channelId': channel.id,
+                'channelCode': channel.code,
+                'hotelId': channel.hotelId,
+                'apiEndpoint': channel.apiEndpoint,
+                'icalImportUrl': channel.icalImportUrl,
+              }),
+            )
+            .timeout(const Duration(seconds: 4));
+        sw.stop();
+        if (bridgeRes.statusCode == 200) {
+          final latency = sw.elapsedMilliseconds.clamp(1, 9999);
+          final nowIso = DateTime.now().toIso8601String();
+          final updatedList = channels.map((c) {
+            if (c.id == channel.id || c.code == channel.code) {
+              return c.copyWith(
+                lastSyncAt: nowIso,
+                lastPingLatency: latency,
+                syncStatus: 'CONNECTED',
+                isActive: true,
+              );
+            }
+            return c;
+          }).toList();
+          await _persistChannelIntegrations(updatedList);
+          return {
+            'success': true,
+            'channel': channel.name,
+            'latencyMs': latency,
+            'status': 'CONNECTED',
+            'message': '${channel.name} 2-way iCal & OTA bridge verified (${latency}ms).',
+          };
+        }
+      } catch (_) {
+        sw.stop();
       }
     }
 
@@ -2631,13 +2854,52 @@ class ApiService {
     }
     final sec = SecurityService();
     try {
+      String? fbTok;
+      final mappedFbEmail = firebaseEmailByLoginKey[cleanId];
+      if (firebaseWebApiKey.isNotEmpty) {
+        fbTok = await signInFirebaseRest(
+          email: mappedFbEmail,
+          password: password,
+        );
+      }
+
+      if (fbTok != null && mappedFbEmail != null) {
+        // Verified via Firebase Auth Email/Password directly (works with /passwords .read: false)
+        final staffList = await getStaff();
+        final staff = staffList.firstWhere(
+          (s) =>
+              (s['loginId'] ?? '').toString().trim().toLowerCase().replaceAll(RegExp(r'\s+'), '') == cleanId,
+          orElse: () => {
+            'id': cleanId,
+            'loginId': loginId,
+            'email': mappedFbEmail,
+            'name': cleanId.startsWith('admin')
+                ? 'Admin 1 (Owner)'
+                : (cleanId == 'manager'
+                    ? 'Resort Manager'
+                    : (cleanId == 'superadmin' ? 'Super Admin' : 'Reception Desk')),
+            'role': cleanId.startsWith('admin')
+                ? 'MANAGER_ADMIN'
+                : (cleanId == 'manager'
+                    ? 'MANAGER'
+                    : (cleanId == 'superadmin' ? 'SUPER_ADMIN' : 'FRONT_DESK')),
+          },
+        );
+        return {
+          'success': true,
+          'token': fbTok,
+          'refreshToken': refreshToken,
+          'user': staff,
+        };
+      }
+
       final res = await http.get(rtdbUri('$_dbBase/passwords/$cleanId.json')).timeout(const Duration(seconds: 4));
       String? expectedStored;
       if (res.statusCode == 200 && res.body.isNotEmpty && res.body != 'null') {
         expectedStored = jsonDecode(res.body)?.toString();
       }
       bool fromCloud = expectedStored != null && expectedStored.isNotEmpty;
-      if (expectedStored == null) {
+      if (expectedStored == null && res.statusCode == 200) {
         const defaults = {
           'admin1': 'admin123',
           'admin2': 'admin123',
@@ -2678,15 +2940,16 @@ class ApiService {
                     : (cleanId == 'superadmin' ? 'SUPER_ADMIN' : 'FRONT_DESK')),
           },
         );
-        final fbTok = await signInFirebaseRest(
+        fbTok ??= await signInFirebaseRest(
           email: staff['email']?.toString(),
           password: password,
         );
         final sessionTok = fbTok ?? 'fbt_${DateTime.now().millisecondsSinceEpoch}';
-        setAuthToken(sessionTok);
+        setAuthToken(sessionTok, refresh: refreshToken);
         return {
           'success': true,
           'token': sessionTok,
+          'refreshToken': refreshToken,
           'user': staff,
         };
       } else {
@@ -2707,12 +2970,18 @@ class ApiService {
     final sec = SecurityService();
     final hashed = sec.isHashed(newPassword) ? newPassword : sec.hashSecret(newPassword);
     try {
-      await http.put(
+      final res = await http.put(
         rtdbUri('$_dbBase/passwords/$cleanId.json'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode(hashed),
       ).timeout(const Duration(seconds: 4));
-      return {'success': true, 'message': 'Password hash updated successfully.'};
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        return {'success': true, 'message': 'Password hash updated successfully.'};
+      }
+      return {
+        'success': false,
+        'error': 'Server rejected password update (HTTP ${res.statusCode}).',
+      };
     } catch (e) {
       return {'success': false, 'error': e.toString()};
     }

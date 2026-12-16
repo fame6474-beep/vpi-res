@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:intl/intl.dart';
@@ -7,6 +8,7 @@ import 'package:printing/printing.dart';
 import '../models/models.dart';
 import '../utils/pdf_exporter.dart';
 import '../widgets/pdf_preview_dialog.dart';
+import 'api_service.dart';
 
 class PdfService {
   /// Loads bundled local Roboto fonts first so PDF export stays 100% offline-ready.
@@ -34,21 +36,26 @@ class PdfService {
     required PropertySettings property,
     BuildContext? context,
     bool printDirectly = false,
+    bool allowEditInvoiceGuestName = false,
+    void Function(String? updatedInvoiceGuestName)? onInvoiceGuestNameChanged,
   }) async {
-    final doc = pw.Document();
     final fonts = await _loadPdfFonts();
 
-    doc.addPage(
-      _buildInvoicePdfPage(
-        reservation: reservation,
-        property: property,
-        ttfRegular: fonts.regular,
-        ttfBold: fonts.bold,
-        ttfFallback: fonts.fallback,
-      ),
-    );
+    Future<Uint8List> buildBytes(Reservation target) async {
+      final doc = pw.Document();
+      doc.addPage(
+        _buildInvoicePdfPage(
+          reservation: target,
+          property: property,
+          ttfRegular: fonts.regular,
+          ttfBold: fonts.bold,
+          ttfFallback: fonts.fallback,
+        ),
+      );
+      return doc.save();
+    }
 
-    final bytes = await doc.save();
+    final bytes = await buildBytes(reservation);
     final fileName = 'Invoice_${reservation.reservationNumber}.pdf';
     if (printDirectly) {
       await Printing.layoutPdf(
@@ -57,12 +64,38 @@ class PdfService {
       );
       return;
     }
+    final canEditGuestName =
+        allowEditInvoiceGuestName || reservation.status.trim().toUpperCase() == 'CHECKED_OUT';
     if (context != null && context.mounted) {
       await PdfPreviewDialog.show(
         context,
         bytes: bytes,
         fileName: fileName,
         title: 'Tax Invoice Preview — #${reservation.reservationNumber}',
+        initialInvoiceGuestName: canEditGuestName ? reservation.effectiveInvoiceGuestName : null,
+        defaultInvoiceGuestName: canEditGuestName ? reservation.guestName : null,
+        onRegenerateWithGuestName: canEditGuestName
+            ? (editedName) async {
+                final trimmed = editedName.trim();
+                final normalizedOverride =
+                    (trimmed.isEmpty || trimmed == reservation.guestName.trim()) ? null : trimmed;
+                final updatedRes = reservation.copyWith(
+                  invoiceGuestName: normalizedOverride,
+                  clearInvoiceGuestName: normalizedOverride == null,
+                );
+                final updatedBytes = await buildBytes(updatedRes);
+                if (reservation.id.isNotEmpty) {
+                  try {
+                    await ApiService().updateReservationInvoiceGuestName(
+                      reservation.id,
+                      normalizedOverride,
+                    );
+                  } catch (_) {}
+                }
+                onInvoiceGuestNameChanged?.call(normalizedOverride);
+                return updatedBytes;
+              }
+            : null,
       );
       return;
     }
@@ -109,6 +142,8 @@ class PdfService {
     required PropertySettings property,
     BuildContext? context,
     bool printDirectly = false,
+    bool allowEditInvoiceGuestName = false,
+    void Function(String? updatedInvoiceGuestName)? onInvoiceGuestNameChanged,
   }) async {
     if (groupReservations.isEmpty) return;
     if (groupReservations.length == 1) {
@@ -117,24 +152,30 @@ class PdfService {
         property: property,
         context: context,
         printDirectly: printDirectly,
+        allowEditInvoiceGuestName: allowEditInvoiceGuestName,
+        onInvoiceGuestNameChanged: onInvoiceGuestNameChanged,
       );
     }
 
-    final doc = pw.Document();
     final fonts = await _loadPdfFonts();
 
-    doc.addPage(
-      _buildCombinedGroupInvoicePdfPage(
-        groupReservations: groupReservations,
-        property: property,
-        ttfRegular: fonts.regular,
-        ttfBold: fonts.bold,
-        ttfFallback: fonts.fallback,
-      ),
-    );
+    Future<Uint8List> buildBytes(List<Reservation> targetList) async {
+      final doc = pw.Document();
+      doc.addPage(
+        _buildCombinedGroupInvoicePdfPage(
+          groupReservations: targetList,
+          property: property,
+          ttfRegular: fonts.regular,
+          ttfBold: fonts.bold,
+          ttfFallback: fonts.fallback,
+        ),
+      );
+      return doc.save();
+    }
 
-    final baseNum = groupReservations.first.baseGroupNumber;
-    final bytes = await doc.save();
+    final primary = groupReservations.first;
+    final baseNum = primary.baseGroupNumber;
+    final bytes = await buildBytes(groupReservations);
     final fileName = 'Combined_Master_Invoice_$baseNum.pdf';
     if (printDirectly) {
       await Printing.layoutPdf(
@@ -143,12 +184,42 @@ class PdfService {
       );
       return;
     }
+    final canEditGuestName = allowEditInvoiceGuestName ||
+        groupReservations.any((r) => r.status.trim().toUpperCase() == 'CHECKED_OUT');
     if (context != null && context.mounted) {
       await PdfPreviewDialog.show(
         context,
         bytes: bytes,
         fileName: fileName,
         title: 'Master Group Invoice Preview — #$baseNum',
+        initialInvoiceGuestName: canEditGuestName ? primary.effectiveInvoiceGuestName : null,
+        defaultInvoiceGuestName: canEditGuestName ? primary.guestName : null,
+        onRegenerateWithGuestName: canEditGuestName
+            ? (editedName) async {
+                final trimmed = editedName.trim();
+                final normalizedOverride =
+                    (trimmed.isEmpty || trimmed == primary.guestName.trim()) ? null : trimmed;
+                final updatedPrimary = primary.copyWith(
+                  invoiceGuestName: normalizedOverride,
+                  clearInvoiceGuestName: normalizedOverride == null,
+                );
+                final updatedGroup = [
+                  updatedPrimary,
+                  ...groupReservations.skip(1),
+                ];
+                final updatedBytes = await buildBytes(updatedGroup);
+                if (primary.id.isNotEmpty) {
+                  try {
+                    await ApiService().updateReservationInvoiceGuestName(
+                      primary.id,
+                      normalizedOverride,
+                    );
+                  } catch (_) {}
+                }
+                onInvoiceGuestNameChanged?.call(normalizedOverride);
+                return updatedBytes;
+              }
+            : null,
       );
       return;
     }
@@ -362,7 +433,7 @@ class PdfService {
                         ),
                         pw.SizedBox(height: 5),
                         pw.Text(
-                          primary.guestName,
+                          primary.effectiveInvoiceGuestName,
                           style: pw.TextStyle(
                             fontSize: 11,
                             fontWeight: pw.FontWeight.bold,
@@ -863,7 +934,7 @@ class PdfService {
                         ),
                         pw.SizedBox(height: 5),
                         pw.Text(
-                          reservation.guestName,
+                          reservation.effectiveInvoiceGuestName,
                           style: pw.TextStyle(
                             fontSize: 11,
                             fontWeight: pw.FontWeight.bold,
@@ -1255,11 +1326,19 @@ class PdfService {
   }) async {
     final doc = pw.Document();
     final gstStr = property.gstPercent.toStringAsFixed(property.gstPercent % 1 == 0 ? 0 : 1);
+    final occupancySummaries = Reservation.summarizeOccupancy(reservations);
+    final distinctRoomsCount = reservations
+        .where((r) => r.status.trim().toUpperCase() != 'CANCELLED')
+        .map((r) => r.roomNumber.trim())
+        .where((n) => n.isNotEmpty)
+        .toSet()
+        .length;
+    final totalRoomDays = occupancySummaries.fold<int>(0, (s, o) => s + o.totalRoomDays);
 
     doc.addPage(
       pw.MultiPage(
-        pageFormat: PdfPageFormat.a4,
-        margin: const pw.EdgeInsets.all(28),
+        pageFormat: PdfPageFormat.a4.landscape,
+        margin: const pw.EdgeInsets.all(24),
         build: (ctx) => [
           pw.Text(
             '${property.name} - Financial & GST Audit Report',
@@ -1270,34 +1349,65 @@ class PdfService {
             '${property.address}, ${property.city} | Hospitality GST Rate: $gstStr%',
             style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey700),
           ),
-          pw.SizedBox(height: 16),
+          pw.SizedBox(height: 14),
           pw.Row(
             children: [
               _summaryBox('Gross Revenue', 'Rs. ${totalRevenue.toStringAsFixed(0)}'),
-              pw.SizedBox(width: 10),
+              pw.SizedBox(width: 8),
               _summaryBox('GST Collected ($gstStr%)', 'Rs. ${gstTax.toStringAsFixed(0)}'),
-              pw.SizedBox(width: 10),
+              pw.SizedBox(width: 8),
               _summaryBox('Net Accommodation', 'Rs. ${baseAccommodation.toStringAsFixed(0)}'),
+              pw.SizedBox(width: 8),
+              _summaryBox('Rooms Occupied', '$distinctRoomsCount Rooms ($totalRoomDays Days)'),
             ],
           ),
-          pw.SizedBox(height: 18),
+          pw.SizedBox(height: 16),
           pw.TableHelper.fromTextArray(
-            headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold, color: PdfColors.white, fontSize: 9),
+            headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold, color: PdfColors.white, fontSize: 8.5),
             headerDecoration: pw.BoxDecoration(color: PdfColor.fromHex('#131B2E')),
-            cellStyle: const pw.TextStyle(fontSize: 8.5),
-            cellPadding: const pw.EdgeInsets.all(6),
-            headers: ['Folio #', 'Guest', 'Room', 'Dates', 'Channel', 'Total (INR)'],
+            cellStyle: const pw.TextStyle(fontSize: 8),
+            cellPadding: const pw.EdgeInsets.all(5),
+            headers: ['Folio #', 'Guest', 'Room', 'Dates', 'Days', 'Channel', 'Checkout Pay Mode', 'Total (INR)'],
             data: reservations
                 .map((r) => [
                       '#${r.reservationNumber}',
-                      r.guestName,
+                      r.effectiveInvoiceGuestName,
                       r.roomNumber,
                       '${r.checkInDate} -> ${r.checkOutDate}',
+                      '${r.stayDays}',
                       r.channelName,
+                      r.effectiveCheckoutPaymentMethod,
                       'Rs. ${r.totalAmount.toStringAsFixed(0)}',
                     ])
                 .toList(),
           ),
+          if (occupancySummaries.isNotEmpty) ...[
+            pw.SizedBox(height: 16),
+            pw.Text(
+              'Room Occupancy Summary (Rooms Occupied & Stay Days)',
+              style: pw.TextStyle(fontSize: 11.5, fontWeight: pw.FontWeight.bold, color: PdfColor.fromHex('#0F172A')),
+            ),
+            pw.SizedBox(height: 6),
+            pw.TableHelper.fromTextArray(
+              headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold, color: PdfColors.white, fontSize: 8),
+              headerDecoration: pw.BoxDecoration(color: PdfColor.fromHex('#004AC6')),
+              cellStyle: const pw.TextStyle(fontSize: 8),
+              cellPadding: const pw.EdgeInsets.all(5),
+              headers: ['Guest / Group', 'Rooms Occupied', 'Room Numbers', 'Stay Dates', 'Days / Stay', 'Total Room-Days', 'Checkout Pay Mode', 'Total (INR)'],
+              data: occupancySummaries
+                  .map((o) => [
+                        o.guestName,
+                        '${o.roomsOccupiedCount}',
+                        o.roomNumbers.join(', '),
+                        o.dateRangeLabel,
+                        '${o.daysPerStay}',
+                        '${o.totalRoomDays}',
+                        o.checkoutPaymentMode,
+                        'Rs. ${o.totalBilling.toStringAsFixed(0)}',
+                      ])
+                  .toList(),
+            ),
+          ],
         ],
       ),
     );
@@ -1326,6 +1436,9 @@ class PdfService {
     required List<Map<String, String>> summaryBoxes,
     required List<Map<String, dynamic>> sectionSummaries,
     required List<Map<String, dynamic>> ledgerRows,
+    List<GuestOccupancySummary> occupancySummaries = const [],
+    int distinctRoomsCount = 0,
+    int totalRoomDays = 0,
     BuildContext? context,
   }) async {
     final doc = pw.Document();
@@ -1333,8 +1446,8 @@ class PdfService {
 
     doc.addPage(
       pw.MultiPage(
-        pageFormat: PdfPageFormat.a4,
-        margin: const pw.EdgeInsets.all(24),
+        pageFormat: PdfPageFormat.a4.landscape,
+        margin: const pw.EdgeInsets.all(22),
         build: (ctx) => [
           pw.Row(
             mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
@@ -1441,20 +1554,57 @@ class PdfService {
             headerDecoration: pw.BoxDecoration(color: PdfColor.fromHex('#004AC6')),
             cellStyle: const pw.TextStyle(fontSize: 7.5),
             cellPadding: const pw.EdgeInsets.all(4.5),
-            headers: ['Source', 'Ref #', 'Guest / Table', 'Date', 'Channel / Pay', 'Net (INR)', 'Tax (INR)', 'Total (INR)'],
+            headers: ['Source', 'Ref #', 'Guest / Table', 'Date', 'Days', 'Channel / Info', 'Checkout Pay Mode', 'Net (INR)', 'Tax (INR)', 'Total (INR)'],
             data: ledgerRows
                 .map((r) => [
                       (r['source'] ?? '').toString(),
                       (r['ref'] ?? '').toString(),
                       (r['party'] ?? '').toString(),
                       (r['date'] ?? '').toString(),
-                      (r['method'] ?? '').toString(),
+                      (r['days'] ?? '-').toString(),
+                      (r['channel'] ?? r['method'] ?? '').toString(),
+                      (r['payMode'] ?? r['method'] ?? '').toString(),
                       (r['net'] ?? '').toString(),
                       (r['tax'] ?? '').toString(),
                       (r['total'] ?? '').toString(),
                     ])
                 .toList(),
           ),
+          if (occupancySummaries.isNotEmpty) ...[
+            pw.SizedBox(height: 16),
+            pw.Text(
+              'Room Occupancy Summary — $distinctRoomsCount Distinct Room(s) • $totalRoomDays Occupied Room-Day(s)',
+              style: pw.TextStyle(
+                fontSize: 11,
+                fontWeight: pw.FontWeight.bold,
+                color: PdfColor.fromHex('#0F172A'),
+              ),
+            ),
+            pw.SizedBox(height: 6),
+            pw.TableHelper.fromTextArray(
+              headerStyle: pw.TextStyle(
+                fontWeight: pw.FontWeight.bold,
+                color: PdfColors.white,
+                fontSize: 8,
+              ),
+              headerDecoration: pw.BoxDecoration(color: PdfColor.fromHex('#131B2E')),
+              cellStyle: const pw.TextStyle(fontSize: 7.5),
+              cellPadding: const pw.EdgeInsets.all(4.5),
+              headers: ['Guest / Group', 'Rooms Occupied', 'Room Numbers', 'Stay Dates', 'Days / Stay', 'Total Room-Days', 'Checkout Pay Mode', 'Billing (INR)'],
+              data: occupancySummaries
+                  .map((o) => [
+                        o.guestName,
+                        '${o.roomsOccupiedCount}',
+                        o.roomNumbers.join(', '),
+                        o.dateRangeLabel,
+                        '${o.daysPerStay}',
+                        '${o.totalRoomDays}',
+                        o.checkoutPaymentMode,
+                        'Rs. ${o.totalBilling.toStringAsFixed(0)}',
+                      ])
+                  .toList(),
+            ),
+          ],
         ],
       ),
     );
@@ -1481,6 +1631,7 @@ class PdfService {
     required int inHouseCount,
     required int departuresCount,
     required double totalRevenue,
+    String periodLabel = 'All Records',
   }) async {
     final doc = pw.Document();
     final gstPct = property.gstPercent;
@@ -1491,10 +1642,36 @@ class PdfService {
     final netAccommodation = totalRevenue - gstTax;
     final nowStr = DateFormat('dd MMM yyyy, hh:mm a').format(DateTime.now());
 
+    final activeReservations = reservations
+        .where((r) => r.status.trim().toUpperCase() != 'CANCELLED')
+        .toList();
+    final occupancySummaries = Reservation.summarizeOccupancy(activeReservations);
+    final distinctRoomsOccupied = activeReservations
+        .map((r) => r.roomNumber.trim())
+        .where((rm) => rm.isNotEmpty)
+        .toSet();
+    final totalOccupiedRoomDays =
+        occupancySummaries.fold<int>(0, (sum, o) => sum + o.totalRoomDays);
+
+    // Aggregate per-room stays & days
+    final Map<String, ({String category, int stays, int days, double rev})> roomStats = {};
+    for (final r in activeReservations) {
+      final rm = r.roomNumber.trim();
+      final prev = roomStats[rm];
+      roomStats[rm] = (
+        category: prev?.category ?? r.roomTypeName,
+        stays: (prev?.stays ?? 0) + 1,
+        days: (prev?.days ?? 0) + r.stayDays,
+        rev: (prev?.rev ?? 0.0) + r.grandTotal,
+      );
+    }
+    final sortedRoomKeys = roomStats.keys.toList()
+      ..sort((a, b) => (int.tryParse(a) ?? 999).compareTo(int.tryParse(b) ?? 999));
+
     doc.addPage(
       pw.MultiPage(
-        pageFormat: PdfPageFormat.a4,
-        margin: const pw.EdgeInsets.all(24),
+        pageFormat: PdfPageFormat.a4.landscape,
+        margin: const pw.EdgeInsets.all(22),
         build: (ctx) => [
           // Header Banner
           pw.Row(
@@ -1537,7 +1714,7 @@ class PdfService {
                       style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, color: PdfColor.fromHex('#004AC6')),
                     ),
                     pw.Text(
-                      'Generated: $nowStr',
+                      'Period: $periodLabel • Generated: $nowStr',
                       style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey800),
                     ),
                   ],
@@ -1550,11 +1727,11 @@ class PdfService {
           // Operational KPI Summary Cards
           pw.Row(
             children: [
-              _summaryBox('Occupancy Rate', '$occupancyPct% (${rooms.where((r) => r.status == 'OCCUPIED').length}/${rooms.length})'),
+              _summaryBox('Rooms Occupied', '${distinctRoomsOccupied.length} / ${rooms.isNotEmpty ? rooms.length : 15} ($totalOccupiedRoomDays Room-Days)'),
               pw.SizedBox(width: 8),
-              _summaryBox("Today's Arrivals", '$arrivalsCount Bookings'),
+              _summaryBox('Live Occupancy', '$occupancyPct% (${rooms.where((r) => r.status == 'OCCUPIED').length}/${rooms.length})'),
               pw.SizedBox(width: 8),
-              _summaryBox('In-House Guests', '$inHouseCount Resident'),
+              _summaryBox("Arrivals / In-House", '$arrivalsCount Arr • $inHouseCount In'),
               pw.SizedBox(width: 8),
               _summaryBox('Total Realized Revenue', 'Rs. ${totalRevenue.toStringAsFixed(0)}'),
             ],
@@ -1563,15 +1740,15 @@ class PdfService {
 
           // Section 1: Detailed Guest Reservation & Arrivals Manifest
           pw.Text(
-            '1. Detailed Guest & Arrivals Ledger (${reservations.length} Active Records)',
-            style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold, color: PdfColor.fromHex('#0F172A')),
+            '1. Detailed Guest & Arrivals Ledger (${reservations.length} Records • $periodLabel)',
+            style: pw.TextStyle(fontSize: 11.5, fontWeight: pw.FontWeight.bold, color: PdfColor.fromHex('#0F172A')),
           ),
           pw.SizedBox(height: 6),
           pw.TableHelper.fromTextArray(
-            headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold, color: PdfColors.white, fontSize: 8),
+            headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold, color: PdfColors.white, fontSize: 7.5),
             headerDecoration: pw.BoxDecoration(color: PdfColor.fromHex('#004AC6')),
-            cellStyle: const pw.TextStyle(fontSize: 7.5),
-            cellPadding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+            cellStyle: const pw.TextStyle(fontSize: 7.2),
+            cellPadding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 3.5),
             headers: [
               'Folio #',
               'Guest Name',
@@ -1579,7 +1756,9 @@ class PdfService {
               'Room',
               'Category',
               'Dates',
+              'Days',
               'Channel',
+              'Checkout Pay Mode',
               'Total (INR)',
               'Payment',
               'Status',
@@ -1587,13 +1766,15 @@ class PdfService {
             data: reservations
                 .map((r) => [
                       '#${r.reservationNumber}',
-                      r.guestName,
+                      r.effectiveInvoiceGuestName,
                       r.guestPhone ?? '-',
                       'Rm ${r.roomNumber}',
                       r.roomTypeName,
                       '${r.checkInDate} -> ${r.checkOutDate}',
+                      '${r.stayDays}',
                       r.channelName,
-                      'Rs. ${r.totalAmount.toStringAsFixed(0)}',
+                      r.effectiveCheckoutPaymentMethod,
+                      'Rs. ${r.grandTotal.toStringAsFixed(0)}',
                       r.paymentStatus,
                       r.status,
                     ])
@@ -1601,9 +1782,74 @@ class PdfService {
           ),
           pw.SizedBox(height: 14),
 
-          // Section 2: Financial & Tax Ledger Breakdown
+          // Section 2: Room Occupancy Summary (Rooms Occupied & Stay Days)
           pw.Text(
-            '2. Financial & Hospitality GST Audit Breakdown',
+            '2. Room Occupancy Summary (${distinctRoomsOccupied.length} Distinct Rooms Occupied • $totalOccupiedRoomDays Total Room-Days)',
+            style: pw.TextStyle(fontSize: 11.5, fontWeight: pw.FontWeight.bold, color: PdfColor.fromHex('#0F172A')),
+          ),
+          pw.SizedBox(height: 6),
+          if (occupancySummaries.isEmpty)
+            pw.Text('No occupied stays found for this period.', style: const pw.TextStyle(fontSize: 8.5, color: PdfColors.grey700))
+          else ...[
+            pw.TableHelper.fromTextArray(
+              headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold, color: PdfColors.white, fontSize: 7.5),
+              headerDecoration: pw.BoxDecoration(color: PdfColor.fromHex('#131B2E')),
+              cellStyle: const pw.TextStyle(fontSize: 7.5),
+              cellPadding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 3.5),
+              headers: [
+                'Guest / Group',
+                'Rooms Occupied',
+                'Room Numbers',
+                'Stay Dates',
+                'Days / Stay',
+                'Total Room-Days',
+                'Checkout Pay Mode',
+                'Total Billing (INR)',
+              ],
+              data: occupancySummaries
+                  .map((o) => [
+                        o.guestName,
+                        '${o.roomsOccupiedCount}',
+                        o.roomNumbers.join(', '),
+                        o.dateRangeLabel,
+                        '${o.daysPerStay}',
+                        '${o.totalRoomDays}',
+                        o.checkoutPaymentMode,
+                        'Rs. ${o.totalBilling.toStringAsFixed(0)}',
+                      ])
+                  .toList(),
+            ),
+            if (sortedRoomKeys.isNotEmpty) ...[
+              pw.SizedBox(height: 10),
+              pw.Text(
+                'Per-Room Utilization Breakdown',
+                style: pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold, color: PdfColor.fromHex('#334155')),
+              ),
+              pw.SizedBox(height: 4),
+              pw.TableHelper.fromTextArray(
+                headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold, color: PdfColors.white, fontSize: 7.5),
+                headerDecoration: pw.BoxDecoration(color: PdfColor.fromHex('#334155')),
+                cellStyle: const pw.TextStyle(fontSize: 7.2),
+                cellPadding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+                headers: ['Room #', 'Category', 'Times Occupied', 'Total Days Occupied', 'Revenue (INR)'],
+                data: sortedRoomKeys.map((rm) {
+                  final st = roomStats[rm]!;
+                  return [
+                    'Room $rm',
+                    st.category,
+                    '${st.stays}',
+                    '${st.days} day(s)',
+                    'Rs. ${st.rev.toStringAsFixed(0)}',
+                  ];
+                }).toList(),
+              ),
+            ],
+          ],
+          pw.SizedBox(height: 14),
+
+          // Section 3: Financial & Tax Ledger Breakdown
+          pw.Text(
+            '3. Financial & Hospitality GST Audit Breakdown',
             style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold, color: PdfColor.fromHex('#0F172A')),
           ),
           pw.SizedBox(height: 6),

@@ -1243,9 +1243,9 @@ class StoreProfile {
     this.aiStockScanEnabled = true,
     this.disabledCategories = const [],
     this.geminiApiKey = '',
-    this.localBarName = 'Local Bar',
-    this.restaurant1Name = 'Restaurant 1',
-    this.restaurant2Name = 'Restaurant 2',
+    this.localBarName = 'Regular Bar',
+    this.restaurant1Name = 'Executive Bar',
+    this.restaurant2Name = 'Restaurant',
     this.restaurantAlcoholSurcharge = 20.0,
     this.instantPrintOnPay = true,
   });
@@ -1352,6 +1352,16 @@ class StoreProfile {
 
   bool isRestaurantVenue(String venueId) =>
       venueId == 'restaurant_1' || venueId == 'restaurant_2';
+
+  static String _migrateOutletName(
+    String? raw, {
+    required String legacyDefault,
+    required String modernDefault,
+  }) {
+    final trimmed = raw?.trim() ?? '';
+    if (trimmed.isEmpty || trimmed == legacyDefault) return modernDefault;
+    return trimmed;
+  }
 
   String venueLabel(String venueId) {
     switch (venueId) {
@@ -1465,9 +1475,21 @@ class StoreProfile {
                 .toList() ??
             const [],
         geminiApiKey: map['geminiApiKey']?.toString() ?? '',
-        localBarName: map['localBarName']?.toString() ?? 'Local Bar',
-        restaurant1Name: map['restaurant1Name']?.toString() ?? 'Restaurant 1',
-        restaurant2Name: map['restaurant2Name']?.toString() ?? 'Restaurant 2',
+        localBarName: _migrateOutletName(
+          map['localBarName']?.toString(),
+          legacyDefault: 'Local Bar',
+          modernDefault: 'Regular Bar',
+        ),
+        restaurant1Name: _migrateOutletName(
+          map['restaurant1Name']?.toString(),
+          legacyDefault: 'Restaurant 1',
+          modernDefault: 'Executive Bar',
+        ),
+        restaurant2Name: _migrateOutletName(
+          map['restaurant2Name']?.toString(),
+          legacyDefault: 'Restaurant 2',
+          modernDefault: 'Restaurant',
+        ),
         restaurantAlcoholSurcharge:
             (map['restaurantAlcoholSurcharge'] as num?)?.toDouble() ?? 20.0,
         instantPrintOnPay: map['instantPrintOnPay'] != false,

@@ -251,6 +251,8 @@ class _SuperAdminConsoleScreenState extends State<SuperAdminConsoleScreen> with 
             ),
             child: TabBar(
               controller: _tabController,
+              isScrollable: true,
+              tabAlignment: TabAlignment.start,
               labelColor: AppTheme.primary,
               unselectedLabelColor: AppTheme.textSecondary,
               indicatorColor: AppTheme.primary,
@@ -287,87 +289,111 @@ class _SuperAdminConsoleScreenState extends State<SuperAdminConsoleScreen> with 
   // 1. Master Header Banner
   Widget _buildMasterHeader() {
     return Container(
+      width: double.infinity,
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
         color: const Color(0xFF0F172A), // Dark slate executive background
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: const Color(0xFF1E293B)),
       ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Row(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final isNarrow = constraints.maxWidth < 840;
+          final ghostSwitch = Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: const Color(0xFF1E293B),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: const Color(0xFF334155)),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.visibility_off_outlined, size: 15, color: Color(0xFF38BDF8)),
+                const SizedBox(width: 6),
+                Text(
+                  _auth.isGhostMode ? 'Ghost Mode: ON' : 'Ghost Mode: OFF',
+                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.white),
+                ),
+                const SizedBox(width: 6),
+                Switch(
+                  value: _auth.isGhostMode,
+                  activeThumbColor: const Color(0xFF38BDF8),
+                  onChanged: (v) => _auth.toggleGhostMode(v),
+                ),
+              ],
+            ),
+          );
+
+          final leftInfo = Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Container(
-                width: 48,
-                height: 48,
+                width: 46,
+                height: 46,
                 decoration: BoxDecoration(
                   color: const Color(0xFF0284C7).withValues(alpha: 0.2),
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(color: const Color(0xFF0284C7)),
                 ),
-                child: const Icon(Icons.admin_panel_settings_outlined, color: Color(0xFF38BDF8), size: 28),
+                child: const Icon(Icons.admin_panel_settings_outlined, color: Color(0xFF38BDF8), size: 26),
               ),
               const SizedBox(width: 14),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      const Text(
-                        'Super Admin Master Oversight & Governance Center',
-                        style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white),
-                      ),
-                      const SizedBox(width: 10),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF15803D),
-                          borderRadius: BorderRadius.circular(20),
-                        ),
-                        child: const Text('GOD-MODE ACTIVE', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.bold, color: Colors.white)),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  const Text(
-                    'Supreme oversight: Full real-time surveillance of all Admin activities, secret profit margins, and god-mode access controls.',
-                    style: TextStyle(fontSize: 11.5, color: Color(0xFF94A3B8)),
-                  ),
-                ],
-              ),
-            ],
-          ),
-          Row(
-            children: [
-              // Ghost Mode Switch
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF1E293B),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: const Color(0xFF334155)),
-                ),
-                child: Row(
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Icon(Icons.visibility_off_outlined, size: 15, color: Color(0xFF38BDF8)),
-                    const SizedBox(width: 6),
-                    Text(
-                      _auth.isGhostMode ? 'Ghost Mode: ON' : 'Ghost Mode: OFF',
-                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.white),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        const Text(
+                          'Super Admin Master Oversight & Governance Center',
+                          style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: Colors.white),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF15803D),
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: const Text('GOD-MODE ACTIVE', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.bold, color: Colors.white)),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 6),
-                    Switch(
-                      value: _auth.isGhostMode,
-                      activeColor: const Color(0xFF38BDF8),
-                      onChanged: (v) => _auth.toggleGhostMode(v),
+                    const SizedBox(height: 4),
+                    const Text(
+                      'Supreme oversight: Full real-time surveillance of all Admin activities, secret profit margins, and god-mode access controls.',
+                      style: TextStyle(fontSize: 11.5, color: Color(0xFF94A3B8)),
                     ),
                   ],
                 ),
               ),
             ],
-          ),
-        ],
+          );
+
+          if (isNarrow) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                leftInfo,
+                const SizedBox(height: 12),
+                ghostSwitch,
+              ],
+            );
+          }
+
+          return Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(child: leftInfo),
+              const SizedBox(width: 14),
+              ghostSwitch,
+            ],
+          );
+        },
       ),
     );
   }
@@ -377,68 +403,91 @@ class _SuperAdminConsoleScreenState extends State<SuperAdminConsoleScreen> with 
     final allLogs = _audit.entries;
     final adminLogsCount = allLogs.where((l) => l.isAdminActivity).length;
 
-    return Row(
-      children: [
-        _kpiCard(
-          title: 'Admin Activity Surveillance',
-          val: '$adminLogsCount Events',
-          sub: 'Live logging of Admin 1 & 2 actions',
-          icon: Icons.remove_red_eye_outlined,
-          color: const Color(0xFF0284C7),
-        ),
-        const SizedBox(width: 12),
-        _kpiCard(
-          title: 'Active Administrators',
-          val: '2 Accounts Monitored',
-          sub: 'Admin 1 (Owner) & Admin 2 (Owner)',
-          icon: Icons.manage_accounts_outlined,
-          color: const Color(0xFF7C3AED),
-        ),
-        const SizedBox(width: 12),
-        _kpiCard(
-          title: 'Hidden Owner Net Profit',
-          val: '₹${NumberFormat('#,##,###').format((_grossRevenue * 0.77).round())}',
-          sub: 'vs ₹${NumberFormat('#,##,###').format(_grossRevenue.round())} gross reported to staff',
-          icon: Icons.monetization_on_outlined,
-          color: const Color(0xFF16A34A),
-        ),
-        const SizedBox(width: 12),
-        _kpiCard(
-          title: 'Tamper-Proof Audit Vault',
-          val: '100% Immutable',
-          sub: 'Admins cannot purge or delete logs',
-          icon: Icons.lock_outline,
-          color: const Color(0xFFEA580C),
-        ),
-      ],
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final w = constraints.maxWidth;
+        final cardW = w >= 1040
+            ? (w - 36) / 4
+            : (w >= 540 ? (w - 12) / 2 : w);
+        return Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          children: [
+            _kpiCard(
+              width: cardW,
+              title: 'Admin Activity Surveillance',
+              val: '$adminLogsCount Events',
+              sub: 'Live logging of Admin 1 & 2 actions',
+              icon: Icons.remove_red_eye_outlined,
+              color: const Color(0xFF0284C7),
+            ),
+            _kpiCard(
+              width: cardW,
+              title: 'Active Administrators',
+              val: '2 Accounts Monitored',
+              sub: 'Admin 1 (Owner) & Admin 2 (Owner)',
+              icon: Icons.manage_accounts_outlined,
+              color: const Color(0xFF7C3AED),
+            ),
+            _kpiCard(
+              width: cardW,
+              title: 'Hidden Owner Net Profit',
+              val: '₹${NumberFormat('#,##,###').format((_grossRevenue * 0.77).round())}',
+              sub: 'vs ₹${NumberFormat('#,##,###').format(_grossRevenue.round())} gross reported to staff',
+              icon: Icons.monetization_on_outlined,
+              color: const Color(0xFF16A34A),
+            ),
+            _kpiCard(
+              width: cardW,
+              title: 'Tamper-Proof Audit Vault',
+              val: '100% Immutable',
+              sub: 'Admins cannot purge or delete logs',
+              icon: Icons.lock_outline,
+              color: const Color(0xFFEA580C),
+            ),
+          ],
+        );
+      },
     );
   }
 
-  Widget _kpiCard({required String title, required String val, required String sub, required IconData icon, required Color color}) {
-    return Expanded(
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: AppTheme.surface,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: AppTheme.border),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(title, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppTheme.textSecondary)),
-                Icon(icon, size: 16, color: color),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Text(val, style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: color)),
-            const SizedBox(height: 2),
-            Text(sub, style: const TextStyle(fontSize: 10, color: AppTheme.textMuted)),
-          ],
-        ),
+  Widget _kpiCard({
+    required double width,
+    required String title,
+    required String val,
+    required String sub,
+    required IconData icon,
+    required Color color,
+  }) {
+    return Container(
+      width: width,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppTheme.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppTheme.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  title,
+                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppTheme.textSecondary),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Icon(icon, size: 16, color: color),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(val, style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: color), overflow: TextOverflow.ellipsis),
+          const SizedBox(height: 2),
+          Text(sub, style: const TextStyle(fontSize: 10, color: AppTheme.textMuted), maxLines: 2, overflow: TextOverflow.ellipsis),
+        ],
       ),
     );
   }
@@ -659,7 +708,8 @@ class _SuperAdminConsoleScreenState extends State<SuperAdminConsoleScreen> with 
 
   // TAB 2: Master Admin Governance & God-Mode Controls
   Widget _buildMasterGovernanceTab() {
-    return Container(
+    return SingleChildScrollView(
+      child: Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
         color: AppTheme.surface,
@@ -669,8 +719,11 @@ class _SuperAdminConsoleScreenState extends State<SuperAdminConsoleScreen> with 
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 12,
+            runSpacing: 12,
             children: [
               const Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -679,7 +732,9 @@ class _SuperAdminConsoleScreenState extends State<SuperAdminConsoleScreen> with 
                   Text('Freeze admin privileges, execute master password overrides, or initiate emergency lockdown.', style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary)),
                 ],
               ),
-              Row(
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
                 children: [
                   // Emergency Lockdown Button
                   FilledButton.icon(
@@ -702,7 +757,6 @@ class _SuperAdminConsoleScreenState extends State<SuperAdminConsoleScreen> with 
                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                     ),
                   ),
-                  const SizedBox(width: 8),
                   OutlinedButton.icon(
                     onPressed: () {
                       _auth.forceSignOutAllAdmins();
@@ -725,35 +779,46 @@ class _SuperAdminConsoleScreenState extends State<SuperAdminConsoleScreen> with 
           const SizedBox(height: 18),
 
           // Admin Cards
-          Row(
-            children: [
-              _adminControlCard(
-                name: 'Admin 1 (Owner)',
-                loginId: 'admin 1',
-                email: 'admin1@varkalapark.com',
-                role: 'MANAGER_ADMIN',
-                lastSeen: '8 mins ago from 192.168.1.104',
-                isFrozen: _auth.isAccountLocked('admin 1'),
-              ),
-              const SizedBox(width: 14),
-              _adminControlCard(
-                name: 'Admin 2 (Owner)',
-                loginId: 'admin 2',
-                email: 'admin2@varkalapark.com',
-                role: 'MANAGER_ADMIN',
-                lastSeen: '24 mins ago from 49.37.142.20',
-                isFrozen: _auth.isAccountLocked('admin 2'),
-              ),
-              const SizedBox(width: 14),
-              _adminControlCard(
-                name: 'Resort Manager',
-                loginId: 'manager',
-                email: 'manager@varkalapark.com',
-                role: 'MANAGER',
-                lastSeen: '1 hr ago from 192.168.1.110',
-                isFrozen: _auth.isAccountLocked('manager'),
-              ),
-            ],
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final w = constraints.maxWidth;
+              final cardW = w >= 920
+                  ? (w - 28) / 3
+                  : (w >= 560 ? (w - 14) / 2 : w);
+              return Wrap(
+                spacing: 14,
+                runSpacing: 14,
+                children: [
+                  _adminControlCard(
+                    width: cardW,
+                    name: 'Admin 1 (Owner)',
+                    loginId: 'admin 1',
+                    email: 'admin1@varkalapark.com',
+                    role: 'MANAGER_ADMIN',
+                    lastSeen: '8 mins ago from 192.168.1.104',
+                    isFrozen: _auth.isAccountLocked('admin 1'),
+                  ),
+                  _adminControlCard(
+                    width: cardW,
+                    name: 'Admin 2 (Owner)',
+                    loginId: 'admin 2',
+                    email: 'admin2@varkalapark.com',
+                    role: 'MANAGER_ADMIN',
+                    lastSeen: '24 mins ago from 49.37.142.20',
+                    isFrozen: _auth.isAccountLocked('admin 2'),
+                  ),
+                  _adminControlCard(
+                    width: cardW,
+                    name: 'Resort Manager',
+                    loginId: 'manager',
+                    email: 'manager@varkalapark.com',
+                    role: 'MANAGER',
+                    lastSeen: '1 hr ago from 192.168.1.110',
+                    isFrozen: _auth.isAccountLocked('manager'),
+                  ),
+                ],
+              );
+            },
           ),
           const SizedBox(height: 20),
 
@@ -787,10 +852,12 @@ class _SuperAdminConsoleScreenState extends State<SuperAdminConsoleScreen> with 
           ),
         ],
       ),
+    ),
     );
   }
 
   Widget _adminControlCard({
+    required double width,
     required String name,
     required String loginId,
     required String email,
@@ -798,17 +865,17 @@ class _SuperAdminConsoleScreenState extends State<SuperAdminConsoleScreen> with 
     required String lastSeen,
     required bool isFrozen,
   }) {
-    return Expanded(
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: isFrozen ? const Color(0xFFFFF1F2) : Colors.white,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: isFrozen ? const Color(0xFFFDA4AF) : AppTheme.border),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
+    return Container(
+      width: width,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: isFrozen ? const Color(0xFFFFF1F2) : Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: isFrozen ? const Color(0xFFFDA4AF) : AppTheme.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
@@ -869,8 +936,7 @@ class _SuperAdminConsoleScreenState extends State<SuperAdminConsoleScreen> with 
             ),
           ],
         ),
-      ),
-    );
+      );
   }
 
   // TAB 3: Hidden Financial Intelligence & Owner Margins (Hidden from Admins)

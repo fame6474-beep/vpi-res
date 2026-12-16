@@ -125,11 +125,24 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
 
   Future<void> _printCombinedInvoice({bool printDirectly = false}) async {
     try {
+      final primaryId = _groupReservations.isNotEmpty ? _groupReservations.first.id : _res.id;
       await PdfService.generateAndPrintCombinedGroupInvoice(
         groupReservations: _groupReservations,
         property: _config.property,
         context: printDirectly ? null : context,
         printDirectly: printDirectly,
+        onInvoiceGuestNameChanged: (updatedName) {
+          if (!mounted) return;
+          if (_res.id == primaryId) {
+            setState(() {
+              _res = _res.copyWith(
+                invoiceGuestName: updatedName,
+                clearInvoiceGuestName: updatedName == null || updatedName.trim().isEmpty,
+              );
+            });
+          }
+          widget.onRefresh();
+        },
       );
     } catch (e) {
       if (mounted) {
@@ -147,6 +160,16 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
         property: _config.property,
         context: printDirectly ? null : context,
         printDirectly: printDirectly,
+        onInvoiceGuestNameChanged: (updatedName) {
+          if (!mounted) return;
+          setState(() {
+            _res = _res.copyWith(
+              invoiceGuestName: updatedName,
+              clearInvoiceGuestName: updatedName == null || updatedName.trim().isEmpty,
+            );
+          });
+          widget.onRefresh();
+        },
       );
       return;
     }
@@ -212,6 +235,16 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
                   property: _config.property,
                   context: printDirectly ? null : context,
                   printDirectly: printDirectly,
+                  onInvoiceGuestNameChanged: (updatedName) {
+                    if (!mounted) return;
+                    setState(() {
+                      _res = _res.copyWith(
+                        invoiceGuestName: updatedName,
+                        clearInvoiceGuestName: updatedName == null || updatedName.trim().isEmpty,
+                      );
+                    });
+                    widget.onRefresh();
+                  },
                 );
               },
               borderRadius: BorderRadius.circular(10),
@@ -959,99 +992,125 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
 
     String collectMethod = 'UPI';
     bool confirmed = dueNow <= 0.01;
+    String? editedBillGuestName;
     if (dueNow > 0.01) {
       setState(() => _loading = false);
-      final proceed = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => StatefulBuilder(
-          builder: (ctx, setDlg) => AlertDialog(
-            backgroundColor: Colors.white,
-            title: const Row(
-              children: [
-                Icon(Icons.payments_outlined, color: Color(0xFFB45309)),
-                SizedBox(width: 8),
-                Text('Settle Unpaid Folio Balance',
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
-              ],
-            ),
-            content: SizedBox(
-              width: 380,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
+      final billGuestCtrl = TextEditingController(text: fresh.effectiveInvoiceGuestName);
+      bool? proceed;
+      try {
+        proceed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => StatefulBuilder(
+            builder: (ctx, setDlg) => AlertDialog(
+              backgroundColor: Colors.white,
+              title: const Row(
                 children: [
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFFEF3C7),
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: const Color(0xFFFDE68A)),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Balance Due at Check-Out: ${_currency.format(dueNow)}',
-                          style: const TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w800,
-                              color: Color(0xFF92400E)),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          'Room: ${fresh.paymentStatus == 'PAID' ? 'Paid' : _currency.format(unpaidRoom)} • POS / Extras Due: ${_currency.format(unpaidExtras)}',
-                          style: const TextStyle(
-                              fontSize: 11.5, color: Color(0xFF78350F)),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  const Text('Collection Mode:',
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: ['UPI', 'Cash', 'Card', 'Bank Transfer'].map((m) {
-                      final sel = collectMethod == m;
-                      return ChoiceChip(
-                        label: Text(m),
-                        selected: sel,
-                        onSelected: (_) => setDlg(() => collectMethod = m),
-                      );
-                    }).toList(),
-                  ),
-                  const SizedBox(height: 8),
-                  CheckboxListTile(
-                    value: confirmed,
-                    contentPadding: EdgeInsets.zero,
-                    dense: true,
-                    onChanged: (v) => setDlg(() => confirmed = v == true),
-                    title: Text(
-                      'Confirmed ${_currency.format(dueNow)} collected via $collectMethod',
-                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                    ),
-                  ),
+                  Icon(Icons.payments_outlined, color: Color(0xFFB45309)),
+                  SizedBox(width: 8),
+                  Text('Settle Unpaid Folio Balance',
+                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
                 ],
               ),
+              content: SizedBox(
+                width: 390,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFEF3C7),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: const Color(0xFFFDE68A)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Balance Due at Check-Out: ${_currency.format(dueNow)}',
+                            style: const TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF92400E)),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Room: ${fresh.paymentStatus == 'PAID' ? 'Paid' : _currency.format(unpaidRoom)} • POS / Extras Due: ${_currency.format(unpaidExtras)}',
+                            style: const TextStyle(
+                                fontSize: 11.5, color: Color(0xFF78350F)),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'Guest Name on Checkout Bill (Optional):',
+                      style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 4),
+                    TextField(
+                      controller: billGuestCtrl,
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                      decoration: const InputDecoration(
+                        hintText: 'Guest / company name on checkout Tax Invoice',
+                        contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    const Text('Collection Mode:',
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: ['UPI', 'Cash', 'Card', 'Bank Transfer'].map((m) {
+                        final sel = collectMethod == m;
+                        return ChoiceChip(
+                          label: Text(m),
+                          selected: sel,
+                          onSelected: (_) => setDlg(() => collectMethod = m),
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 8),
+                    CheckboxListTile(
+                      value: confirmed,
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      onChanged: (v) => setDlg(() => confirmed = v == true),
+                      title: Text(
+                        'Confirmed ${_currency.format(dueNow)} collected via $collectMethod',
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: const Text('Cancel'),
+                ),
+                ElevatedButton(
+                  onPressed: confirmed ? () => Navigator.pop(ctx, true) : null,
+                  style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF0F172A),
+                      foregroundColor: Colors.white),
+                  child: Text('Collect ${_currency.format(dueNow)} & Check-Out'),
+                ),
+              ],
             ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('Cancel'),
-              ),
-              ElevatedButton(
-                onPressed: confirmed ? () => Navigator.pop(ctx, true) : null,
-                style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF0F172A),
-                    foregroundColor: Colors.white),
-                child: Text('Collect ${_currency.format(dueNow)} & Check-Out'),
-              ),
-            ],
           ),
-        ),
-      );
+        );
+        if (proceed == true) {
+          final rawBill = billGuestCtrl.text.trim();
+          editedBillGuestName =
+              (rawBill.isEmpty || rawBill == fresh.guestName.trim()) ? '' : rawBill;
+        }
+      } finally {
+        billGuestCtrl.dispose();
+      }
       if (proceed != true || !mounted) return;
       setState(() => _loading = true);
     }
@@ -1065,14 +1124,22 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
       return copy;
     }).toList();
 
+    final effectivePayMethod = dueNow > 0.01
+        ? collectMethod
+        : (fresh.checkoutPaymentMethod?.trim().isNotEmpty == true
+            ? fresh.checkoutPaymentMethod!.trim()
+            : 'Pre-Paid');
+
     final resp = await _api.checkOutGuest(
       reservationId: _res.id,
       paymentStatus: 'PAID',
       additionalCharges: fresh.extraChargesTotal,
       extraCharges: settledExtras,
       checkoutNotes: dueNow > 0.01
-          ? 'Collected ${_currency.format(dueNow)} via $collectMethod at Check-Out'
-          : null,
+          ? 'Collected ${_currency.format(dueNow)} via $effectivePayMethod at Check-Out'
+          : 'Settled via $effectivePayMethod at Check-Out',
+      invoiceGuestName: editedBillGuestName,
+      checkoutPaymentMethod: effectivePayMethod,
     );
     if (resp['success'] == true) {
       final actor = _auth.currentUser;
@@ -1089,11 +1156,17 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
       _loading = false;
       if (resp['success'] == true) {
         _extraCharges = settledExtras;
+        final resolvedInvoiceName = editedBillGuestName == null
+            ? _res.invoiceGuestName
+            : (editedBillGuestName.isNotEmpty ? editedBillGuestName : null);
         _res = _res.copyWith(
           status: 'CHECKED_OUT',
           paymentStatus: 'PAID',
           additionalCharges: fresh.extraChargesTotal,
           extraCharges: settledExtras,
+          invoiceGuestName: resolvedInvoiceName,
+          clearInvoiceGuestName: editedBillGuestName != null && editedBillGuestName.isEmpty,
+          checkoutPaymentMethod: effectivePayMethod,
         );
         _message = 'Check-out completed! Room marked Dirty for housekeeping turnover.';
         widget.onRefresh();

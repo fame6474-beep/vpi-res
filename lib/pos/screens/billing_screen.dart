@@ -193,254 +193,314 @@ class _BillingScreenState extends State<BillingScreen> {
     });
     final openTotal = store.openOrders.fold(0.0, (sum, o) => sum + o.total);
 
-    final isWide = MediaQuery.of(context).size.width >= 960;
+    final screenWidth = MediaQuery.of(context).size.width;
+    final isWide = screenWidth >= 960;
+    final isNarrow = screenWidth < 600;
+
+    final headerWidget = Wrap(
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 12,
+      runSpacing: 12,
+      children: [
+        const Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Bills & Receipt History',
+              style: TextStyle(
+                fontSize: 28,
+                fontWeight: FontWeight.w800,
+                color: Color(0xFF111827),
+              ),
+            ),
+            SizedBox(height: 4),
+            Text(
+              'Every past bill and receipt is permanently saved. Search by Bill No, Table, Guest, or Item.',
+              style: TextStyle(color: Color(0xFF374151), fontSize: 15),
+            ),
+          ],
+        ),
+        Wrap(
+          spacing: 10,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            SizedBox(
+              width: isNarrow ? (screenWidth - 32).clamp(220.0, 380.0) : 290,
+              child: TextField(
+                onChanged: (v) => setState(() => _searchQuery = v),
+                style: const TextStyle(fontSize: 16, color: Color(0xFF111827)),
+                decoration: const InputDecoration(
+                  hintText: 'Search Bill, Table, Item, Guest...',
+                  prefixIcon: Icon(Icons.search, size: 22),
+                ),
+              ),
+            ),
+            OutlinedButton.icon(
+              onPressed: _refreshing
+                  ? null
+                  : () async {
+                      setState(() => _refreshing = true);
+                      await store.refreshBillHistory();
+                      if (mounted) setState(() => _refreshing = false);
+                    },
+              icon: const Icon(Icons.refresh, size: 20),
+              label: Text(_refreshing ? 'Loading...' : 'Refresh'),
+            ),
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFFFC107),
+                foregroundColor: const Color(0xFF111827),
+              ),
+              onPressed: filteredOrders.isEmpty
+                  ? null
+                  : () => _exportHistoryCsv(filteredOrders),
+              icon: const Icon(Icons.table_view, size: 20),
+              label: const Text('Export CSV'),
+            ),
+          ],
+        ),
+      ],
+    );
+
+    final kpiStrip = LayoutBuilder(
+      builder: (context, constraints) {
+        final cardW = isNarrow
+            ? ((constraints.maxWidth - 10) / 2).clamp(140.0, 230.0)
+            : 230.0;
+        return Wrap(
+          spacing: isNarrow ? 10 : 12,
+          runSpacing: isNarrow ? 10 : 12,
+          children: [
+            _kpiCard(
+              'Bills Shown',
+              '${filteredOrders.length} of ${store.orders.length}',
+              Icons.receipt_long,
+              const Color(0xFFB45309),
+              const Color(0xFFFEF3C7),
+              width: cardW,
+            ),
+            _kpiCard(
+              'Paid Sales',
+              '₹${totalPaidSales.toStringAsFixed(0)}',
+              Icons.payments_outlined,
+              const Color(0xFF15803D),
+              const Color(0xFFDCFCE7),
+              width: cardW,
+            ),
+            _kpiCard(
+              'UPI / Card',
+              '₹${upiCardTotal.toStringAsFixed(0)}',
+              Icons.qr_code_2,
+              const Color(0xFFC62828),
+              const Color(0xFFFEE2E2),
+              width: cardW,
+            ),
+            _kpiCard(
+              'Unpaid Tables (${store.openOrders.length})',
+              '₹${openTotal.toStringAsFixed(0)}',
+              Icons.table_restaurant,
+              const Color(0xFFC2410C),
+              const Color(0xFFFFEDD5),
+              width: cardW,
+            ),
+          ],
+        );
+      },
+    );
+
+    final dateFilterStrip = Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        const Text(
+          'Period:',
+          style: TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w800,
+            color: Color(0xFF111827),
+          ),
+        ),
+        ...['All History', 'Today', '7 Days', 'Month'].map((range) {
+          final sel = _dateRangeFilter == range;
+          return ChoiceChip(
+            label: Text(range),
+            selected: sel,
+            showCheckmark: false,
+            backgroundColor: Colors.white,
+            selectedColor: const Color(0xFFC62828),
+            side: BorderSide(
+              color: sel ? const Color(0xFFC62828) : const Color(0xFF94A3B8),
+              width: 1.5,
+            ),
+            labelStyle: TextStyle(
+              color: sel ? Colors.white : const Color(0xFF111827),
+              fontWeight: FontWeight.bold,
+              fontSize: 14,
+            ),
+            onSelected: (_) => setState(() => _dateRangeFilter = range),
+          );
+        }),
+        OutlinedButton.icon(
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size(0, 40),
+            backgroundColor:
+                _dateRangeFilter == 'Custom' ? const Color(0xFFFEF3C7) : Colors.white,
+            side: BorderSide(
+              color: _dateRangeFilter == 'Custom'
+                  ? const Color(0xFFB45309)
+                  : const Color(0xFF94A3B8),
+              width: 1.5,
+            ),
+          ),
+          onPressed: _pickDate,
+          icon: const Icon(Icons.calendar_today, size: 17),
+          label: Text(
+            _dateRangeFilter == 'Custom' && _customDate != null
+                ? DateFormat('dd MMM yyyy').format(_customDate!)
+                : 'Pick Date',
+          ),
+        ),
+      ],
+    );
+
+    final typeFilterStrip = Wrap(
+      spacing: 14,
+      runSpacing: 10,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        if (canBar && canRest)
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(
+                    value: 'All',
+                    label: Text('All Bills', softWrap: false, maxLines: 1)),
+                ButtonSegment(
+                  value: 'bar',
+                  icon: Icon(Icons.local_bar, size: 18),
+                  label: Text('Bar', softWrap: false, maxLines: 1),
+                ),
+                ButtonSegment(
+                  value: 'restaurant',
+                  icon: Icon(Icons.restaurant, size: 18),
+                  label: Text('Restaurant', softWrap: false, maxLines: 1),
+                ),
+              ],
+              selected: {_sectionFilter},
+              onSelectionChanged: (s) =>
+                  setState(() => _sectionFilter = s.first),
+            ),
+          ),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            'All',
+            'Open Tabs',
+            'Room Charge',
+            'Cancelled',
+            'UPI',
+            'Cash',
+            'Card',
+            'Split'
+          ].map((mode) {
+            final selected = _paymentFilter == mode;
+            return ChoiceChip(
+              label: Text(
+                mode == 'Open Tabs' ? 'Unpaid Tables' : mode,
+              ),
+              selected: selected,
+              showCheckmark: false,
+              backgroundColor: Colors.white,
+              selectedColor: const Color(0xFFFFC107),
+              side: BorderSide(
+                color: selected
+                    ? const Color(0xFFB45309)
+                    : const Color(0xFF94A3B8),
+                width: 1.5,
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              labelStyle: TextStyle(
+                color: const Color(0xFF111827),
+                fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                fontSize: 14,
+              ),
+              onSelected: (_) => setState(() => _paymentFilter = mode),
+            );
+          }).toList(),
+        ),
+      ],
+    );
+
+    if (!isWide) {
+      return SingleChildScrollView(
+        padding: EdgeInsets.all(isNarrow ? 14 : 20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            headerWidget,
+            const SizedBox(height: 12),
+            kpiStrip,
+            const SizedBox(height: 12),
+            dateFilterStrip,
+            const SizedBox(height: 10),
+            typeFilterStrip,
+            const SizedBox(height: 14),
+            if (filteredOrders.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 32),
+                child: Center(
+                  child: Text(
+                    store.orders.isEmpty
+                        ? 'No bills yet. Create an order in Bar Drinks or Food Menu.'
+                        : 'No bills match your selected date, search, or filter.',
+                    style: const TextStyle(
+                      color: Color(0xFF374151),
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+              )
+            else
+              ListView.separated(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                itemCount: filteredOrders.length,
+                separatorBuilder: (_, _) => const SizedBox(height: 10),
+                itemBuilder: (context, index) {
+                  final order = filteredOrders[index];
+                  return _BillCard(
+                    order: order,
+                    isSelected: false,
+                    onSelect: () => ReceiptPreviewDialog.show(context, order),
+                  );
+                },
+              ),
+          ],
+        ),
+      );
+    }
 
     return Padding(
       padding: const EdgeInsets.all(22),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 12,
-            runSpacing: 12,
-            children: [
-              const Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Bills & Receipt History',
-                    style: TextStyle(
-                      fontSize: 28,
-                      fontWeight: FontWeight.w800,
-                      color: Color(0xFF111827),
-                    ),
-                  ),
-                  SizedBox(height: 4),
-                  Text(
-                    'Every past bill and receipt is permanently saved. Search by Bill No, Table, Guest, or Item.',
-                    style: TextStyle(color: Color(0xFF374151), fontSize: 15),
-                  ),
-                ],
-              ),
-              Wrap(
-                spacing: 10,
-                runSpacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  SizedBox(
-                    width: 290,
-                    child: TextField(
-                      onChanged: (v) => setState(() => _searchQuery = v),
-                      style: const TextStyle(
-                          fontSize: 16, color: Color(0xFF111827)),
-                      decoration: const InputDecoration(
-                        hintText: 'Search Bill, Table, Item, Guest...',
-                        prefixIcon: Icon(Icons.search, size: 22),
-                      ),
-                    ),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: _refreshing
-                        ? null
-                        : () async {
-                            setState(() => _refreshing = true);
-                            await store.refreshBillHistory();
-                            if (mounted) setState(() => _refreshing = false);
-                          },
-                    icon: const Icon(Icons.refresh, size: 20),
-                    label: Text(_refreshing ? 'Loading...' : 'Refresh'),
-                  ),
-                  ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFFFFC107),
-                      foregroundColor: const Color(0xFF111827),
-                    ),
-                    onPressed: filteredOrders.isEmpty
-                        ? null
-                        : () => _exportHistoryCsv(filteredOrders),
-                    icon: const Icon(Icons.table_view, size: 20),
-                    label: const Text('Export CSV'),
-                  ),
-                ],
-              ),
-            ],
-          ),
+          headerWidget,
           const SizedBox(height: 14),
-
-          Wrap(
-            spacing: 12,
-            runSpacing: 12,
-            children: [
-              _kpiCard(
-                'Bills Shown',
-                '${filteredOrders.length} of ${store.orders.length}',
-                Icons.receipt_long,
-                const Color(0xFFB45309),
-                const Color(0xFFFEF3C7),
-              ),
-              _kpiCard(
-                'Paid Sales',
-                '₹${totalPaidSales.toStringAsFixed(0)}',
-                Icons.payments_outlined,
-                const Color(0xFF15803D),
-                const Color(0xFFDCFCE7),
-              ),
-              _kpiCard(
-                'UPI / Card',
-                '₹${upiCardTotal.toStringAsFixed(0)}',
-                Icons.qr_code_2,
-                const Color(0xFFC62828),
-                const Color(0xFFFEE2E2),
-              ),
-              _kpiCard(
-                'Unpaid Tables (${store.openOrders.length})',
-                '₹${openTotal.toStringAsFixed(0)}',
-                Icons.table_restaurant,
-                const Color(0xFFC2410C),
-                const Color(0xFFFFEDD5),
-              ),
-            ],
-          ),
+          kpiStrip,
           const SizedBox(height: 14),
-
-          // Date Range Filter Strip
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              const Text(
-                'Period:',
-                style: TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w800,
-                  color: Color(0xFF111827),
-                ),
-              ),
-              ...['All History', 'Today', '7 Days', 'Month'].map((range) {
-                final sel = _dateRangeFilter == range;
-                return ChoiceChip(
-                  label: Text(range),
-                  selected: sel,
-                  showCheckmark: false,
-                  backgroundColor: Colors.white,
-                  selectedColor: const Color(0xFFC62828),
-                  side: BorderSide(
-                    color: sel
-                        ? const Color(0xFFC62828)
-                        : const Color(0xFF94A3B8),
-                    width: 1.5,
-                  ),
-                  labelStyle: TextStyle(
-                    color: sel ? Colors.white : const Color(0xFF111827),
-                    fontWeight: FontWeight.bold,
-                    fontSize: 14,
-                  ),
-                  onSelected: (_) => setState(() => _dateRangeFilter = range),
-                );
-              }),
-              OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size(0, 40),
-                  backgroundColor: _dateRangeFilter == 'Custom'
-                      ? const Color(0xFFFEF3C7)
-                      : Colors.white,
-                  side: BorderSide(
-                    color: _dateRangeFilter == 'Custom'
-                        ? const Color(0xFFB45309)
-                        : const Color(0xFF94A3B8),
-                    width: 1.5,
-                  ),
-                ),
-                onPressed: _pickDate,
-                icon: const Icon(Icons.calendar_today, size: 17),
-                label: Text(
-                  _dateRangeFilter == 'Custom' && _customDate != null
-                      ? DateFormat('dd MMM yyyy').format(_customDate!)
-                      : 'Pick Date',
-                ),
-              ),
-            ],
-          ),
+          dateFilterStrip,
           const SizedBox(height: 10),
-
-          Wrap(
-            spacing: 14,
-            runSpacing: 10,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              if (canBar && canRest)
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: SegmentedButton<String>(
-                    segments: const [
-                      ButtonSegment(
-                          value: 'All',
-                          label: Text('All Bills', softWrap: false, maxLines: 1)),
-                      ButtonSegment(
-                        value: 'bar',
-                        icon: Icon(Icons.local_bar, size: 18),
-                        label: Text('Bar', softWrap: false, maxLines: 1),
-                      ),
-                      ButtonSegment(
-                        value: 'restaurant',
-                        icon: Icon(Icons.restaurant, size: 18),
-                        label: Text('Restaurant', softWrap: false, maxLines: 1),
-                      ),
-                    ],
-                    selected: {_sectionFilter},
-                    onSelectionChanged: (s) =>
-                        setState(() => _sectionFilter = s.first),
-                  ),
-                ),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  'All',
-                  'Open Tabs',
-                  'Room Charge',
-                  'Cancelled',
-                  'UPI',
-                  'Cash',
-                  'Card',
-                  'Split'
-                ]
-                    .map((mode) {
-                  final selected = _paymentFilter == mode;
-                  return ChoiceChip(
-                    label: Text(
-                      mode == 'Open Tabs' ? 'Unpaid Tables' : mode,
-                    ),
-                    selected: selected,
-                    showCheckmark: false,
-                    backgroundColor: Colors.white,
-                    selectedColor: const Color(0xFFFFC107),
-                    side: BorderSide(
-                      color: selected
-                          ? const Color(0xFFB45309)
-                          : const Color(0xFF94A3B8),
-                      width: 1.5,
-                    ),
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 10, vertical: 8),
-                    labelStyle: TextStyle(
-                      color: const Color(0xFF111827),
-                      fontWeight:
-                          selected ? FontWeight.w800 : FontWeight.w600,
-                      fontSize: 14,
-                    ),
-                    onSelected: (_) => setState(() => _paymentFilter = mode),
-                  );
-                }).toList(),
-              ),
-            ],
-          ),
+          typeFilterStrip,
           const SizedBox(height: 14),
-
           Expanded(
             child: filteredOrders.isEmpty
                 ? Center(
@@ -455,50 +515,36 @@ class _BillingScreenState extends State<BillingScreen> {
                       ),
                     ),
                   )
-                : isWide
-                    ? Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(
-                            flex: 5,
-                            child: ListView.separated(
-                              itemCount: filteredOrders.length,
-                              separatorBuilder: (_, _) =>
-                                  const SizedBox(height: 10),
-                              itemBuilder: (context, index) {
-                                final order = filteredOrders[index];
-                                return _BillCard(
-                                  order: order,
-                                  isSelected: selectedOrder?.id == order.id,
-                                  onSelect: () => setState(
-                                      () => _selectedOrderId = order.id),
-                                );
-                              },
-                            ),
-                          ),
-                          const SizedBox(width: 20),
-                          if (selectedOrder != null)
-                            Expanded(
-                              flex: 4,
-                              child: _ReceiptInspectorPane(
-                                order: selectedOrder,
-                              ),
-                            ),
-                        ],
-                      )
-                    : ListView.separated(
-                        itemCount: filteredOrders.length,
-                        separatorBuilder: (_, _) => const SizedBox(height: 10),
-                        itemBuilder: (context, index) {
-                          final order = filteredOrders[index];
-                          return _BillCard(
-                            order: order,
-                            isSelected: false,
-                            onSelect: () =>
-                                ReceiptPreviewDialog.show(context, order),
-                          );
-                        },
+                : Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        flex: 5,
+                        child: ListView.separated(
+                          itemCount: filteredOrders.length,
+                          separatorBuilder: (_, _) =>
+                              const SizedBox(height: 10),
+                          itemBuilder: (context, index) {
+                            final order = filteredOrders[index];
+                            return _BillCard(
+                              order: order,
+                              isSelected: selectedOrder?.id == order.id,
+                              onSelect: () =>
+                                  setState(() => _selectedOrderId = order.id),
+                            );
+                          },
+                        ),
                       ),
+                      const SizedBox(width: 20),
+                      if (selectedOrder != null)
+                        Expanded(
+                          flex: 4,
+                          child: _ReceiptInspectorPane(
+                            order: selectedOrder,
+                          ),
+                        ),
+                    ],
+                  ),
           ),
         ],
       ),
@@ -506,9 +552,10 @@ class _BillingScreenState extends State<BillingScreen> {
   }
 
   Widget _kpiCard(
-      String title, String value, IconData icon, Color accent, Color bg) {
+      String title, String value, IconData icon, Color accent, Color bg,
+      {double width = 230}) {
     return Container(
-      width: 230,
+      width: width,
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: Colors.white,
@@ -571,7 +618,12 @@ class _BillCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isBar = order.section == 'bar';
+    final store = context.read<POSStore>();
+    final hasBarItem = order.items.any((i) => store.isBarOrderItem(i, order.section));
+    final hasRestItem = order.items.any((i) => !store.isBarOrderItem(i, order.section));
+    final isBar = order.items.isNotEmpty
+        ? (hasBarItem && !hasRestItem || (hasBarItem && order.section == 'bar'))
+        : order.section == 'bar';
     final accent =
         isBar ? const Color(0xFFB45309) : const Color(0xFFC62828);
     final badgeBg =

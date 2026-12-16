@@ -7,6 +7,7 @@ class Room {
   final String roomTypeCode;
   final String roomTypeName;
   final double basePrice;
+  final Map<String, String> otaMappings;
 
   Room({
     required this.id,
@@ -17,11 +18,21 @@ class Room {
     this.roomTypeCode = '',
     required this.roomTypeName,
     required this.basePrice,
+    this.otaMappings = const {},
   });
 
   factory Room.fromJson(Map<String, dynamic> json) {
     final rt = json['roomType'] as Map<String, dynamic>?;
     final rawPrice = json['basePrice'] ?? rt?['basePrice'];
+    final rawMappings = json['otaMappings'];
+    final Map<String, String> parsedMappings = {};
+    if (rawMappings is Map) {
+      for (final entry in rawMappings.entries) {
+        final k = entry.key.toString();
+        final v = entry.value?.toString().trim() ?? '';
+        if (v.isNotEmpty) parsedMappings[k] = v;
+      }
+    }
     return Room(
       id: json['id']?.toString() ?? '',
       roomNumber: json['roomNumber']?.toString() ?? '',
@@ -33,6 +44,7 @@ class Room {
       basePrice: rawPrice != null
           ? (rawPrice as num).toDouble()
           : (json['roomTypeName']?.toString().toLowerCase().contains('non') == true ? 1700.0 : 2000.0),
+      otaMappings: parsedMappings,
     );
   }
 
@@ -45,6 +57,7 @@ class Room {
     'roomTypeCode': roomTypeCode,
     'roomTypeName': roomTypeName,
     'basePrice': basePrice,
+    if (otaMappings.isNotEmpty) 'otaMappings': otaMappings,
   };
 
   Room copyWith({
@@ -56,6 +69,7 @@ class Room {
     String? roomTypeCode,
     String? roomTypeName,
     double? basePrice,
+    Map<String, String>? otaMappings,
   }) {
     return Room(
       id: id ?? this.id,
@@ -66,6 +80,7 @@ class Room {
       roomTypeCode: roomTypeCode ?? this.roomTypeCode,
       roomTypeName: roomTypeName ?? this.roomTypeName,
       basePrice: basePrice ?? this.basePrice,
+      otaMappings: otaMappings ?? this.otaMappings,
     );
   }
 }
@@ -149,12 +164,149 @@ class Reservation {
   final String? idProofNumber;
   final bool idVerified;
   final String? invoiceNumber;
+  final String? invoiceGuestName;
+  final String? checkoutPaymentMethod;
+  final String? checkoutNotes;
   final String? photoUrl;
   final List<GuestIdProof> additionalGuests;
   final String? originalCheckOutDate;
   final double? originalTotalAmount;
   final String? lastExtendedAt;
   final String? groupId;
+
+  String get effectiveInvoiceGuestName =>
+      (invoiceGuestName != null && invoiceGuestName!.trim().isNotEmpty)
+          ? invoiceGuestName!.trim()
+          : guestName;
+
+  int get stayDays {
+    final inDt = DateTime.tryParse(checkInDate);
+    final outDt = DateTime.tryParse(checkOutDate);
+    if (inDt != null && outDt != null) {
+      final diff = outDt.difference(inDt).inDays;
+      return diff > 0 ? diff : 1;
+    }
+    return 1;
+  }
+
+  String get effectiveCheckoutPaymentMethod {
+    if (checkoutPaymentMethod != null &&
+        checkoutPaymentMethod!.trim().isNotEmpty) {
+      return checkoutPaymentMethod!.trim();
+    }
+    if (checkoutNotes != null && checkoutNotes!.isNotEmpty) {
+      final match = RegExp(
+        r'\bvia\s+(UPI|Cash|Card|Bank Transfer|Pre-Paid)\b',
+        caseSensitive: false,
+      ).firstMatch(checkoutNotes!);
+      if (match != null) {
+        final raw = match.group(1)!.trim();
+        switch (raw.toLowerCase()) {
+          case 'upi':
+            return 'UPI';
+          case 'cash':
+            return 'Cash';
+          case 'card':
+            return 'Card';
+          case 'bank transfer':
+            return 'Bank Transfer';
+          case 'pre-paid':
+            return 'Pre-Paid';
+        }
+        return raw;
+      }
+    }
+    for (final c in extraCharges) {
+      if (c['settled'] == true) {
+        final cm = (c['collectedMethod'] ?? '').toString().trim();
+        if (cm.isNotEmpty) return cm;
+      }
+    }
+    if (paymentStatus.trim().toUpperCase() == 'PAID') {
+      return 'Pre-Paid';
+    }
+    return 'Pending';
+  }
+
+  /// Aggregates room occupancy counts & stay days by guest / group booking.
+  static List<GuestOccupancySummary> summarizeOccupancy(
+    List<Reservation> reservations,
+  ) {
+    final active = reservations
+        .where((r) => r.status.trim().toUpperCase() != 'CANCELLED')
+        .toList();
+    final Map<String, List<Reservation>> grouped = {};
+    for (final r in active) {
+      final key = r.isMultiRoomOrGroup
+          ? 'grp:${r.baseGroupNumber}'
+          : 'gst:${r.guestName.trim().toLowerCase()}|${(r.guestPhone ?? '').trim()}';
+      grouped.putIfAbsent(key, () => []).add(r);
+    }
+
+    final summaries = <GuestOccupancySummary>[];
+    for (final entries in grouped.values) {
+      final first = entries.first;
+      final roomSet = <String>[];
+      int totalRoomDays = 0;
+      double totalBilling = 0;
+      final payModes = <String>[];
+      DateTime? minIn;
+      DateTime? maxOut;
+
+      for (final r in entries) {
+        final rm = r.roomNumber.trim();
+        if (rm.isNotEmpty && !roomSet.contains(rm)) {
+          roomSet.add(rm);
+        }
+        totalRoomDays += r.stayDays;
+        totalBilling += r.grandTotal;
+        final mode = r.effectiveCheckoutPaymentMethod;
+        if (!payModes.contains(mode)) {
+          payModes.add(mode);
+        }
+        final inDt = DateTime.tryParse(r.checkInDate);
+        final outDt = DateTime.tryParse(r.checkOutDate);
+        if (inDt != null && (minIn == null || inDt.isBefore(minIn))) {
+          minIn = inDt;
+        }
+        if (outDt != null && (maxOut == null || outDt.isAfter(maxOut))) {
+          maxOut = outDt;
+        }
+      }
+
+      roomSet.sort((a, b) {
+        final ai = int.tryParse(a);
+        final bi = int.tryParse(b);
+        if (ai != null && bi != null) return ai.compareTo(bi);
+        return a.compareTo(b);
+      });
+
+      final maxSingleStayDays = entries.fold<int>(
+        1,
+        (maxVal, r) => r.stayDays > maxVal ? r.stayDays : maxVal,
+      );
+      final dateLabel = entries.length == 1
+          ? '${first.checkInDate} -> ${first.checkOutDate}'
+          : '${minIn != null ? minIn.toIso8601String().split('T').first : first.checkInDate} -> ${maxOut != null ? maxOut.toIso8601String().split('T').first : first.checkOutDate}';
+
+      summaries.add(
+        GuestOccupancySummary(
+          guestName: first.effectiveInvoiceGuestName,
+          roomNumbers: roomSet,
+          roomsOccupiedCount: roomSet.length,
+          stayCount: entries.length,
+          daysPerStay: maxSingleStayDays,
+          totalRoomDays: totalRoomDays,
+          dateRangeLabel: dateLabel,
+          checkoutPaymentMode: payModes.join(' / '),
+          totalBilling: totalBilling,
+        ),
+      );
+    }
+
+    summaries.sort((a, b) => b.totalRoomDays.compareTo(a.totalRoomDays));
+    return summaries;
+  }
 
   bool get isMultiRoomOrGroup {
     if (groupId != null && groupId!.isNotEmpty) return true;
@@ -240,6 +392,9 @@ class Reservation {
     this.idProofNumber,
     this.idVerified = false,
     this.invoiceNumber,
+    this.invoiceGuestName,
+    this.checkoutPaymentMethod,
+    this.checkoutNotes,
     this.photoUrl,
     this.additionalGuests = const [],
     this.originalCheckOutDate,
@@ -321,6 +476,9 @@ class Reservation {
       idProofNumber: json['idProofNumber']?.toString(),
       idVerified: json['idVerified'] == true || (json['idScanUrl'] != null && json['idScanUrl'].toString().isNotEmpty) || (json['idScanBackUrl'] != null && json['idScanBackUrl'].toString().isNotEmpty),
       invoiceNumber: json['invoiceNumber']?.toString(),
+      invoiceGuestName: json['invoiceGuestName']?.toString(),
+      checkoutPaymentMethod: json['checkoutPaymentMethod']?.toString(),
+      checkoutNotes: json['checkoutNotes']?.toString(),
       photoUrl: json['photoUrl']?.toString(),
       additionalGuests: (json['additionalGuests'] is List)
           ? (json['additionalGuests'] as List)
@@ -367,6 +525,13 @@ class Reservation {
     'idProofNumber': idProofNumber,
     'idVerified': idVerified,
     'invoiceNumber': invoiceNumber,
+    if (invoiceGuestName != null && invoiceGuestName!.trim().isNotEmpty)
+      'invoiceGuestName': invoiceGuestName!.trim(),
+    if (checkoutPaymentMethod != null &&
+        checkoutPaymentMethod!.trim().isNotEmpty)
+      'checkoutPaymentMethod': checkoutPaymentMethod!.trim(),
+    if (checkoutNotes != null && checkoutNotes!.trim().isNotEmpty)
+      'checkoutNotes': checkoutNotes!.trim(),
     'photoUrl': photoUrl,
     'additionalGuests': additionalGuests.map((g) => g.toJson()).toList(),
     if (originalCheckOutDate != null) 'originalCheckOutDate': originalCheckOutDate,
@@ -402,6 +567,10 @@ class Reservation {
     String? idProofNumber,
     bool? idVerified,
     String? invoiceNumber,
+    String? invoiceGuestName,
+    bool clearInvoiceGuestName = false,
+    String? checkoutPaymentMethod,
+    String? checkoutNotes,
     String? photoUrl,
     List<GuestIdProof>? additionalGuests,
     String? originalCheckOutDate,
@@ -437,6 +606,12 @@ class Reservation {
       idProofNumber: idProofNumber ?? this.idProofNumber,
       idVerified: idVerified ?? this.idVerified,
       invoiceNumber: invoiceNumber ?? this.invoiceNumber,
+      invoiceGuestName: clearInvoiceGuestName
+          ? null
+          : (invoiceGuestName ?? this.invoiceGuestName),
+      checkoutPaymentMethod:
+          checkoutPaymentMethod ?? this.checkoutPaymentMethod,
+      checkoutNotes: checkoutNotes ?? this.checkoutNotes,
       photoUrl: photoUrl ?? this.photoUrl,
       additionalGuests: additionalGuests ?? this.additionalGuests,
       originalCheckOutDate: clearExtension ? null : (originalCheckOutDate ?? this.originalCheckOutDate),
@@ -465,6 +640,30 @@ class Reservation {
     list.addAll(additionalGuests);
     return list;
   }
+}
+
+class GuestOccupancySummary {
+  final String guestName;
+  final List<String> roomNumbers;
+  final int roomsOccupiedCount;
+  final int stayCount;
+  final int daysPerStay;
+  final int totalRoomDays;
+  final String dateRangeLabel;
+  final String checkoutPaymentMode;
+  final double totalBilling;
+
+  const GuestOccupancySummary({
+    required this.guestName,
+    required this.roomNumbers,
+    required this.roomsOccupiedCount,
+    required this.stayCount,
+    required this.daysPerStay,
+    required this.totalRoomDays,
+    required this.dateRangeLabel,
+    required this.checkoutPaymentMode,
+    required this.totalBilling,
+  });
 }
 
 class RoomCatalogItem {

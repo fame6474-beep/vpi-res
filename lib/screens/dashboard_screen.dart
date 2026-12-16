@@ -304,21 +304,42 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final baseAccommodation = _config.extractNetPortion(effectiveRev);
     final gstTax = _config.extractTaxPortion(effectiveRev);
 
+    final occupancySummaries = Reservation.summarizeOccupancy(list);
+    final distinctRooms = list
+        .where((r) => r.status.trim().toUpperCase() != 'CANCELLED')
+        .map((r) => r.roomNumber.trim())
+        .where((rm) => rm.isNotEmpty)
+        .toSet()
+        .length;
+    final totalRoomDays =
+        occupancySummaries.fold<int>(0, (sum, o) => sum + o.totalRoomDays);
+
     buffer.writeln(
-      'Folio #,Guest Name,Phone,Email,Room Number,Room Type,Check-in Date,Check-out Date,Booking Channel,Base Tariff (INR),GST (${gstPct.toStringAsFixed(1)}% INR),Total Folio (INR),Payment Status,Stay Status',
+      'Folio #,Guest Name,Phone,Email,Room Number,Room Type,Check-in Date,Check-out Date,Days Occupied,Booking Channel,Checkout Payment Mode,Base Tariff (INR),GST (${gstPct.toStringAsFixed(1)}% INR),Total Folio (INR),Payment Status,Stay Status',
     );
 
     for (final r in list) {
       final base = _config.extractNetPortion(r.grandTotal);
       final gst = _config.extractTaxPortion(r.grandTotal);
       buffer.writeln(
-        '"#${r.reservationNumber}","${r.guestName.replaceAll('"', '""')}","${(r.guestPhone ?? "").replaceAll('"', '""')}","${r.guestEmail.replaceAll('"', '""')}","${r.roomNumber}","${r.roomTypeName.replaceAll('"', '""')}","${r.checkInDate}","${r.checkOutDate}","${r.channelName}","${base.toStringAsFixed(2)}","${gst.toStringAsFixed(2)}","${r.grandTotal.toStringAsFixed(2)}","${r.paymentStatus}","${r.status}"',
+        '"#${r.reservationNumber}","${r.effectiveInvoiceGuestName.replaceAll('"', '""')}","${(r.guestPhone ?? "").replaceAll('"', '""')}","${r.guestEmail.replaceAll('"', '""')}","${r.roomNumber}","${r.roomTypeName.replaceAll('"', '""')}","${r.checkInDate}","${r.checkOutDate}","${r.stayDays}","${r.channelName}","${r.effectiveCheckoutPaymentMethod}","${base.toStringAsFixed(2)}","${gst.toStringAsFixed(2)}","${r.grandTotal.toStringAsFixed(2)}","${r.paymentStatus}","${r.status}"',
+      );
+    }
+
+    buffer.writeln('');
+    buffer.writeln('ROOM OCCUPANCY SUMMARY');
+    buffer.writeln('Guest / Group,Rooms Occupied Count,Room Numbers,Stay Dates,Days / Stay,Total Room-Days,Checkout Payment Mode,Total Billing (INR)');
+    for (final o in occupancySummaries) {
+      buffer.writeln(
+        '"${o.guestName.replaceAll('"', '""')}","${o.roomsOccupiedCount}","${o.roomNumbers.join(', ')}","${o.dateRangeLabel}","${o.daysPerStay}","${o.totalRoomDays}","${o.checkoutPaymentMode.replaceAll('"', '""')}","${o.totalBilling.toStringAsFixed(2)}"',
       );
     }
 
     buffer.writeln('');
     buffer.writeln('FINANCIAL SUMMARY AUDIT');
     buffer.writeln('Metric,Amount (INR)');
+    buffer.writeln('"Distinct Rooms Occupied","$distinctRooms"');
+    buffer.writeln('"Total Occupied Room-Days","$totalRoomDays"');
     buffer.writeln('"Total Realized Revenue","${effectiveRev.toStringAsFixed(2)}"');
     buffer.writeln('"Hospitality GST ($gstPct%)","${gstTax.toStringAsFixed(2)}"');
     buffer.writeln('"Net Accommodation Payout","${baseAccommodation.toStringAsFixed(2)}"');
@@ -592,6 +613,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         subtitle: 'Comprehensive multi-page manifest with guest names, phones, rooms, stay dates, channels, folios, payment & KYC status (${targetReservations.length} records).',
                         buttonLabel: 'Download PDF',
                         onPressed: () {
+                          final periodLabel = switch (reportDateFilter) {
+                            'TODAY' => 'Today',
+                            'WEEK' => 'This Week',
+                            'MONTH' => 'This Month (1 Month)',
+                            'CUSTOM' when customRange != null =>
+                              '${DateFormat('dd MMM').format(customRange!.start)} - ${DateFormat('dd MMM yyyy').format(customRange!.end)}',
+                            _ => 'All Records',
+                          };
                           Navigator.pop(ctx);
                           PdfService.generateAndPrintDetailedOperationsReport(
                             property: _config.property,
@@ -602,6 +631,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             inHouseCount: inHouse,
                             departuresCount: departures,
                             totalRevenue: effectiveRevForReport,
+                            periodLabel: periodLabel,
                           );
                         },
                       ),

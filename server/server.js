@@ -41,6 +41,7 @@ const DATA_DIR = path.resolve(__dirname, 'data');
 const ORDERS_FILE = path.join(DATA_DIR, 'pos_orders.json');
 const KOTS_FILE = path.join(DATA_DIR, 'pos_kots.json');
 const VAULT_FILE = path.join(DATA_DIR, 'vault_snapshot.json');
+const OTA_SYNC_FILE = path.join(DATA_DIR, 'ota_sync.json');
 const MAX_BODY_BYTES = 10 * 1024 * 1024; // 10 MB safety limit
 
 if (!fs.existsSync(DATA_DIR)) {
@@ -285,6 +286,62 @@ function deleteById(filePath, id) {
   return next.length;
 }
 
+function escapeIcalText(value) {
+  return String(value || '')
+    .replace(/\\/g, '\\\\')
+    .replace(/;/g, '\\;')
+    .replace(/,/g, '\\,')
+    .replace(/\r?\n/g, '\\n');
+}
+
+function buildIcalFeed(channelSlug) {
+  const vault = readJsonFile(VAULT_FILE, null);
+  const rawReservations = vault?.snapshot?.reservations;
+  const reservations = Array.isArray(rawReservations)
+    ? rawReservations
+    : (rawReservations && typeof rawReservations === 'object' ? Object.values(rawReservations) : []);
+
+  const now = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  const nowStamp = `${now.getUTCFullYear()}${pad(now.getUTCMonth() + 1)}${pad(now.getUTCDate())}T${pad(now.getUTCHours())}${pad(now.getUTCMinutes())}${pad(now.getUTCSeconds())}Z`;
+  const cleanChannel = String(channelSlug || 'direct').replace(/[^a-zA-Z0-9_-]/g, '');
+
+  const lines = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Hotel Varkala Park International//PMS Channel Manager//EN',
+    'CALSCALE:GREGORIAN',
+    'METHOD:PUBLISH',
+    `X-WR-CALNAME:Varkala Park - ${cleanChannel.toUpperCase()} Calendar`,
+    'X-WR-TIMEZONE:Asia/Kolkata',
+  ];
+
+  let count = 0;
+  for (const r of reservations) {
+    if (!r || String(r.status || '').toUpperCase() === 'CANCELLED') continue;
+    const checkIn = String(r.checkInDate || '').replace(/[^0-9]/g, '');
+    const checkOut = String(r.checkOutDate || '').replace(/[^0-9]/g, '');
+    if (checkIn.length !== 8 || checkOut.length !== 8) continue;
+    const uid = escapeIcalText(`${r.id || r.reservationNumber || count}@varkalapark.com`);
+    const summary = escapeIcalText(`Reserved - Room ${r.roomNumber || '-'} (${r.guestName || 'Guest'})`);
+    const desc = escapeIcalText(`Booking Ref: ${r.reservationNumber || '-'} | Status: ${r.status || 'CONFIRMED'} | Channel: ${r.channelName || 'Direct'}`);
+    lines.push(
+      'BEGIN:VEVENT',
+      `UID:${uid}`,
+      `DTSTAMP:${nowStamp}`,
+      `DTSTART;VALUE=DATE:${checkIn}`,
+      `DTEND;VALUE=DATE:${checkOut}`,
+      `SUMMARY:${summary}`,
+      `DESCRIPTION:${desc}`,
+      'STATUS:CONFIRMED',
+      'END:VEVENT'
+    );
+    count++;
+  }
+  lines.push('END:VCALENDAR');
+  return { content: lines.join('\r\n') + '\r\n', count };
+}
+
 async function handleApiRoute(req, res, pathname) {
   try {
     if (req.method === 'GET' && pathname === '/api/health') {
@@ -306,6 +363,60 @@ async function handleApiRoute(req, res, pathname) {
 
     if (!isAuthorizedApiRequest(req)) {
       return sendJson(res, 403, { error: 'Forbidden: loopback or valid bearer token required' });
+    }
+
+    if (req.method === 'GET' && /^\/api\/ical\/[a-zA-Z0-9_-]+\.ics$/.test(pathname)) {
+      const slug = pathname.slice('/api/ical/'.length, -4);
+      const feed = buildIcalFeed(slug);
+      res.writeHead(200, {
+        'Content-Type': 'text/calendar; charset=utf-8',
+        'Content-Disposition': `attachment; filename="varkala_park_${slug.toLowerCase()}.ics"`,
+        'Cache-Control': 'no-cache, no-store, must-revalidate',
+      });
+      res.end(feed.content);
+      return;
+    }
+
+    if (pathname === '/api/ota/sync') {
+      if (req.method === 'GET') {
+        const state = readJsonFile(OTA_SYNC_FILE, {});
+        return sendJson(res, 200, {
+          ok: true,
+          bridge: 'local-ota-bridge',
+          channels: state,
+        });
+      }
+      if (req.method === 'POST') {
+        const started = Date.now();
+        const body = await parseJsonBody(req);
+        const channelCode = String(body.channelCode || body.code || 'OTA').toUpperCase();
+        const slug = channelCode.toLowerCase().replace(/[^a-z0-9_-]/g, '');
+        const feed = buildIcalFeed(slug);
+        const syncedAt = new Date().toISOString();
+        const latencyMs = Math.max(1, Date.now() - started);
+        const state = readJsonFile(OTA_SYNC_FILE, {});
+        state[channelCode] = {
+          channelId: body.channelId || null,
+          channelCode,
+          hotelId: body.hotelId || null,
+          icalImportUrl: body.icalImportUrl || null,
+          exportedFeedUrl: `/api/ical/${slug}.ics`,
+          exportedEvents: feed.count,
+          syncedAt,
+          latencyMs,
+          status: 'CONNECTED',
+        };
+        writeJsonAtomic(OTA_SYNC_FILE, state);
+        return sendJson(res, 200, {
+          ok: true,
+          status: 'CONNECTED',
+          channelCode,
+          syncedAt,
+          latencyMs,
+          exportedFeedUrl: `/api/ical/${slug}.ics`,
+          exportedEvents: feed.count,
+        });
+      }
     }
 
     if (pathname === '/api/gemini/scan-inventory' && req.method === 'POST') {

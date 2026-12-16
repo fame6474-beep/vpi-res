@@ -36,13 +36,15 @@ class _PublicMenuScreenState extends State<PublicMenuScreen> {
     super.initState();
     final t = (widget.tableName ?? '').trim().toLowerCase();
     if ((widget.roomNumber ?? '').trim().isNotEmpty) {
+      _selectedVenue = 'restaurant_2';
+    } else if (t.startsWith('eb-') || t.contains('exec')) {
       _selectedVenue = 'restaurant_1';
-    } else if (t.contains('rooftop') ||
+    } else if (t.contains('table') ||
+        t.contains('family') ||
+        t.contains('rooftop') ||
         t.contains('poolside') ||
         t.contains('garden')) {
       _selectedVenue = 'restaurant_2';
-    } else if (t.contains('table') || t.contains('family')) {
-      _selectedVenue = 'restaurant_1';
     } else {
       _selectedVenue = 'local_bar';
     }
@@ -249,7 +251,7 @@ class _PublicMenuScreenState extends State<PublicMenuScreen> {
                       selected: _selectedVenue != 'local_bar',
                       selectedColor: const Color(0xFFFEE2E2),
                       label: Text(
-                        'Restaurant Rates (+₹${activeProfile.restaurantAlcoholSurcharge.toStringAsFixed(0)} Alc)',
+                        '${activeProfile.restaurant1Name} / ${activeProfile.restaurant2Name} (+₹${activeProfile.restaurantAlcoholSurcharge.toStringAsFixed(0)} Alc)',
                         style: const TextStyle(
                           fontWeight: FontWeight.w700,
                           fontSize: 12,

@@ -1053,18 +1053,18 @@ class _ProductGridState extends State<ProductGrid> {
                       ),
                     ),
                     ...[
-                      ('local_bar', isSmallMobile ? 'Local Bar' : profile.localBarName, isSmallMobile ? '' : 'Base', Icons.local_bar),
+                      ('local_bar', isSmallMobile ? 'Reg. Bar' : profile.localBarName, isSmallMobile ? '' : 'Base', Icons.local_bar),
                       (
                         'restaurant_1',
-                        isSmallMobile ? 'Rest. 1' : profile.restaurant1Name,
+                        isSmallMobile ? 'Exe. Bar' : profile.restaurant1Name,
                         isSmallMobile
                             ? '+₹${profile.restaurantAlcoholSurcharge.toStringAsFixed(0)}'
                             : '+₹${profile.restaurantAlcoholSurcharge.toStringAsFixed(0)} Alc',
-                        Icons.restaurant
+                        Icons.local_bar_outlined
                       ),
                       (
                         'restaurant_2',
-                        isSmallMobile ? 'Rest. 2' : profile.restaurant2Name,
+                        isSmallMobile ? 'Rest.' : profile.restaurant2Name,
                         isSmallMobile
                             ? '+₹${profile.restaurantAlcoholSurcharge.toStringAsFixed(0)}'
                             : '+₹${profile.restaurantAlcoholSurcharge.toStringAsFixed(0)} Alc',
@@ -1202,10 +1202,15 @@ class _ProductGridState extends State<ProductGrid> {
               final extraRawNote = !includeRaw && store.lowRawMaterials.isNotEmpty
                   ? ' (+${store.lowRawMaterials.length} Raw)'
                   : '';
-              return Container(
+                final bool isMobileScreen =
+                    MediaQuery.of(context).size.width < 600;
+                return Container(
                 width: double.infinity,
                 margin: EdgeInsets.fromLTRB(hPad, 0, hPad, 8),
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                padding: EdgeInsets.symmetric(
+                  horizontal: isMobileScreen ? 10 : 12,
+                  vertical: 8,
+                ),
                 decoration: BoxDecoration(
                   color: hasCritical ? const Color(0xFFFEF2F2) : const Color(0xFFFFFBEB),
                   borderRadius: BorderRadius.circular(10),
@@ -1218,17 +1223,19 @@ class _ProductGridState extends State<ProductGrid> {
                   children: [
                     Icon(
                       Icons.warning_amber_rounded,
-                      size: 19,
+                      size: isMobileScreen ? 17 : 19,
                       color: hasCritical ? const Color(0xFFC62828) : const Color(0xFFB45309),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        '${store.showAllSectionsInMenu ? 'ALL' : store.activeSection.toUpperCase()} STOCK ALERTS ($sectionTotal$extraRawNote): $preview${sectionTotal > 3 ? ' +${sectionTotal - 3} more' : ''}',
-                        maxLines: 1,
+                        isMobileScreen
+                            ? '${store.showAllSectionsInMenu ? 'ALL' : store.activeSection.toUpperCase()} STOCK ALERTS ($sectionTotal${!includeRaw && store.lowRawMaterials.isNotEmpty ? ' • +${store.lowRawMaterials.length} Raw' : ''})\n$preview${sectionTotal > 3 ? ' +${sectionTotal - 3} more' : ''}'
+                            : '${store.showAllSectionsInMenu ? 'ALL' : store.activeSection.toUpperCase()} STOCK ALERTS ($sectionTotal$extraRawNote): $preview${sectionTotal > 3 ? ' +${sectionTotal - 3} more' : ''}',
+                        maxLines: isMobileScreen ? 2 : 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 12.5,
+                          fontSize: isMobileScreen ? 11.5 : 12.5,
                           fontWeight: FontWeight.w800,
                           color: hasCritical ? const Color(0xFFB91C1C) : const Color(0xFF92400E),
                         ),
@@ -1239,15 +1246,21 @@ class _ProductGridState extends State<ProductGrid> {
                       TextButton(
                         style: TextButton.styleFrom(
                           visualDensity: VisualDensity.compact,
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          padding: EdgeInsets.symmetric(
+                            horizontal: isMobileScreen ? 6 : 8,
+                          ),
                         ),
                         onPressed: () => store.setNavKey('stock'),
                         child: Text(
-                          store.storeProfile.aiStockScanEnabled
-                              ? 'Restock / AI Scan'
-                              : 'Restock Stock',
-                          style: const TextStyle(
-                              fontSize: 12, fontWeight: FontWeight.w800),
+                          isMobileScreen
+                              ? 'Restock'
+                              : (store.storeProfile.aiStockScanEnabled
+                                  ? 'Restock / AI Scan'
+                                  : 'Restock Stock'),
+                          style: TextStyle(
+                            fontSize: isMobileScreen ? 11.5 : 12,
+                            fontWeight: FontWeight.w800,
+                          ),
                         ),
                       ),
                   ],
@@ -1308,11 +1321,12 @@ class _ProductGridState extends State<ProductGrid> {
                     const SizedBox(width: 6),
                     ...[
                       'All',
-                      if (userRole?.canAccessBar ?? true) 'Bar & Lounge',
-                      if (userRole?.canAccessRestaurant ?? true) ...[
-                        'Indoor Dining',
-                        'Outdoor',
+                      if (userRole?.canAccessBar ?? true) ...[
+                        store.storeProfile.localBarName,
+                        store.storeProfile.restaurant1Name,
                       ],
+                      if (userRole?.canAccessRestaurant ?? true)
+                        store.storeProfile.restaurant2Name,
                     ].map((sec) {
                       final sel = _floorSectionFilter == sec;
                       return ChoiceChip(
@@ -1357,7 +1371,9 @@ class _ProductGridState extends State<ProductGrid> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Active Booked & Checked-In Rooms (${store.inHouseRooms.length} Active • Tap to Auto-Fill Guest & Room)',
+                    store.hideRoomOccupantName
+                        ? 'Active Rooms (${store.inHouseRooms.length} Active • Tap to Select Room)'
+                        : 'Active Booked & Checked-In Rooms (${store.inHouseRooms.length} Active • Tap to Auto-Fill Guest & Room)',
                     style: const TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w800,
@@ -1393,7 +1409,7 @@ class _ProductGridState extends State<ProductGrid> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                'Room ${r.roomNumber} • ${r.guestName}',
+                                store.formatRoomLabelForStaff(r),
                                 style: TextStyle(
                                   fontSize: 13.5,
                                   fontWeight: FontWeight.w800,
@@ -2911,7 +2927,7 @@ class _CartSectionState extends State<CartSection> {
                   ),
                 ),
                 title: Text(
-                  'Room ${r.roomNumber} • ${r.guestName}',
+                  store.formatRoomLabelForStaff(r),
                   style: const TextStyle(fontWeight: FontWeight.bold),
                 ),
                 subtitle: Text(
@@ -3681,13 +3697,10 @@ class _CartSectionState extends State<CartSection> {
                                       underline: const SizedBox(),
                                       dropdownColor: Colors.white,
                                       items: store.inHouseRooms.map((r) {
-                                        final tag = r.status.trim().toUpperCase() == 'CHECKED_IN'
-                                            ? 'In-House'
-                                            : r.checkInDate;
                                         return DropdownMenuItem(
                                           value: r.id,
                                           child: Text(
-                                            'Room ${r.roomNumber} • ${r.guestName} ($tag)',
+                                            store.formatRoomLabelForStaff(r, includeTag: true),
                                             overflow: TextOverflow.ellipsis,
                                             style: const TextStyle(
                                               fontSize: 13,
@@ -3722,9 +3735,11 @@ class _CartSectionState extends State<CartSection> {
                         Padding(
                           padding: const EdgeInsets.only(top: 5),
                           child: Text(
-                            'Auto-filled: ${store.selectedInHouseRoom!.guestName}'
-                            '${(store.selectedInHouseRoom!.guestPhone ?? '').isNotEmpty ? ' • ${store.selectedInHouseRoom!.guestPhone}' : ''}'
-                            ' • ${store.selectedInHouseRoom!.reservationNumber}',
+                            store.hideRoomOccupantName
+                                ? 'Room ${store.selectedInHouseRoom!.roomNumber} • ${store.selectedInHouseRoom!.reservationNumber}'
+                                : 'Auto-filled: ${store.selectedInHouseRoom!.guestName}'
+                                    '${(store.selectedInHouseRoom!.guestPhone ?? '').isNotEmpty ? ' • ${store.selectedInHouseRoom!.guestPhone}' : ''}'
+                                    ' • ${store.selectedInHouseRoom!.reservationNumber}',
                             style: const TextStyle(
                               fontSize: 11.5,
                               fontWeight: FontWeight.w700,
@@ -4191,7 +4206,11 @@ class _CartSectionState extends State<CartSection> {
                               Flexible(
                                 child: Text(
                                   store.selectedGuest != null
-                                      ? 'Guest: ${store.selectedGuest!.name}${store.appliedCoupon != null ? ' • ${store.appliedCoupon!.code}' : ''}'
+                                      ? ((store.hideRoomOccupantName &&
+                                              store.selectedGuest!.id
+                                                  .startsWith('room_'))
+                                          ? 'Room ${store.roomNumber}${store.appliedCoupon != null ? ' • ${store.appliedCoupon!.code}' : ''}'
+                                          : 'Guest: ${store.selectedGuest!.name}${store.appliedCoupon != null ? ' • ${store.appliedCoupon!.code}' : ''}')
                                       : (store.appliedCoupon != null
                                           ? 'Promo: ${store.appliedCoupon!.code}'
                                           : 'Guest / Promo Code >'),
@@ -4323,7 +4342,7 @@ class _CartSectionState extends State<CartSection> {
                       Text(
                           store.storeProfile.liquorTaxPercent > 0
                               ? 'Bar Liquor (${store.storeProfile.liquorTaxLabel})'
-                              : 'Bar Liquor (GST Exempt)',
+                              : 'Liquor / Alcohol (No GST)',
                           style:
                               const TextStyle(color: Color(0xFF374151), fontSize: 13)),
                       Text(
@@ -4355,7 +4374,7 @@ class _CartSectionState extends State<CartSection> {
                   children: [
                     Text(
                         store.cartAlcoholSubtotal > 0
-                            ? 'Food & Mixers GST (5%)'
+                            ? 'Food GST (5%)'
                             : 'GST Tax (5%)',
                         style: const TextStyle(
                             color: Color(0xFF374151), fontSize: 14)),

@@ -262,9 +262,14 @@ class AuthService extends ChangeNotifier {
           );
           if (!_emergencyLockdown || restored.role == UserRole.superAdmin) {
             final tok = cachedSession['token']?.toString();
+            final ref = cachedSession['refreshToken']?.toString();
             ApiService.setAuthToken(
               (tok != null && tok.isNotEmpty) ? tok : null,
+              refresh: ref,
             );
+            if (ApiService.refreshToken != null) {
+              await ApiService.refreshFirebaseIdToken();
+            }
             _currentUser = restored;
             _isAuthenticated = true;
             notifyListeners();
@@ -304,6 +309,7 @@ class AuthService extends ChangeNotifier {
         'shift': _currentUser.shift,
         'status': _currentUser.status,
         'token': ApiService.authToken,
+        'refreshToken': ApiService.refreshToken,
         'savedAt': DateTime.now().toIso8601String(),
       };
       await _offline.saveCache('auth_session', sessionData);
@@ -813,7 +819,10 @@ class AuthService extends ChangeNotifier {
     final res = await _api.login(cleanId, password);
     if (res['success'] == true && res['user'] is Map<String, dynamic>) {
       if (res['token'] != null && res['token'].toString().isNotEmpty) {
-        ApiService.setAuthToken(res['token'].toString());
+        ApiService.setAuthToken(
+          res['token'].toString(),
+          refresh: res['refreshToken']?.toString(),
+        );
       }
       final profile = _mapStaffJsonToProfile(res['user'] as Map<String, dynamic>);
       _currentUser = profile;

@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
 import '../models/models.dart';
 import '../services/api_service.dart';
 import '../services/audit_service.dart';
@@ -120,7 +121,23 @@ class _OtaConnectionsScreenState extends State<OtaConnectionsScreen> {
     _load();
   }
 
-  void _downloadIcalForChannel(OtaChannel ch) {
+  Future<void> _downloadIcalForChannel(OtaChannel ch) async {
+    final feedPath = ch.icalExportUrl ?? '/api/ical/${ch.code.toLowerCase()}.ics';
+    if (kIsWeb) {
+      try {
+        final res = await http
+            .get(Uri.parse('${Uri.base.origin}$feedPath'))
+            .timeout(const Duration(seconds: 4));
+        if (res.statusCode == 200 && res.body.contains('BEGIN:VCALENDAR')) {
+          CsvExporter.exportCsv(
+            content: res.body,
+            fileName: 'varkala_park_${ch.code.toLowerCase()}.ics',
+          );
+          return;
+        }
+      } catch (_) {}
+    }
+
     final now = DateTime.now().toUtc();
     final nowStamp =
         '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}T${now.hour.toString().padLeft(2, '0')}${now.minute.toString().padLeft(2, '0')}${now.second.toString().padLeft(2, '0')}Z';
@@ -588,8 +605,9 @@ class _OtaConnectionsScreenState extends State<OtaConnectionsScreen> {
                                     icon: const Icon(Icons.file_download_outlined, size: 16, color: AppTheme.cleanGreen),
                                     padding: EdgeInsets.zero,
                                     constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                                    onPressed: () {
-                                      _downloadIcalForChannel(existing);
+                                    onPressed: () async {
+                                      await _downloadIcalForChannel(existing);
+                                      if (!ctx.mounted) return;
                                       ScaffoldMessenger.of(ctx).showSnackBar(
                                         SnackBar(content: Text('Exported ${existing.name} .ics calendar feed!')),
                                       );
@@ -980,9 +998,11 @@ class _OtaConnectionsScreenState extends State<OtaConnectionsScreen> {
                                   icon: const Icon(Icons.calendar_month_outlined, size: 18, color: AppTheme.textSecondary),
                                   padding: EdgeInsets.zero,
                                   constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                                  onPressed: () {
-                                    _downloadIcalForChannel(ch);
-                                    ScaffoldMessenger.of(context).showSnackBar(
+                                  onPressed: () async {
+                                    final messenger = ScaffoldMessenger.of(context);
+                                    await _downloadIcalForChannel(ch);
+                                    if (!mounted) return;
+                                    messenger.showSnackBar(
                                       SnackBar(
                                         content: Text('Downloaded ${ch.name} live .ics calendar feed!'),
                                         backgroundColor: AppTheme.cleanGreen,

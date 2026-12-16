@@ -1,0 +1,290 @@
+import 'dart:typed_data';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
+import 'package:varkala_park/models/models.dart';
+import 'package:varkala_park/pos/models/models.dart';
+import 'package:varkala_park/pos/screens/billing_screen.dart';
+import 'package:varkala_park/pos/state/pos_store.dart';
+import 'package:varkala_park/widgets/pdf_preview_dialog.dart';
+
+void main() {
+  group('Hotel Room Checkout Bill Guest Name', () {
+    test('Reservation.effectiveInvoiceGuestName uses override without changing booking guestName', () {
+      final base = Reservation(
+        id: 'res_test_1',
+        reservationNumber: 'VP-2026-9001',
+        guestName: 'Arjun Nair',
+        guestEmail: 'arjun@example.com',
+        guestPhone: '9876543210',
+        adults: 2,
+        children: 0,
+        checkInDate: '2026-12-15',
+        checkOutDate: '2026-12-16',
+        status: 'CHECKED_OUT',
+        totalAmount: 2100,
+        paymentStatus: 'PAID',
+        roomNumber: '101',
+        roomTypeName: 'Deluxe AC',
+        channelName: 'Direct Portal',
+        channelCode: 'DIRECT',
+      );
+
+      expect(base.effectiveInvoiceGuestName, equals('Arjun Nair'));
+      expect(base.toJson().containsKey('invoiceGuestName'), isFalse);
+
+      final overridden = base.copyWith(invoiceGuestName: 'Travancore Travels Pvt Ltd');
+      expect(overridden.guestName, equals('Arjun Nair'));
+      expect(overridden.effectiveInvoiceGuestName, equals('Travancore Travels Pvt Ltd'));
+
+      final roundTripped = Reservation.fromJson(overridden.toJson());
+      expect(roundTripped.guestName, equals('Arjun Nair'));
+      expect(roundTripped.invoiceGuestName, equals('Travancore Travels Pvt Ltd'));
+      expect(roundTripped.effectiveInvoiceGuestName, equals('Travancore Travels Pvt Ltd'));
+
+      final cleared = overridden.copyWith(clearInvoiceGuestName: true);
+      expect(cleared.invoiceGuestName, isNull);
+      expect(cleared.effectiveInvoiceGuestName, equals('Arjun Nair'));
+    });
+
+    testWidgets('PdfPreviewDialog hides guest name editor when not a checkout bill', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: PdfPreviewDialog(
+              bytes: Uint8List.fromList([0x25, 0x50, 0x44, 0x46]),
+              fileName: 'Audit_Report.pdf',
+              title: 'Hotel Rooms Financial Audit Preview',
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('Edit Guest Name'), findsNothing);
+      expect(find.text('Checkout Bill Guest: '), findsNothing);
+    });
+
+    testWidgets('PdfPreviewDialog allows editing and resetting guest name on hotel checkout bills', (tester) async {
+      String? regeneratedWith;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: PdfPreviewDialog(
+              bytes: Uint8List.fromList([0x25, 0x50, 0x44, 0x46]),
+              fileName: 'Invoice_VP-2026-9001.pdf',
+              title: 'Tax Invoice Preview — #VP-2026-9001',
+              initialInvoiceGuestName: 'Arjun Nair',
+              defaultInvoiceGuestName: 'Arjun Nair',
+              onRegenerateWithGuestName: (editedName) async {
+                regeneratedWith = editedName;
+                return Uint8List.fromList([0x25, 0x50, 0x44, 0x46, 0x2D, 0x31]);
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('Checkout Bill Guest: '), findsOneWidget);
+      expect(find.text('Arjun Nair'), findsOneWidget);
+      expect(find.text('Edit Guest Name'), findsOneWidget);
+      expect(find.text('Reset'), findsNothing);
+
+      await tester.tap(find.text('Edit Guest Name'));
+      await tester.pump();
+
+      await tester.enterText(find.byType(TextField), 'Kerala Coast Holidays');
+      await tester.tap(find.text('Update Bill'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      expect(regeneratedWith, equals('Kerala Coast Holidays'));
+      expect(find.text('Kerala Coast Holidays'), findsOneWidget);
+      expect(find.text('Reset'), findsOneWidget);
+
+      await tester.tap(find.text('Reset'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      expect(regeneratedWith, equals('Arjun Nair'));
+      expect(find.text('Arjun Nair'), findsOneWidget);
+      expect(find.text('Reset'), findsNothing);
+    });
+  });
+
+  group('Detailed Report Checkout Payment Mode & Occupancy Summary', () {
+    test('stayDays & effectiveCheckoutPaymentMethod resolve explicit, notes, and fallback values', () {
+      final explicit = Reservation(
+        id: 'r1',
+        reservationNumber: 'VP-2026-1001',
+        guestName: 'Kiran',
+        guestEmail: '',
+        adults: 2,
+        children: 0,
+        checkInDate: '2026-12-10',
+        checkOutDate: '2026-12-13',
+        status: 'CHECKED_OUT',
+        totalAmount: 6300,
+        paymentStatus: 'PAID',
+        roomNumber: '101',
+        roomTypeName: 'Deluxe AC',
+        channelName: 'Direct Portal',
+        channelCode: 'DIRECT',
+        checkoutPaymentMethod: 'Card',
+      );
+      expect(explicit.stayDays, equals(3));
+      expect(explicit.effectiveCheckoutPaymentMethod, equals('Card'));
+
+      final fromNotes = Reservation.fromJson({
+        'id': 'r2',
+        'reservationNumber': 'VP-2026-1002',
+        'guestName': 'Meera',
+        'guestEmail': '',
+        'adults': 1,
+        'children': 0,
+        'checkInDate': '2026-12-15',
+        'checkOutDate': '2026-12-16',
+        'status': 'CHECKED_OUT',
+        'totalAmount': 2100,
+        'paymentStatus': 'PAID',
+        'roomNumber': '102',
+        'roomTypeName': 'Deluxe AC',
+        'channelName': 'Direct Portal',
+        'channelCode': 'DIRECT',
+        'checkoutNotes': 'Collected ₹350 via Cash at Check-Out',
+      });
+      expect(fromNotes.stayDays, equals(1));
+      expect(fromNotes.effectiveCheckoutPaymentMethod, equals('Cash'));
+
+      final prepaid = fromNotes.copyWith(
+        checkoutNotes: '',
+        clearInvoiceGuestName: false,
+      );
+      expect(prepaid.effectiveCheckoutPaymentMethod, equals('Pre-Paid'));
+    });
+
+    test('Reservation.summarizeOccupancy aggregates rooms occupied & stay days per guest/group', () {
+      final grpA = Reservation(
+        id: 'g1',
+        reservationNumber: 'VP-2026-8001-A',
+        guestName: 'Sabari Group',
+        guestEmail: '',
+        adults: 2,
+        children: 0,
+        checkInDate: '2026-12-12',
+        checkOutDate: '2026-12-14',
+        status: 'CHECKED_OUT',
+        totalAmount: 4200,
+        paymentStatus: 'PAID',
+        roomNumber: '201',
+        roomTypeName: 'Deluxe AC',
+        channelName: 'Direct Portal',
+        channelCode: 'DIRECT',
+        groupId: 'VP-2026-8001',
+        checkoutPaymentMethod: 'UPI',
+      );
+      final grpB = grpA.copyWith(
+        id: 'g2',
+        reservationNumber: 'VP-2026-8001-B',
+        roomNumber: '202',
+      );
+      final cancelled = grpA.copyWith(
+        id: 'c1',
+        reservationNumber: 'VP-2026-9999',
+        guestName: 'Cancelled Guest',
+        status: 'CANCELLED',
+        roomNumber: '105',
+      );
+
+      final summaries = Reservation.summarizeOccupancy([grpA, grpB, cancelled]);
+      expect(summaries.length, equals(1));
+      expect(summaries.first.guestName, equals('Sabari Group'));
+      expect(summaries.first.roomsOccupiedCount, equals(2));
+      expect(summaries.first.roomNumbers, equals(['201', '202']));
+      expect(summaries.first.daysPerStay, equals(2));
+      expect(summaries.first.totalRoomDays, equals(4));
+      expect(summaries.first.checkoutPaymentMode, equals('UPI'));
+      expect(summaries.first.totalBilling, equals(8400));
+    });
+
+    test('Room.otaMappings serializes cleanly and preserves per-room OTA channel IDs', () {
+      final room = Room.fromJson({
+        'id': 'r101',
+        'roomNumber': '101',
+        'floor': 1,
+        'status': 'CLEAN',
+        'roomTypeName': 'Deluxe AC Room',
+        'basePrice': 2000,
+        'otaMappings': {
+          'booking': '9481023-101',
+          'agoda': '8849102-101',
+          'airbnb': 'https://www.airbnb.com/calendar/ical/101.ics',
+        },
+      });
+      expect(room.otaMappings['booking'], equals('9481023-101'));
+      expect(room.otaMappings['agoda'], equals('8849102-101'));
+      expect(room.otaMappings['airbnb'], contains('airbnb.com'));
+
+      final roundTripped = Room.fromJson(room.toJson());
+      expect(roundTripped.otaMappings, equals(room.otaMappings));
+    });
+
+    test('Bar snacks (Roasted Nuts / Masala Peanuts) stay attributed to Bar consistently', () {
+      final store = POSStore();
+      final snackOrder = BillOrder(
+        id: 'BAR-655AA',
+        section: 'restaurant', // simulate legacy order saved with kitchen-routing section
+        venueId: 'local_bar',
+        venueName: 'Regular Bar',
+        tableNumber: 'BAR-1',
+        items: const [
+          {
+            'name': 'Roasted Nuts / Masala Peanuts',
+            'quantity': 3,
+            'price': 20.0,
+            'section': 'bar',
+            'type': 'kitchen',
+            'isAlcohol': false,
+          },
+        ],
+        subtotal: 60.0,
+        cgst: 1.5,
+        sgst: 1.5,
+        serviceCharge: 0.0,
+        total: 63.0,
+        paymentMethod: 'UPI',
+        status: 'paid',
+        createdAt: DateTime.now(),
+        cashierName: 'Tester',
+      );
+      expect(store.isBarOrderItem(snackOrder.items.first, snackOrder.section), isTrue);
+      final split = store.computeSectionBreakdown(snackOrder);
+      expect(split.barTotal, equals(63.0));
+      expect(split.kitchenTotal, equals(0.0));
+    });
+
+    testWidgets('BillingScreen renders and scrolls cleanly at 390x844 mobile viewport', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final store = POSStore();
+      await tester.pumpWidget(
+        ChangeNotifierProvider<POSStore>.value(
+          value: store,
+          child: const MaterialApp(
+            home: Scaffold(
+              body: BillingScreen(),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.text('Bills & Receipt History'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
+}
