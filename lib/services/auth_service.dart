@@ -248,33 +248,27 @@ class AuthService extends ChangeNotifier {
       }
     } catch (_) {}
 
-    // Restore cached authenticated session across browser reloads if within 12h
+    // Restore cached authenticated session across browser reloads until manual logout
     try {
       final cachedSession = _offline.readCache('auth_session');
       if (cachedSession is Map && cachedSession['loginId'] != null) {
-        final savedAtStr = cachedSession['savedAt']?.toString() ?? '';
-        final savedAt = DateTime.tryParse(savedAtStr);
-        final withinWindow = savedAt == null ||
-            DateTime.now().difference(savedAt).inHours < 12;
-        if (withinWindow) {
-          final restored = _mapStaffJsonToProfile(
-            Map<String, dynamic>.from(cachedSession),
+        final restored = _mapStaffJsonToProfile(
+          Map<String, dynamic>.from(cachedSession),
+        );
+        if (!_emergencyLockdown || restored.role == UserRole.superAdmin) {
+          final tok = cachedSession['token']?.toString();
+          final ref = cachedSession['refreshToken']?.toString();
+          ApiService.setAuthToken(
+            (tok != null && tok.isNotEmpty) ? tok : null,
+            refresh: ref,
           );
-          if (!_emergencyLockdown || restored.role == UserRole.superAdmin) {
-            final tok = cachedSession['token']?.toString();
-            final ref = cachedSession['refreshToken']?.toString();
-            ApiService.setAuthToken(
-              (tok != null && tok.isNotEmpty) ? tok : null,
-              refresh: ref,
-            );
-            if (ApiService.refreshToken != null) {
-              await ApiService.refreshFirebaseIdToken();
-            }
-            _currentUser = restored;
-            _isAuthenticated = true;
-            notifyListeners();
-            return true;
+          if (ApiService.refreshToken != null) {
+            await ApiService.refreshFirebaseIdToken();
           }
+          _currentUser = restored;
+          _isAuthenticated = true;
+          notifyListeners();
+          return true;
         }
       }
       await _offline.saveCache('auth_session', null);

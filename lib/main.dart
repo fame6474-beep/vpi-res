@@ -95,8 +95,6 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   bool _showUserDropdown = false;
   String _selectedPropertyName = 'Hotel Varkala Park International';
   Timer? _autoCheckOutTimer;
-  Timer? _idleLockTimer;
-  static const Duration _idleTimeout = Duration(minutes: 60);
 
   // Exact match with Next.js Navbar.tsx sidebar navigation
   static const List<_NavItemConfig> _navConfigs = [
@@ -188,7 +186,6 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   @override
   void dispose() {
     _autoCheckOutTimer?.cancel();
-    _idleLockTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _auth.removeListener(_onAuthChanged);
     _config.removeListener(_onConfigChanged);
@@ -934,43 +931,6 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   }
 
 
-  void _resetIdleTimer() {
-    _idleLockTimer?.cancel();
-    final hasPosSession =
-        mounted && context.read<POSStore>().currentUser != null;
-    if (!_auth.isAuthenticated && !hasPosSession) return;
-    _idleLockTimer = Timer(_idleTimeout, _lockDueToInactivity);
-  }
-
-  Future<void> _lockDueToInactivity() async {
-    if (!mounted) return;
-    final posStore = context.read<POSStore>();
-    final wasAuthed = _auth.isAuthenticated || posStore.currentUser != null;
-    if (!wasAuthed) return;
-
-    final actor = posStore.currentUser?.email ?? _auth.currentUser.loginId;
-    await AuditService().logEvent(
-      actor: actor,
-      action: 'SESSION_IDLE_AUTO_LOCK',
-      entity: 'Terminal Auto-Lock',
-      desc: 'Session automatically locked after 15 minutes of inactivity.',
-      category: 'SECURITY',
-    );
-    await posStore.logout();
-    await _auth.logout();
-    if (!mounted) return;
-    setState(() {
-      _showUserDropdown = false;
-      _selectedIndex = 10;
-    });
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        backgroundColor: Color(0xFFB45309),
-        content: Text('Session locked after 15 minutes of inactivity for security.'),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     if (kIsWeb) {
@@ -986,28 +946,6 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
       }
     }
     final posStore = context.watch<POSStore>();
-    if (_auth.isAuthenticated || posStore.currentUser != null) {
-      _idleLockTimer ??= Timer(_idleTimeout, _lockDueToInactivity);
-    } else {
-      _idleLockTimer?.cancel();
-      _idleLockTimer = null;
-    }
-
-    Widget wrapWithIdleReset(Widget child) {
-      return Focus(
-        onKeyEvent: (_, __) {
-          _resetIdleTimer();
-          return KeyEventResult.ignored;
-        },
-        child: Listener(
-          behavior: HitTestBehavior.translucent,
-          onPointerDown: (_) => _resetIdleTimer(),
-          onPointerMove: (_) => _resetIdleTimer(),
-          onPointerSignal: (_) => _resetIdleTimer(),
-          child: child,
-        ),
-      );
-    }
 
     if (posStore.currentUser?.id == 'pms_pos_manager' && !_auth.canSwitchToPos) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1017,8 +955,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
 
     if (posStore.currentUser != null &&
         !(posStore.currentUser?.id == 'pms_pos_manager' && !_auth.canSwitchToPos)) {
-      return wrapWithIdleReset(
-        PosMainLayout(
+      return PosMainLayout(
           onSwitchToPms: _auth.isAuthenticated
               ? () {
                   posStore.clearSessionSilent();
@@ -1034,8 +971,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
               setState(() => _selectedIndex = 10);
             }
           },
-        ),
-      );
+        );
     }
 
     if (!_auth.isAuthenticated) {
@@ -1087,17 +1023,8 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
     final allowedRoutes = AuthService.getAllowedRoutesForRole(user.role);
     final homeIndex = AuthService.getDefaultRouteForRole(user.role);
 
-    return Focus(
-      onKeyEvent: (_, __) {
-        _resetIdleTimer();
-        return KeyEventResult.ignored;
-      },
-      child: Listener(
-        behavior: HitTestBehavior.translucent,
-        onPointerDown: (_) => _resetIdleTimer(),
-        onPointerSignal: (_) => _resetIdleTimer(),
-        child: LayoutBuilder(
-        builder: (context, constraints) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
         final isDesktop = constraints.maxWidth > 960;
 
         return Scaffold(
@@ -1166,8 +1093,6 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
           ),
         );
       },
-    ),
-    ),
     );
   }
 
