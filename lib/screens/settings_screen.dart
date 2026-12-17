@@ -60,6 +60,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _allowManagerGuestDirectory = true;
   bool _allowManagerFrontDesk = true;
   bool _allowManagerPosAccess = false;
+  bool _allowReceptionPosAccess = false;
 
   @override
   void initState() {
@@ -100,6 +101,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _allowManagerGuestDirectory = p.allowManagerGuestDirectory;
     _allowManagerFrontDesk = p.allowManagerFrontDesk;
     _allowManagerPosAccess = p.allowManagerPosAccess;
+    _allowReceptionPosAccess = p.allowReceptionPosAccess;
   }
 
   void _onConfigUpdated() {
@@ -137,6 +139,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _allowManagerGuestDirectory = p.allowManagerGuestDirectory;
     _allowManagerFrontDesk = p.allowManagerFrontDesk;
     _allowManagerPosAccess = p.allowManagerPosAccess;
+    _allowReceptionPosAccess = p.allowReceptionPosAccess;
     if (mounted) setState(() => _loading = false);
   }
 
@@ -201,6 +204,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       'allowManagerGuestDirectory': _allowManagerGuestDirectory,
       'allowManagerFrontDesk': _allowManagerFrontDesk,
       'allowManagerPosAccess': _allowManagerPosAccess,
+      'allowReceptionPosAccess': _allowReceptionPosAccess,
     });
     _auth.updateManagerPermissions(
       allowDashboard: _allowManagerDashboard,
@@ -213,6 +217,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       allowGuestDirectory: _allowManagerGuestDirectory,
       allowFrontDesk: _allowManagerFrontDesk,
       allowPosAccess: _allowManagerPosAccess,
+      allowReceptionPosAccess: _allowReceptionPosAccess,
     );
     if (!mounted) return;
     if (res['success'] == true) {
@@ -1550,6 +1555,40 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                         v
                                             ? 'Resort Manager Bar & Restaurant POS switch is now ENABLED.'
                                             : 'Resort Manager Bar & Restaurant POS switch is now DISABLED.',
+                                      ),
+                                      backgroundColor: v ? const Color(0xFF16A34A) : const Color(0xFFDC2626),
+                                      duration: const Duration(seconds: 3),
+                                    ),
+                                  );
+                                }
+                              : null,
+                        ),
+                        _managerSwitch(
+                          title: 'Reception Room Order & Bar/Restaurant Switch',
+                          subtitle: 'Allow Reception & Housekeeping to switch into Bar & Restaurant POS to take room service orders (Admin-controlled).',
+                          value: _allowReceptionPosAccess,
+                          onChanged: (_auth.currentUser.role == UserRole.managerAdmin ||
+                                  _auth.currentUser.role == UserRole.superAdmin)
+                              ? (v) async {
+                                  setState(() => _allowReceptionPosAccess = v);
+                                  _auth.updateManagerPermissions(allowReceptionPosAccess: v);
+                                  await _config.updateSettings({'allowReceptionPosAccess': v});
+                                  await AuditService().logEvent(
+                                    actor: '${_auth.currentUser.name} (${_auth.currentUser.roleCode})',
+                                    action: v ? 'RECEPTION_POS_ACCESS_ENABLED' : 'RECEPTION_POS_ACCESS_DISABLED',
+                                    entity: 'Reception Portal Permissions',
+                                    desc: v
+                                        ? 'Admin enabled Reception switching to Bar & Restaurant POS for room orders.'
+                                        : 'Admin disabled Reception switching to Bar & Restaurant POS.',
+                                    category: 'SECURITY',
+                                  );
+                                  if (!mounted || !context.mounted) return;
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        v
+                                            ? 'Reception Bar & Restaurant POS switch is now ENABLED.'
+                                            : 'Reception Bar & Restaurant POS switch is now DISABLED.',
                                       ),
                                       backgroundColor: v ? const Color(0xFF16A34A) : const Color(0xFFDC2626),
                                       duration: const Duration(seconds: 3),

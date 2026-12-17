@@ -788,6 +788,7 @@ class PropertySettings {
   final bool allowManagerGuestDirectory;
   final bool allowManagerFrontDesk;
   final bool allowManagerPosAccess;
+  final bool allowReceptionPosAccess;
   final bool calendarEnabled;
   final bool frontDeskEnabled;
   final bool guestDirectoryEnabled;
@@ -827,6 +828,7 @@ class PropertySettings {
     this.allowManagerGuestDirectory = true,
     this.allowManagerFrontDesk = true,
     this.allowManagerPosAccess = false,
+    this.allowReceptionPosAccess = false,
     this.calendarEnabled = true,
     this.frontDeskEnabled = true,
     this.guestDirectoryEnabled = true,
@@ -868,6 +870,7 @@ class PropertySettings {
       allowManagerGuestDirectory: json['allowManagerGuestDirectory'] != false,
       allowManagerFrontDesk: json['allowManagerFrontDesk'] != false,
       allowManagerPosAccess: json['allowManagerPosAccess'] == true,
+      allowReceptionPosAccess: json['allowReceptionPosAccess'] == true,
       calendarEnabled: json['calendarEnabled'] != false,
       frontDeskEnabled: json['frontDeskEnabled'] != false,
       guestDirectoryEnabled: json['guestDirectoryEnabled'] != false,
@@ -909,6 +912,7 @@ class PropertySettings {
     bool? allowManagerGuestDirectory,
     bool? allowManagerFrontDesk,
     bool? allowManagerPosAccess,
+    bool? allowReceptionPosAccess,
     bool? calendarEnabled,
     bool? frontDeskEnabled,
     bool? guestDirectoryEnabled,
@@ -948,6 +952,7 @@ class PropertySettings {
       allowManagerGuestDirectory: allowManagerGuestDirectory ?? this.allowManagerGuestDirectory,
       allowManagerFrontDesk: allowManagerFrontDesk ?? this.allowManagerFrontDesk,
       allowManagerPosAccess: allowManagerPosAccess ?? this.allowManagerPosAccess,
+      allowReceptionPosAccess: allowReceptionPosAccess ?? this.allowReceptionPosAccess,
       calendarEnabled: calendarEnabled ?? this.calendarEnabled,
       frontDeskEnabled: frontDeskEnabled ?? this.frontDeskEnabled,
       guestDirectoryEnabled: guestDirectoryEnabled ?? this.guestDirectoryEnabled,
@@ -1020,6 +1025,9 @@ class PropertySettings {
       allowManagerPosAccess: updates.containsKey('allowManagerPosAccess')
           ? (updates['allowManagerPosAccess'] == true)
           : allowManagerPosAccess,
+      allowReceptionPosAccess: updates.containsKey('allowReceptionPosAccess')
+          ? (updates['allowReceptionPosAccess'] == true)
+          : allowReceptionPosAccess,
       calendarEnabled: updates.containsKey('calendarEnabled')
           ? (updates['calendarEnabled'] != false)
           : calendarEnabled,
@@ -1076,6 +1084,7 @@ class PropertySettings {
       'allowManagerGuestDirectory': allowManagerGuestDirectory,
       'allowManagerFrontDesk': allowManagerFrontDesk,
       'allowManagerPosAccess': allowManagerPosAccess,
+      'allowReceptionPosAccess': allowReceptionPosAccess,
       'calendarEnabled': calendarEnabled,
       'frontDeskEnabled': frontDeskEnabled,
       'guestDirectoryEnabled': guestDirectoryEnabled,

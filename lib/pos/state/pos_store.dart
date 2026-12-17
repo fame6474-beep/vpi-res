@@ -2129,15 +2129,22 @@ class POSStore extends ChangeNotifier {
     required String name,
     required String email,
     required bool isManager,
+    bool isReception = false,
   }) async {
-    final targetRole = isManager ? UserRole.manager : UserRole.admin;
-    final targetId = isManager ? 'pms_pos_manager' : 'pms_pos_admin';
+    final targetRole = isReception
+        ? UserRole.cashier
+        : (isManager ? UserRole.manager : UserRole.admin);
+    final targetId = isReception
+        ? 'pms_pos_reception'
+        : (isManager ? 'pms_pos_manager' : 'pms_pos_admin');
     currentUser = AppUser(
       id: targetId,
       name: name,
       email: email.isNotEmpty
           ? email
-          : (isManager ? 'manager@varkalapark.com' : 'admin@varkalapark.com'),
+          : (isReception
+              ? 'reception@varkalapark.com'
+              : (isManager ? 'manager@varkalapark.com' : 'admin@varkalapark.com')),
       role: targetRole,
       pin: '',
     );
@@ -2146,11 +2153,22 @@ class POSStore extends ChangeNotifier {
     selectedGuest = null;
     includeServiceCharge = false;
     activeNavKey = targetRole.canTakeOrders
-        ? (storeProfile.barBillingEnabled ? 'bar' : 'restaurant')
+        ? (storeProfile.kitchenBillingEnabled
+            ? (isReception ? 'restaurant' : (storeProfile.barBillingEnabled ? 'bar' : 'restaurant'))
+            : 'bar')
         : 'orders';
+    if (isReception && storeProfile.roomChargeEnabled) {
+      orderType = PosOrderType.room;
+      _activeTable = 'Room Service';
+      roomNumber = '';
+      selectedInHouseRoom = null;
+    }
     navIndex = 0;
     await offlineSync.saveCurrentUser(currentUser);
     syncRemoteAfterAuth();
+    if (isReception) {
+      refreshInHouseRooms(silent: true);
+    }
     _auditPosEvent(
       'POS_PORTAL_SWITCH',
       'PMS -> POS • $name',

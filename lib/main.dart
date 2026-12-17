@@ -663,7 +663,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
       if (!_auth.canSwitchToPos) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Bar & Restaurant POS access for Manager is currently disabled by Admin.'),
+            content: Text('Bar & Restaurant POS access is currently disabled by Admin.'),
             backgroundColor: AppTheme.errorRed,
           ),
         );
@@ -675,6 +675,8 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
             name: user.name,
             email: user.email,
             isManager: user.role == UserRole.manager,
+            isReception: user.role == UserRole.frontDesk ||
+                user.role == UserRole.cleaningStaff,
           );
       return;
     }
@@ -947,14 +949,15 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
     }
     final posStore = context.watch<POSStore>();
 
-    if (posStore.currentUser?.id == 'pms_pos_manager' && !_auth.canSwitchToPos) {
+    final isSwitchedFromPms = posStore.currentUser?.id == 'pms_pos_manager' ||
+        posStore.currentUser?.id == 'pms_pos_reception';
+    if (isSwitchedFromPms && !_auth.canSwitchToPos) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) posStore.clearSessionSilent();
       });
     }
 
-    if (posStore.currentUser != null &&
-        !(posStore.currentUser?.id == 'pms_pos_manager' && !_auth.canSwitchToPos)) {
+    if (posStore.currentUser != null && !(isSwitchedFromPms && !_auth.canSwitchToPos)) {
       return PosMainLayout(
           onSwitchToPms: _auth.isAuthenticated
               ? () {

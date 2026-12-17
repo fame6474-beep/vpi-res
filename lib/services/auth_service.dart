@@ -346,6 +346,7 @@ class AuthService extends ChangeNotifier {
   bool _managerGuestDirectoryApproved = true;
   bool _managerFrontDeskApproved = true;
   bool _managerPosAccessApproved = false;
+  bool _receptionPosAccessApproved = false;
 
   // Global Hotel PMS module switches (Admin ON/OFF)
   bool _moduleCalendarEnabled = true;
@@ -366,11 +367,15 @@ class AuthService extends ChangeNotifier {
   bool get managerGuestDirectoryApproved => _managerGuestDirectoryApproved;
   bool get managerFrontDeskApproved => _managerFrontDeskApproved;
   bool get managerPosAccessApproved => _managerPosAccessApproved;
+  bool get receptionPosAccessApproved => _receptionPosAccessApproved;
   bool get canSwitchToPos =>
       _isAuthenticated &&
       (_currentUser.role == UserRole.superAdmin ||
           _currentUser.role == UserRole.managerAdmin ||
-          (_currentUser.role == UserRole.manager && _managerPosAccessApproved));
+          (_currentUser.role == UserRole.manager && _managerPosAccessApproved) ||
+          ((_currentUser.role == UserRole.frontDesk ||
+                  _currentUser.role == UserRole.cleaningStaff) &&
+              _receptionPosAccessApproved));
 
   void setManagerDashboardApproved(bool value) {
     if (_managerDashboardApproved != value) {
@@ -390,6 +395,7 @@ class AuthService extends ChangeNotifier {
     bool? allowGuestDirectory,
     bool? allowFrontDesk,
     bool? allowPosAccess,
+    bool? allowReceptionPosAccess,
   }) {
     bool changed = false;
     if (allowDashboard != null && _managerDashboardApproved != allowDashboard) {
@@ -430,6 +436,11 @@ class AuthService extends ChangeNotifier {
     }
     if (allowPosAccess != null && _managerPosAccessApproved != allowPosAccess) {
       _managerPosAccessApproved = allowPosAccess;
+      changed = true;
+    }
+    if (allowReceptionPosAccess != null &&
+        _receptionPosAccessApproved != allowReceptionPosAccess) {
+      _receptionPosAccessApproved = allowReceptionPosAccess;
       changed = true;
     }
     if (changed) notifyListeners();
@@ -553,7 +564,10 @@ class AuthService extends ChangeNotifier {
       case UserRole.cleaningStaff:
       default:
         // Reception & Housekeeping combined: Dashboard, Calendar, Front Desk, Guest Directory, Housekeeping Hub
-        base = [0, 1, 2, 3, 4];
+        // Optional Admin-controlled switch to Bar & Restaurant POS for taking room orders.
+        final routes = <int>[0, 1, 2, 3, 4];
+        if (_instance._receptionPosAccessApproved) routes.add(13);
+        base = routes;
         break;
     }
     final filtered = base.where(_isPmsModuleEnabled).toList();

@@ -579,20 +579,29 @@ void main() {
     test('PMS to POS switcher respects Admin-controlled allowManagerPosAccess and role scope', () async {
       const def = pms_models.PropertySettings();
       expect(def.allowManagerPosAccess, isFalse);
-      final enabled = def.copyWithMap({'allowManagerPosAccess': true});
+      expect(def.allowReceptionPosAccess, isFalse);
+      final enabled = def.copyWithMap({
+        'allowManagerPosAccess': true,
+        'allowReceptionPosAccess': true,
+      });
       expect(enabled.allowManagerPosAccess, isTrue);
-      expect(pms_models.PropertySettings.fromJson(enabled.toJson()).allowManagerPosAccess, isTrue);
+      expect(enabled.allowReceptionPosAccess, isTrue);
+      final parsedEnabled = pms_models.PropertySettings.fromJson(enabled.toJson());
+      expect(parsedEnabled.allowManagerPosAccess, isTrue);
+      expect(parsedEnabled.allowReceptionPosAccess, isTrue);
 
       final auth = pms_auth.AuthService();
-      auth.updateManagerPermissions(allowPosAccess: false);
+      auth.updateManagerPermissions(allowPosAccess: false, allowReceptionPosAccess: false);
       expect(pms_auth.AuthService.getAllowedRoutesForRole(pms_auth.UserRole.managerAdmin).contains(13), isTrue);
       expect(pms_auth.AuthService.getAllowedRoutesForRole(pms_auth.UserRole.superAdmin).contains(13), isTrue);
       expect(pms_auth.AuthService.getAllowedRoutesForRole(pms_auth.UserRole.frontDesk).contains(13), isFalse);
       expect(pms_auth.AuthService.getAllowedRoutesForRole(pms_auth.UserRole.manager).contains(13), isFalse);
 
-      auth.updateManagerPermissions(allowPosAccess: true);
+      auth.updateManagerPermissions(allowPosAccess: true, allowReceptionPosAccess: true);
       expect(pms_auth.AuthService.getAllowedRoutesForRole(pms_auth.UserRole.manager).contains(13), isTrue);
-      auth.updateManagerPermissions(allowPosAccess: false);
+      expect(pms_auth.AuthService.getAllowedRoutesForRole(pms_auth.UserRole.frontDesk).contains(13), isTrue);
+      expect(pms_auth.AuthService.getAllowedRoutesForRole(pms_auth.UserRole.cleaningStaff).contains(13), isTrue);
+      auth.updateManagerPermissions(allowPosAccess: false, allowReceptionPosAccess: false);
 
       final store = POSStore();
       await store.initialize();
@@ -614,6 +623,18 @@ void main() {
       );
       expect(store.currentUser?.id, 'pms_pos_manager');
       expect(store.currentUser?.role, UserRole.manager);
+
+      await store.enterPosFromPms(
+        name: 'Reception & Housekeeping',
+        email: 'reception@varkalapark.com',
+        isManager: false,
+        isReception: true,
+      );
+      expect(store.currentUser?.id, 'pms_pos_reception');
+      expect(store.currentUser?.role, UserRole.cashier);
+      expect(store.orderType, PosOrderType.room);
+      expect(store.currentUser?.role.canAccessBar, isTrue);
+      expect(store.currentUser?.role.canAccessRestaurant, isTrue);
       await store.logout();
     });
 
