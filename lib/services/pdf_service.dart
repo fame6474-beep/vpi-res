@@ -64,8 +64,10 @@ class PdfService {
       );
       return;
     }
-    final canEditGuestName =
-        allowEditInvoiceGuestName || reservation.status.trim().toUpperCase() == 'CHECKED_OUT';
+    final upperStatus = reservation.status.trim().toUpperCase();
+    final canEditGuestName = allowEditInvoiceGuestName ||
+        upperStatus == 'CHECKED_OUT' ||
+        upperStatus == 'CHECKED_IN';
     if (context != null && context.mounted) {
       await PdfPreviewDialog.show(
         context,
@@ -185,7 +187,10 @@ class PdfService {
       return;
     }
     final canEditGuestName = allowEditInvoiceGuestName ||
-        groupReservations.any((r) => r.status.trim().toUpperCase() == 'CHECKED_OUT');
+        groupReservations.any((r) {
+          final st = r.status.trim().toUpperCase();
+          return st == 'CHECKED_OUT' || st == 'CHECKED_IN';
+        });
     if (context != null && context.mounted) {
       await PdfPreviewDialog.show(
         context,

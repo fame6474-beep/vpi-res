@@ -989,30 +989,42 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
         fresh.paymentStatus == 'PAID' ? 0.0 : fresh.totalAmount;
     final double unpaidExtras = fresh.unpaidExtraChargesTotal;
     final double dueNow = unpaidRoom + unpaidExtras;
+    final double total = fresh.totalAmount + fresh.extraChargesTotal;
 
-    String collectMethod = 'UPI';
+    String collectMethod = (fresh.checkoutPaymentMethod != null &&
+            fresh.checkoutPaymentMethod!.trim().isNotEmpty)
+        ? fresh.checkoutPaymentMethod!.trim()
+        : (dueNow > 0.01 ? 'UPI' : 'Pre-Paid');
     bool confirmed = dueNow <= 0.01;
     String? editedBillGuestName;
-    if (dueNow > 0.01) {
-      setState(() => _loading = false);
-      final billGuestCtrl = TextEditingController(text: fresh.effectiveInvoiceGuestName);
-      bool? proceed;
-      try {
-        proceed = await showDialog<bool>(
-          context: context,
-          builder: (ctx) => StatefulBuilder(
-            builder: (ctx, setDlg) => AlertDialog(
-              backgroundColor: Colors.white,
-              title: const Row(
-                children: [
-                  Icon(Icons.payments_outlined, color: Color(0xFFB45309)),
-                  SizedBox(width: 8),
-                  Text('Settle Unpaid Folio Balance',
-                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
-                ],
-              ),
-              content: SizedBox(
-                width: 390,
+
+    setState(() => _loading = false);
+    final billGuestCtrl = TextEditingController(text: fresh.effectiveInvoiceGuestName);
+    bool? proceed;
+    try {
+      proceed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setDlg) => AlertDialog(
+            backgroundColor: Colors.white,
+            title: Row(
+              children: [
+                Icon(
+                  dueNow > 0.01 ? Icons.payments_outlined : Icons.logout,
+                  color: dueNow > 0.01 ? const Color(0xFFB45309) : const Color(0xFF0F172A),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  dueNow > 0.01
+                      ? 'Settle Unpaid Folio & Check-Out'
+                      : 'Confirm Room Check-Out',
+                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                ),
+              ],
+            ),
+            content: SizedBox(
+              width: 410,
+              child: SingleChildScrollView(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1020,25 +1032,42 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
                     Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFFEF3C7),
+                        color: dueNow > 0.01
+                            ? const Color(0xFFFEF3C7)
+                            : const Color(0xFFF0FDF4),
                         borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: const Color(0xFFFDE68A)),
+                        border: Border.all(
+                          color: dueNow > 0.01
+                              ? const Color(0xFFFDE68A)
+                              : const Color(0xFFBBF7D0),
+                        ),
                       ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Balance Due at Check-Out: ${_currency.format(dueNow)}',
-                            style: const TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w800,
-                                color: Color(0xFF92400E)),
+                            dueNow > 0.01
+                                ? 'Balance Due at Check-Out: ${_currency.format(dueNow)}'
+                                : 'Final Folio Total (All Paid): ${_currency.format(total)}',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w800,
+                              color: dueNow > 0.01
+                                  ? const Color(0xFF92400E)
+                                  : const Color(0xFF166534),
+                            ),
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            'Room: ${fresh.paymentStatus == 'PAID' ? 'Paid' : _currency.format(unpaidRoom)} • POS / Extras Due: ${_currency.format(unpaidExtras)}',
-                            style: const TextStyle(
-                                fontSize: 11.5, color: Color(0xFF78350F)),
+                            dueNow > 0.01
+                                ? 'Room: ${fresh.paymentStatus == 'PAID' ? 'Paid' : _currency.format(unpaidRoom)} • POS / Extras Due: ${_currency.format(unpaidExtras)}'
+                                : 'Room ${fresh.roomNumber} • ${fresh.guestName}',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: dueNow > 0.01
+                                  ? const Color(0xFF78350F)
+                                  : const Color(0xFF15803D),
+                            ),
                           ),
                         ],
                       ),
@@ -1052,20 +1081,43 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
                     TextField(
                       controller: billGuestCtrl,
                       style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                      decoration: const InputDecoration(
-                        hintText: 'Guest / company name on checkout Tax Invoice',
-                        contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      decoration: InputDecoration(
+                        hintText: 'Guest / company name printed on checkout Tax Invoice',
+                        helperText: 'Applies only to this hotel room checkout bill.',
+                        helperStyle: const TextStyle(fontSize: 10.5, color: Color(0xFF64748B)),
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        suffixIcon: billGuestCtrl.text.trim() != fresh.guestName.trim()
+                            ? IconButton(
+                                tooltip: 'Reset to booking guest name',
+                                icon: const Icon(Icons.refresh, size: 16),
+                                onPressed: () => setDlg(
+                                  () => billGuestCtrl.text = fresh.guestName,
+                                ),
+                              )
+                            : null,
                       ),
+                      onChanged: (_) => setDlg(() {}),
                     ),
                     const SizedBox(height: 12),
-                    const Text('Collection Mode:',
-                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                    Text(
+                      dueNow > 0.01
+                          ? 'Collection Mode:'
+                          : 'Mode of Payment During Room Check-Out:',
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                    ),
                     const SizedBox(height: 6),
                     Wrap(
                       spacing: 6,
                       runSpacing: 6,
-                      children: ['UPI', 'Cash', 'Card', 'Bank Transfer'].map((m) {
-                        final sel = collectMethod == m;
+                      children: (dueNow > 0.01
+                              ? const ['UPI', 'Cash', 'Card', 'Bank Transfer']
+                              : const ['Pre-Paid', 'UPI', 'Cash', 'Card', 'Bank Transfer'])
+                          .map((m) {
+                        final activeMethod =
+                            (dueNow > 0.01 && collectMethod == 'Pre-Paid')
+                                ? 'UPI'
+                                : collectMethod;
+                        final sel = activeMethod == m;
                         return ChoiceChip(
                           label: Text(m),
                           selected: sel,
@@ -1073,62 +1125,106 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
                         );
                       }).toList(),
                     ),
-                    const SizedBox(height: 8),
-                    CheckboxListTile(
-                      value: confirmed,
-                      contentPadding: EdgeInsets.zero,
-                      dense: true,
-                      onChanged: (v) => setDlg(() => confirmed = v == true),
-                      title: Text(
-                        'Confirmed ${_currency.format(dueNow)} collected via $collectMethod',
-                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                    if (dueNow > 0.01) ...[
+                      const SizedBox(height: 8),
+                      CheckboxListTile(
+                        value: confirmed,
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                        onChanged: (v) => setDlg(() => confirmed = v == true),
+                        title: Text(
+                          'Confirmed ${_currency.format(dueNow)} collected via ${(dueNow > 0.01 && collectMethod == 'Pre-Paid') ? 'UPI' : collectMethod}',
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                        ),
                       ),
-                    ),
+                    ],
                   ],
                 ),
               ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(ctx, false),
-                  child: const Text('Cancel'),
-                ),
-                ElevatedButton(
-                  onPressed: confirmed ? () => Navigator.pop(ctx, true) : null,
-                  style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF0F172A),
-                      foregroundColor: Colors.white),
-                  child: Text('Collect ${_currency.format(dueNow)} & Check-Out'),
-                ),
-              ],
             ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel'),
+              ),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  final rawBill = billGuestCtrl.text.trim();
+                  final normalized =
+                      (rawBill.isEmpty || rawBill == fresh.guestName.trim())
+                          ? null
+                          : rawBill;
+                  final previewRes = fresh.copyWith(
+                    extraCharges: _extraCharges,
+                    invoiceGuestName: normalized,
+                    clearInvoiceGuestName: normalized == null,
+                  );
+                  await PdfService.generateAndPrintInvoice(
+                    reservation: previewRes,
+                    property: _config.property,
+                    context: context,
+                    allowEditInvoiceGuestName: true,
+                    onInvoiceGuestNameChanged: (updatedName) {
+                      final resolved =
+                          (updatedName != null && updatedName.trim().isNotEmpty)
+                              ? updatedName.trim()
+                              : fresh.guestName;
+                      billGuestCtrl.text = resolved;
+                      if (ctx.mounted) setDlg(() {});
+                      if (mounted) {
+                        setState(() {
+                          _res = _res.copyWith(
+                            invoiceGuestName: updatedName,
+                            clearInvoiceGuestName:
+                                updatedName == null || updatedName.trim().isEmpty,
+                          );
+                        });
+                        widget.onRefresh();
+                      }
+                    },
+                  );
+                },
+                icon: const Icon(Icons.picture_as_pdf_outlined, size: 15),
+                label: const Text('Preview Bill'),
+              ),
+              ElevatedButton(
+                onPressed: confirmed ? () => Navigator.pop(ctx, true) : null,
+                style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF0F172A),
+                    foregroundColor: Colors.white),
+                child: Text(
+                  dueNow > 0.01
+                      ? 'Collect ${_currency.format(dueNow)} & Check-Out'
+                      : 'Confirm Check-Out (${_currency.format(total)})',
+                ),
+              ),
+            ],
           ),
-        );
-        if (proceed == true) {
-          final rawBill = billGuestCtrl.text.trim();
-          editedBillGuestName =
-              (rawBill.isEmpty || rawBill == fresh.guestName.trim()) ? '' : rawBill;
-        }
-      } finally {
-        billGuestCtrl.dispose();
+        ),
+      );
+      if (proceed == true) {
+        final rawBill = billGuestCtrl.text.trim();
+        editedBillGuestName =
+            (rawBill.isEmpty || rawBill == fresh.guestName.trim()) ? '' : rawBill;
       }
-      if (proceed != true || !mounted) return;
-      setState(() => _loading = true);
+    } finally {
+      billGuestCtrl.dispose();
     }
+    if (proceed != true || !mounted) return;
+    setState(() => _loading = true);
+
+    final effectivePayMethod = (dueNow > 0.01 && collectMethod == 'Pre-Paid')
+        ? 'UPI'
+        : collectMethod;
 
     final settledExtras = _extraCharges.map((c) {
       final copy = Map<String, dynamic>.from(c);
       copy['settled'] = true;
       if (c['settled'] != true && dueNow > 0.01) {
-        copy['collectedMethod'] = collectMethod;
+        copy['collectedMethod'] = effectivePayMethod;
       }
       return copy;
     }).toList();
-
-    final effectivePayMethod = dueNow > 0.01
-        ? collectMethod
-        : (fresh.checkoutPaymentMethod?.trim().isNotEmpty == true
-            ? fresh.checkoutPaymentMethod!.trim()
-            : 'Pre-Paid');
 
     final resp = await _api.checkOutGuest(
       reservationId: _res.id,
