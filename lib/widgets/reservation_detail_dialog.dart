@@ -11,6 +11,7 @@ import '../theme/app_theme.dart';
 import '../utils/camera_helper.dart';
 import 'guest_photo_viewer.dart';
 import 'document_preview_dialog.dart';
+import 'edit_bill_guest_name_dialog.dart';
 
 class ReservationDetailDialog extends StatefulWidget {
   final Reservation reservation;
@@ -1376,6 +1377,22 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
         _message = 'Failed to update headcount.';
       }
     });
+  }
+
+  Future<void> _openEditBillGuestNameDialog() async {
+    final updated = await editAndSaveBillGuestName(
+      context,
+      _res,
+      fetchFresh: false,
+      apiService: _api,
+    );
+    if (updated == null || !mounted) return;
+    setState(() {
+      _res = updated;
+      _message =
+          'Checkout bill holder name updated to "${updated.effectiveInvoiceGuestName}".';
+    });
+    widget.onRefresh();
   }
 
   Future<void> _openExtendStayDialog() async {
@@ -3162,6 +3179,20 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
                               ),
                             ),
 
+                          // Edit Bill Holder Name Button (Active & Checked-Out stays)
+                          if (!isCancelled)
+                            OutlinedButton.icon(
+                              onPressed: _loading ? null : _openEditBillGuestNameDialog,
+                              icon: const Icon(Icons.badge_outlined, size: 15, color: Color(0xFF4F46E5)),
+                              label: const Text('Edit Bill Name', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF4F46E5))),
+                              style: OutlinedButton.styleFrom(
+                                side: const BorderSide(color: Color(0xFFC7D2FE)),
+                                backgroundColor: const Color(0xFFEEF2FF),
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                              ),
+                            ),
+
                           // PDF Invoice Button (Preview modal with Download & Print)
                           OutlinedButton.icon(
                             onPressed: () => _handlePdfInvoiceClick(printDirectly: false),
@@ -3274,13 +3305,15 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Row(
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
                               Text(
                                 isConfirmed ? 'ROOM SELECTION FOR CHECK-IN' : 'ROOM ASSIGNMENT',
                                 style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: Color(0xFF0F172A), letterSpacing: 0.5),
                               ),
-                              const SizedBox(width: 8),
                               Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                                 decoration: BoxDecoration(
@@ -3495,9 +3528,12 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Text(
-                                'Room ${rm.roomNumber}',
-                                style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: textColor),
+                              Expanded(
+                                child: Text(
+                                  'Room ${rm.roomNumber}',
+                                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: textColor),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                               ),
                               if (isSelected)
                                 const Icon(Icons.check_circle, size: 15, color: Colors.white)
@@ -3629,6 +3665,38 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
                   action: (_res.status.toUpperCase() != 'CANCELLED')
                       ? InkWell(
                           onTap: _loading ? null : _openEditHeadcountDialog,
+                          borderRadius: BorderRadius.circular(6),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFEEF2FF),
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(color: const Color(0xFFC7D2FE)),
+                            ),
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.edit, size: 10, color: Color(0xFF4F46E5)),
+                                SizedBox(width: 2),
+                                Text('Edit', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: Color(0xFF4F46E5))),
+                              ],
+                            ),
+                          ),
+                        )
+                      : null,
+                ),
+                _infoCard(
+                  colWidth,
+                  'Bill Holder Name',
+                  (_res.invoiceGuestName != null &&
+                          _res.invoiceGuestName!.trim().isNotEmpty &&
+                          _res.invoiceGuestName!.trim() != _res.guestName.trim())
+                      ? '${_res.effectiveInvoiceGuestName} (Booking: ${_res.guestName})'
+                      : _res.effectiveInvoiceGuestName,
+                  Icons.badge_outlined,
+                  action: (_res.status.toUpperCase() != 'CANCELLED')
+                      ? InkWell(
+                          onTap: _loading ? null : _openEditBillGuestNameDialog,
                           borderRadius: BorderRadius.circular(6),
                           child: Container(
                             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -3786,16 +3854,21 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
 
         // Client Profile Picture Card
         Container(
+          width: double.infinity,
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
             color: const Color(0xFFF8FAFC),
             borderRadius: BorderRadius.circular(14),
             border: Border.all(color: const Color(0xFFE2E8F0)),
           ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 12,
+            runSpacing: 12,
             children: [
               Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
                   GuestAvatar(
                     photoUrl: _res.photoUrl,
@@ -3807,47 +3880,54 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
                     onRemove: _handleRemovePhoto,
                   ),
                   const SizedBox(width: 14),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          const Text(
-                            'Client Portrait / Profile Picture',
-                            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFF0F172A)),
-                          ),
-                          const SizedBox(width: 8),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: _res.photoUrl != null && _res.photoUrl!.isNotEmpty
-                                  ? const Color(0xFFDCFCE7)
-                                  : const Color(0xFFF1F5F9),
-                              borderRadius: BorderRadius.circular(4),
+                  Flexible(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            const Text(
+                              'Client Portrait / Profile Picture',
+                              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFF0F172A)),
                             ),
-                            child: Text(
-                              _res.photoUrl != null && _res.photoUrl!.isNotEmpty ? 'PHOTO ON FILE' : 'OPTIONAL',
-                              style: TextStyle(
-                                fontSize: 9.5,
-                                fontWeight: FontWeight.bold,
-                                color: _res.photoUrl != null && _res.photoUrl!.isNotEmpty ? const Color(0xFF15803D) : const Color(0xFF64748B),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: _res.photoUrl != null && _res.photoUrl!.isNotEmpty
+                                    ? const Color(0xFFDCFCE7)
+                                    : const Color(0xFFF1F5F9),
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: Text(
+                                _res.photoUrl != null && _res.photoUrl!.isNotEmpty ? 'PHOTO ON FILE' : 'OPTIONAL',
+                                style: TextStyle(
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.bold,
+                                  color: _res.photoUrl != null && _res.photoUrl!.isNotEmpty ? const Color(0xFF15803D) : const Color(0xFF64748B),
+                                ),
                               ),
                             ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 2),
-                      const Text(
-                        'Tap photo to zoom/enlarge • Editable across front desk & folios',
-                        style: TextStyle(fontSize: 10.5, color: Color(0xFF64748B)),
-                      ),
-                    ],
+                          ],
+                        ),
+                        const SizedBox(height: 2),
+                        const Text(
+                          'Tap photo to zoom/enlarge • Editable across front desk & folios',
+                          style: TextStyle(fontSize: 10.5, color: Color(0xFF64748B)),
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               ),
-              Row(
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  if (_res.photoUrl != null && _res.photoUrl!.isNotEmpty) ...[
+                  if (_res.photoUrl != null && _res.photoUrl!.isNotEmpty)
                     OutlinedButton.icon(
                       onPressed: () => showGuestPhotoLightbox(
                         context,
@@ -3864,8 +3944,6 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                       ),
                     ),
-                    const SizedBox(width: 8),
-                  ],
                   ElevatedButton.icon(
                     onPressed: _uploadingPhoto ? null : _capturePhotoWithCamera,
                     icon: const Icon(Icons.photo_camera, size: 14),
@@ -3880,7 +3958,6 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                     ),
                   ),
-                  const SizedBox(width: 8),
                   OutlinedButton.icon(
                     onPressed: _uploadingPhoto ? null : _uploadPhotoFromFile,
                     icon: const Icon(Icons.file_upload_outlined, size: 14, color: Color(0xFF1E3A8A)),
@@ -3895,14 +3972,12 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                     ),
                   ),
-                  if (_res.photoUrl != null && _res.photoUrl!.isNotEmpty) ...[
-                    const SizedBox(width: 8),
+                  if (_res.photoUrl != null && _res.photoUrl!.isNotEmpty)
                     IconButton(
                       icon: const Icon(Icons.delete_outline, size: 18, color: Color(0xFFEF4444)),
                       onPressed: _handleRemovePhoto,
                       tooltip: 'Remove Photo',
                     ),
-                  ],
                 ],
               ),
             ],
@@ -3927,14 +4002,25 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                children: [
-                  Icon(icon, size: 13, color: const Color(0xFF64748B)),
-                  const SizedBox(width: 5),
-                  Text(title, style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: Color(0xFF64748B))),
-                ],
+              Expanded(
+                child: Row(
+                  children: [
+                    Icon(icon, size: 13, color: const Color(0xFF64748B)),
+                    const SizedBox(width: 5),
+                    Flexible(
+                      child: Text(
+                        title,
+                        style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: Color(0xFF64748B)),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
               ),
-              if (action != null) action,
+              if (action != null) ...[
+                const SizedBox(width: 6),
+                action,
+              ],
             ],
           ),
           const SizedBox(height: 5),

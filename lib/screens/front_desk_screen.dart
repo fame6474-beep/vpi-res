@@ -10,6 +10,7 @@ import '../services/pdf_service.dart';
 import '../services/realtime_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/camera_helper.dart';
+import '../widgets/edit_bill_guest_name_dialog.dart';
 import '../widgets/guest_photo_viewer.dart';
 import '../widgets/new_reservation_dialog.dart';
 import '../widgets/reservation_detail_dialog.dart';
@@ -152,6 +153,20 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
         });
       },
     );
+  }
+
+  Future<void> _openEditBillGuestNameDialog(Reservation initialRes) async {
+    final updated = await editAndSaveBillGuestName(
+      context,
+      initialRes,
+      fetchFresh: true,
+      apiService: _api,
+    );
+    if (updated == null || !mounted) return;
+    setState(() {
+      final idx = _reservations.indexWhere((r) => r.id == updated.id);
+      if (idx != -1) _reservations[idx] = updated;
+    });
   }
 
   void _toggleCheckIn(Reservation res) {
@@ -2017,6 +2032,16 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
                           'Room ${res.roomNumber} — ${res.roomTypeName}  •  ${res.checkInDate} → ${res.checkOutDate} ($nights ${nights == 1 ? 'Night' : 'Nights'})  •  ${res.adults} ${res.adults == 1 ? 'Adult' : 'Adults'}${res.children > 0 ? ", ${res.children} Child" : ""}',
                           style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: AppTheme.textPrimary),
                         ),
+                        if (res.invoiceGuestName != null &&
+                            res.invoiceGuestName!.trim().isNotEmpty &&
+                            res.invoiceGuestName!.trim() != res.guestName.trim())
+                          Padding(
+                            padding: const EdgeInsets.only(top: 3),
+                            child: Text(
+                              'Bill Holder Name: ${res.effectiveInvoiceGuestName}',
+                              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF4F46E5)),
+                            ),
+                          ),
                       ],
                     ),
                   ),
@@ -2094,6 +2119,19 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                     ),
                   ),
+                  if (!isCancelled)
+                    OutlinedButton.icon(
+                      onPressed: () => _openEditBillGuestNameDialog(res),
+                      icon: const Icon(Icons.badge_outlined, size: 13, color: Color(0xFF4F46E5)),
+                      label: const Text('Edit Bill Name', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF4F46E5))),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFF4F46E5),
+                        backgroundColor: const Color(0xFFEEF2FF),
+                        side: const BorderSide(color: Color(0xFFC7D2FE)),
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      ),
+                    ),
                   OutlinedButton.icon(
                     onPressed: () => _pickAndUploadIdScan(res),
                     icon: Icon(
@@ -2300,6 +2338,16 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
                       'Room ${res.roomNumber} — ${res.roomTypeName}  •  ${res.checkInDate} → ${res.checkOutDate} ($nights ${nights == 1 ? 'Night' : 'Nights'})  •  ${res.adults} ${res.adults == 1 ? 'Adult' : 'Adults'}${res.children > 0 ? ", ${res.children} Child" : ""}',
                       style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: AppTheme.textPrimary),
                     ),
+                    if (res.invoiceGuestName != null &&
+                        res.invoiceGuestName!.trim().isNotEmpty &&
+                        res.invoiceGuestName!.trim() != res.guestName.trim())
+                      Padding(
+                        padding: const EdgeInsets.only(top: 3),
+                        child: Text(
+                          'Bill Holder Name: ${res.effectiveInvoiceGuestName}',
+                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF4F46E5)),
+                        ),
+                      ),
                   ],
                 ),
               ),
@@ -2424,6 +2472,19 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                           ),
                         ),
+                        if (!isCancelled)
+                          OutlinedButton.icon(
+                            onPressed: () => _openEditBillGuestNameDialog(res),
+                            icon: const Icon(Icons.badge_outlined, size: 14, color: Color(0xFF4F46E5)),
+                            label: const Text('Edit Bill Name', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF4F46E5))),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: const Color(0xFF4F46E5),
+                              backgroundColor: const Color(0xFFEEF2FF),
+                              side: const BorderSide(color: Color(0xFFC7D2FE)),
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                            ),
+                          ),
                         OutlinedButton.icon(
                           onPressed: () => _pickAndUploadIdScan(res),
                           icon: Icon(
@@ -2729,6 +2790,19 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                       ),
                     ),
+                    if (!isCancelled)
+                      OutlinedButton.icon(
+                        onPressed: () => _openEditBillGuestNameDialog(res),
+                        icon: const Icon(Icons.badge_outlined, size: 13, color: Color(0xFF4F46E5)),
+                        label: const Text('Edit Bill Name', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF4F46E5))),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFF4F46E5),
+                          backgroundColor: const Color(0xFFEEF2FF),
+                          side: const BorderSide(color: Color(0xFFC7D2FE)),
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                        ),
+                      ),
                     OutlinedButton.icon(
                       onPressed: () => _pickAndUploadIdScan(res),
                       icon: Icon(

@@ -6,7 +6,9 @@ import 'package:varkala_park/models/models.dart';
 import 'package:varkala_park/pos/models/models.dart';
 import 'package:varkala_park/pos/screens/billing_screen.dart';
 import 'package:varkala_park/pos/state/pos_store.dart';
+import 'package:varkala_park/services/api_service.dart';
 import 'package:varkala_park/widgets/pdf_preview_dialog.dart';
+import 'package:varkala_park/widgets/reservation_detail_dialog.dart';
 
 void main() {
   group('Hotel Room Checkout Bill Guest Name', () {
@@ -111,6 +113,58 @@ void main() {
       expect(regeneratedWith, equals('Arjun Nair'));
       expect(find.text('Arjun Nair'), findsOneWidget);
       expect(find.text('Reset'), findsNothing);
+    });
+
+    testWidgets('Checked-out ReservationDetailDialog exposes Edit Bill Name even after checkout', (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      expect(ApiService.sanitizeCasePreservingKey('res_AbC-123#/? '), equals('res_AbC-123'));
+
+      final pastCheckedOut = Reservation(
+        id: 'res_past_checked_out_1',
+        reservationNumber: 'VP-2026-7788',
+        guestName: 'Meera Menon',
+        guestEmail: 'meera@example.com',
+        guestPhone: '9876543210',
+        adults: 2,
+        children: 0,
+        checkInDate: '2026-12-01',
+        checkOutDate: '2026-12-03',
+        status: 'CHECKED_OUT',
+        totalAmount: 4200,
+        paymentStatus: 'PAID',
+        roomNumber: '101',
+        roomTypeName: 'Deluxe AC Room',
+        channelName: 'Direct Portal',
+        channelCode: 'DIRECT',
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ReservationDetailDialog(
+              reservation: pastCheckedOut,
+              onRefresh: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      expect(find.text('Process Check-Out'), findsNothing);
+      expect(find.text('Bill Holder Name'), findsOneWidget);
+      expect(find.text('Edit Bill Name'), findsOneWidget);
+
+      await tester.tap(find.text('Edit Bill Name'));
+      await tester.pump();
+
+      expect(find.text('Edit Checkout Bill Holder Name'), findsOneWidget);
+      expect(find.text('Save Bill Name'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
   });
 

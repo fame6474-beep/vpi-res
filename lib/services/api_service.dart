@@ -210,6 +210,9 @@ class ApiService {
   static String sanitizeKey(String raw) =>
       raw.trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9_-]'), '');
 
+  static String sanitizeCasePreservingKey(String raw) =>
+      raw.trim().replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '');
+
   static String buildGuestId({
     required String name,
     String? phone,
@@ -898,16 +901,51 @@ class ApiService {
     }
   }
 
+  String _resolveReservationNodeKey(String reservationId) {
+    final trimmed = reservationId.trim();
+    final idx = fallbackReservations.indexWhere(
+      (r) =>
+          r.id == trimmed ||
+          r.reservationNumber == trimmed ||
+          sanitizeKey(r.id) == sanitizeKey(trimmed),
+    );
+    final rawKey = (idx != -1 && fallbackReservations[idx].id.trim().isNotEmpty)
+        ? fallbackReservations[idx].id
+        : trimmed;
+    return sanitizeCasePreservingKey(rawKey);
+  }
+
   Future<bool> updateReservationInvoiceGuestName(
     String reservationId,
     String? invoiceGuestName,
   ) async {
-    final cleanId = sanitizeKey(reservationId);
+    final cleanId = _resolveReservationNodeKey(reservationId);
     if (cleanId.isEmpty) return false;
     final trimmed = (invoiceGuestName ?? '').trim();
     final payload = <String, dynamic>{
       'invoiceGuestName': trimmed.isNotEmpty ? trimmed : null,
     };
+
+    Future<void> applyLocalUpdate() async {
+      final idx = fallbackReservations.indexWhere(
+        (r) =>
+            r.id == reservationId ||
+            sanitizeCasePreservingKey(r.id) == cleanId ||
+            sanitizeKey(r.id) == sanitizeKey(cleanId) ||
+            r.reservationNumber == reservationId,
+      );
+      if (idx != -1) {
+        fallbackReservations[idx] = fallbackReservations[idx].copyWith(
+          invoiceGuestName: trimmed.isNotEmpty ? trimmed : null,
+          clearInvoiceGuestName: trimmed.isEmpty,
+        );
+        await OfflineSyncService().saveCache(
+          'reservations',
+          fallbackReservations.map((r) => r.toJson()).toList(),
+        );
+      }
+    }
+
     try {
       final res = await http
           .patch(
@@ -919,15 +957,7 @@ class ApiService {
       if (res.statusCode < 200 || res.statusCode >= 300) {
         return false;
       }
-      final idx = fallbackReservations.indexWhere(
-        (r) => sanitizeKey(r.id) == cleanId || r.reservationNumber == reservationId,
-      );
-      if (idx != -1) {
-        fallbackReservations[idx] = fallbackReservations[idx].copyWith(
-          invoiceGuestName: trimmed.isNotEmpty ? trimmed : null,
-          clearInvoiceGuestName: trimmed.isEmpty,
-        );
-      }
+      await applyLocalUpdate();
       RealtimeService().triggerSyncPulse();
       return true;
     } catch (_) {
@@ -937,15 +967,7 @@ class ApiService {
         body: payload,
         label: 'Update checkout bill guest name',
       );
-      final idx = fallbackReservations.indexWhere(
-        (r) => sanitizeKey(r.id) == cleanId || r.reservationNumber == reservationId,
-      );
-      if (idx != -1) {
-        fallbackReservations[idx] = fallbackReservations[idx].copyWith(
-          invoiceGuestName: trimmed.isNotEmpty ? trimmed : null,
-          clearInvoiceGuestName: trimmed.isEmpty,
-        );
-      }
+      await applyLocalUpdate();
       return true;
     }
   }
@@ -954,13 +976,33 @@ class ApiService {
     String reservationId,
     String paymentMethod,
   ) async {
-    final cleanId = sanitizeKey(reservationId);
+    final cleanId = _resolveReservationNodeKey(reservationId);
     if (cleanId.isEmpty) return false;
     final trimmed = paymentMethod.trim();
     if (trimmed.isEmpty) return false;
     final payload = <String, dynamic>{
       'checkoutPaymentMethod': trimmed,
     };
+
+    Future<void> applyLocalUpdate() async {
+      final idx = fallbackReservations.indexWhere(
+        (r) =>
+            r.id == reservationId ||
+            sanitizeCasePreservingKey(r.id) == cleanId ||
+            sanitizeKey(r.id) == sanitizeKey(cleanId) ||
+            r.reservationNumber == reservationId,
+      );
+      if (idx != -1) {
+        fallbackReservations[idx] = fallbackReservations[idx].copyWith(
+          checkoutPaymentMethod: trimmed,
+        );
+        await OfflineSyncService().saveCache(
+          'reservations',
+          fallbackReservations.map((r) => r.toJson()).toList(),
+        );
+      }
+    }
+
     try {
       final res = await http
           .patch(
@@ -972,14 +1014,7 @@ class ApiService {
       if (res.statusCode < 200 || res.statusCode >= 300) {
         return false;
       }
-      final idx = fallbackReservations.indexWhere(
-        (r) => sanitizeKey(r.id) == cleanId || r.reservationNumber == reservationId,
-      );
-      if (idx != -1) {
-        fallbackReservations[idx] = fallbackReservations[idx].copyWith(
-          checkoutPaymentMethod: trimmed,
-        );
-      }
+      await applyLocalUpdate();
       RealtimeService().triggerSyncPulse();
       return true;
     } catch (_) {
@@ -989,14 +1024,7 @@ class ApiService {
         body: payload,
         label: 'Update checkout payment mode ($trimmed)',
       );
-      final idx = fallbackReservations.indexWhere(
-        (r) => sanitizeKey(r.id) == cleanId || r.reservationNumber == reservationId,
-      );
-      if (idx != -1) {
-        fallbackReservations[idx] = fallbackReservations[idx].copyWith(
-          checkoutPaymentMethod: trimmed,
-        );
-      }
+      await applyLocalUpdate();
       return true;
     }
   }

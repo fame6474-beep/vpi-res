@@ -6,11 +6,13 @@ import 'package:flutter/services.dart';
 import '../models/models.dart';
 import '../services/api_service.dart';
 import '../services/config_service.dart';
+import '../services/pdf_service.dart';
 import '../services/realtime_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/camera_helper.dart';
 import '../utils/csv_exporter.dart';
 import '../utils/url_launcher_helper.dart';
+import '../widgets/edit_bill_guest_name_dialog.dart';
 import '../widgets/guest_photo_viewer.dart';
 import '../widgets/new_reservation_dialog.dart';
 
@@ -1685,6 +1687,110 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
                                         style: const TextStyle(fontSize: 10, fontStyle: FontStyle.italic, color: Color(0xFF727875)),
                                       ),
                                     ],
+                                    Builder(
+                                      builder: (_) {
+                                        final matchIdx = guestReservations.indexWhere(
+                                          (r) => r.reservationNumber == stay.reservationNumber,
+                                        );
+                                        if (matchIdx == -1) return const SizedBox.shrink();
+                                        final matchedRes = guestReservations[matchIdx];
+                                        if (matchedRes.status.trim().toUpperCase() == 'CANCELLED') {
+                                          return const SizedBox.shrink();
+                                        }
+                                        final hasOverride = matchedRes.invoiceGuestName != null &&
+                                            matchedRes.invoiceGuestName!.trim().isNotEmpty &&
+                                            matchedRes.invoiceGuestName!.trim() != matchedRes.guestName.trim();
+                                        return Padding(
+                                          padding: const EdgeInsets.only(top: 10),
+                                          child: Wrap(
+                                            spacing: 8,
+                                            runSpacing: 6,
+                                            crossAxisAlignment: WrapCrossAlignment.center,
+                                            children: [
+                                              if (hasOverride)
+                                                Container(
+                                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                                  decoration: BoxDecoration(
+                                                    color: const Color(0xFFEEF2FF),
+                                                    borderRadius: BorderRadius.circular(6),
+                                                    border: Border.all(color: const Color(0xFFC7D2FE)),
+                                                  ),
+                                                  child: Text(
+                                                    'Bill Holder: ${matchedRes.effectiveInvoiceGuestName}',
+                                                    style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: Color(0xFF4F46E5)),
+                                                  ),
+                                                ),
+                                              OutlinedButton.icon(
+                                                onPressed: () async {
+                                                  final updated = await editAndSaveBillGuestName(
+                                                    ctx,
+                                                    matchedRes,
+                                                    fetchFresh: true,
+                                                    apiService: _api,
+                                                  );
+                                                  if (updated == null) return;
+                                                  if (ctx.mounted) {
+                                                    setModalState(() {
+                                                      guestReservations[matchIdx] = updated;
+                                                    });
+                                                  }
+                                                  if (mounted) {
+                                                    setState(() {
+                                                      final idx = _reservations.indexWhere((r) => r.id == updated.id);
+                                                      if (idx != -1) _reservations[idx] = updated;
+                                                    });
+                                                  }
+                                                },
+                                                icon: const Icon(Icons.badge_outlined, size: 13, color: Color(0xFF4F46E5)),
+                                                label: const Text('Edit Bill Name', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: Color(0xFF4F46E5))),
+                                                style: OutlinedButton.styleFrom(
+                                                  backgroundColor: const Color(0xFFEEF2FF),
+                                                  side: const BorderSide(color: Color(0xFFC7D2FE)),
+                                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
+                                                ),
+                                              ),
+                                              OutlinedButton.icon(
+                                                onPressed: () async {
+                                                  final fresh = await _api.getFreshReservation(matchedRes);
+                                                  if (!ctx.mounted) return;
+                                                  await PdfService.generateAndPrintInvoice(
+                                                    reservation: fresh,
+                                                    property: ConfigService().property,
+                                                    context: ctx,
+                                                    onInvoiceGuestNameChanged: (updatedName) {
+                                                      final nextRes = fresh.copyWith(
+                                                        invoiceGuestName: updatedName,
+                                                        clearInvoiceGuestName: updatedName == null || updatedName.trim().isEmpty,
+                                                      );
+                                                      if (ctx.mounted) {
+                                                        setModalState(() {
+                                                          guestReservations[matchIdx] = nextRes;
+                                                        });
+                                                      }
+                                                      if (mounted) {
+                                                        setState(() {
+                                                          final idx = _reservations.indexWhere((r) => r.id == fresh.id);
+                                                          if (idx != -1) _reservations[idx] = nextRes;
+                                                        });
+                                                      }
+                                                    },
+                                                  );
+                                                },
+                                                icon: const Icon(Icons.picture_as_pdf, size: 13),
+                                                label: const Text('PDF Tax Invoice', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600)),
+                                                style: OutlinedButton.styleFrom(
+                                                  foregroundColor: const Color(0xFF131B2E),
+                                                  side: const BorderSide(color: Color(0xFFCBD5E1)),
+                                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        );
+                                      },
+                                    ),
                                   ],
                                 ),
                               );
