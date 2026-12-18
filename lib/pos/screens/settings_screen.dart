@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
-import 'package:qr_flutter/qr_flutter.dart';
 import '../../services/security_service.dart';
 import '../models/models.dart';
 import '../state/pos_store.dart';
@@ -326,8 +325,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     const restRed = Color(0xFFC62828);
     const darkGreen = Color(0xFF15803D);
     final canManage = store.currentUser?.role.canManageSettings ?? false;
-    final upiPayload =
-        'upi://pay?pa=${_upiCtrl.text.trim()}&pn=${Uri.encodeComponent(_hotelCtrl.text.trim())}&cu=INR';
 
     return SingleChildScrollView(
       padding: const EdgeInsets.all(24),
@@ -352,7 +349,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                   SizedBox(height: 4),
                   Text(
-                    'Update hotel details, UPI QR code, staff accounts, and live sync status',
+                    'Update hotel details, staff accounts, and live sync status',
                     style: TextStyle(color: Color(0xFF374151), fontSize: 15),
                   ),
                 ],
@@ -376,7 +373,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           const SizedBox(height: 20),
 
-          // Store Profile & Merchant UPI QR
+          // Store Profile & Hotel Billing Details
           Card(
             color: Colors.white,
             shape: RoundedRectangleBorder(
@@ -395,7 +392,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     runSpacing: 8,
                     children: [
                       const Text(
-                        'Hotel Details & Payment QR Code',
+                        'Hotel Details & Billing Settings',
                         style: TextStyle(
                           fontSize: 20,
                           fontWeight: FontWeight.w800,
@@ -473,11 +470,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ],
                   ),
                   const SizedBox(height: 16),
-                  LayoutBuilder(
-                    builder: (context, c) {
-                      final wide = c.maxWidth >= 700;
-                      final fields = Column(
-                        children: [
+                  Column(
+                    children: [
                           Row(
                             children: [
                               Expanded(
@@ -727,41 +721,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               ),
                             ),
                           ),
-                        ],
-                      );
-                      final qrBox = Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(
-                              color: const Color(0xFF94A3B8), width: 1.5),
-                        ),
-                        child: Column(
-                          children: [
-                            QrImageView(data: upiPayload, size: 118),
-                            const SizedBox(height: 4),
-                            const Text('Counter UPI QR',
-                                style: TextStyle(
-                                    color: Color(0xFF111827),
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w800)),
-                          ],
-                        ),
-                      );
-                      if (wide) {
-                        return Row(
-                          children: [
-                            Expanded(child: fields),
-                            const SizedBox(width: 20),
-                            qrBox,
-                          ],
-                        );
-                      }
-                      return Column(
-                        children: [fields, const SizedBox(height: 14), qrBox],
-                      );
-                    },
+                    ],
                   ),
                 ],
               ),
