@@ -412,6 +412,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final floorCtrl = TextEditingController(text: (existing?.floor ?? 1).toString());
     final bookingIdCtrl = TextEditingController(text: existing?.otaMappings['booking'] ?? '');
     final agodaIdCtrl = TextEditingController(text: existing?.otaMappings['agoda'] ?? '');
+    final agodaIcalCtrl = TextEditingController(text: existing?.otaMappings['agodaIcal'] ?? '');
     final airbnbIdCtrl = TextEditingController(text: existing?.otaMappings['airbnb'] ?? '');
     bool isAc = existing != null
         ? (existing.roomTypeName.toLowerCase().contains('ac') && !existing.roomTypeName.toLowerCase().contains('non'))
@@ -612,6 +613,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 const SizedBox(height: 8),
                 TextField(
+                  controller: agodaIcalCtrl,
+                  style: const TextStyle(fontSize: 12),
+                  decoration: InputDecoration(
+                    labelText: 'Agoda Room iCal (.ics) Feed URL',
+                    hintText: 'e.g. https://ycs.agoda.com/.../calendar.ics',
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
                   controller: airbnbIdCtrl,
                   style: const TextStyle(fontSize: 12),
                   decoration: InputDecoration(
@@ -667,6 +679,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       final Map<String, String> mappings = {
                         if (bookingIdCtrl.text.trim().isNotEmpty) 'booking': bookingIdCtrl.text.trim(),
                         if (agodaIdCtrl.text.trim().isNotEmpty) 'agoda': agodaIdCtrl.text.trim(),
+                        if (agodaIcalCtrl.text.trim().isNotEmpty) 'agodaIcal': agodaIcalCtrl.text.trim(),
                         if (airbnbIdCtrl.text.trim().isNotEmpty) 'airbnb': airbnbIdCtrl.text.trim(),
                       };
                       await _api.saveRoom({
@@ -706,6 +719,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       floorCtrl.dispose();
       bookingIdCtrl.dispose();
       agodaIdCtrl.dispose();
+      agodaIcalCtrl.dispose();
       airbnbIdCtrl.dispose();
     }
   }

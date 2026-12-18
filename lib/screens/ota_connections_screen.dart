@@ -9,6 +9,7 @@ import '../services/auth_service.dart';
 import '../services/config_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/csv_exporter.dart';
+import '../widgets/agoda_sync_dialog.dart';
 import '../widgets/quick_auth_dialog.dart';
 
 class OtaConnectionsScreen extends StatefulWidget {
@@ -993,6 +994,23 @@ class _OtaConnectionsScreenState extends State<OtaConnectionsScreen> {
                                   icon: const Icon(Icons.sync, size: 14, color: AppTheme.primary),
                                   label: const Text('Sync Now', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
                                 ),
+                                if (ch.code.toUpperCase() == 'AGODA')
+                                  OutlinedButton.icon(
+                                    onPressed: () => showAgodaSyncDialog(
+                                      context,
+                                      initialIcalUrl: ch.icalImportUrl,
+                                      onImported: _load,
+                                    ),
+                                    icon: const Icon(Icons.travel_explore, size: 14, color: AppTheme.channelAgoda),
+                                    label: const Text(
+                                      'Import Agoda Bookings',
+                                      style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppTheme.channelAgoda),
+                                    ),
+                                    style: OutlinedButton.styleFrom(
+                                      backgroundColor: const Color(0xFFFFF7ED),
+                                      side: const BorderSide(color: Color(0xFFFED7AA)),
+                                    ),
+                                  ),
                                 IconButton(
                                   tooltip: 'Download .ics Calendar Feed',
                                   icon: const Icon(Icons.calendar_month_outlined, size: 18, color: AppTheme.textSecondary),

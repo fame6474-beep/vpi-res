@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import '../models/models.dart';
 import '../services/api_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/agoda_sync_dialog.dart';
 import '../widgets/new_reservation_dialog.dart';
 import '../widgets/reservation_detail_dialog.dart';
 
@@ -19,7 +20,11 @@ class _CalendarScreenState extends State<CalendarScreen> {
   List<Reservation> _reservations = [];
   bool _loading = true;
   bool _showPaxBreakdown = false;
-  DateTime _startDate = DateTime.now().subtract(const Duration(days: 1));
+  DateTime _startDate = DateTime(
+    DateTime.now().year,
+    DateTime.now().month,
+    DateTime.now().day,
+  ).subtract(const Duration(days: 1));
   final int _viewDays = 14;
 
   @override
@@ -187,10 +192,29 @@ class _CalendarScreenState extends State<CalendarScreen> {
                             children: [
                               _channelLegend('Booking.com', AppTheme.channelBooking),
                               const SizedBox(width: 12),
+                              _channelLegend('Agoda', AppTheme.channelAgoda),
+                              const SizedBox(width: 12),
                               _channelLegend('Airbnb', AppTheme.channelAirbnb),
                               const SizedBox(width: 12),
                               _channelLegend('Direct', AppTheme.channelDirect),
                             ],
+                          ),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: () => showAgodaSyncDialog(
+                            context,
+                            onImported: _loadData,
+                          ),
+                          icon: const Icon(Icons.travel_explore, size: 15, color: AppTheme.channelAgoda),
+                          label: const Text(
+                            'Sync Agoda',
+                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.channelAgoda),
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            side: const BorderSide(color: Color(0xFFFED7AA)),
+                            backgroundColor: const Color(0xFFFFF7ED),
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                           ),
                         ),
                         ElevatedButton.icon(
@@ -417,7 +441,10 @@ class _CalendarScreenState extends State<CalendarScreen> {
                       ),
                       const SizedBox(width: 8),
                       OutlinedButton(
-                        onPressed: () => setState(() => _startDate = DateTime.now().subtract(const Duration(days: 1))),
+                        onPressed: () {
+                          final now = DateTime.now();
+                          setState(() => _startDate = DateTime(now.year, now.month, now.day).subtract(const Duration(days: 1)));
+                        },
                         style: OutlinedButton.styleFrom(side: const BorderSide(color: AppTheme.borderStrong)),
                         child: const Text('Today', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.primary)),
                       ),
@@ -529,11 +556,14 @@ class _CalendarScreenState extends State<CalendarScreen> {
                                 ),
                                 ...roomBookings.map((res) {
                                   try {
-                                    final inDate = DateTime.parse(res.checkInDate);
-                                    final outDate = DateTime.parse(res.checkOutDate);
-                                    final diffStart = inDate.difference(_startDate).inDays;
+                                    final parsedIn = DateTime.parse(res.checkInDate);
+                                    final parsedOut = DateTime.parse(res.checkOutDate);
+                                    final inDate = DateTime(parsedIn.year, parsedIn.month, parsedIn.day);
+                                    final outDate = DateTime(parsedOut.year, parsedOut.month, parsedOut.day);
+                                    final gridStart = DateTime(_startDate.year, _startDate.month, _startDate.day);
+                                    final diffStart = inDate.difference(gridStart).inDays;
                                     final stayDays = outDate.difference(inDate).inDays.clamp(1, 30);
-                                    if (diffStart + stayDays < 0 || diffStart > _viewDays) return const SizedBox.shrink();
+                                    if (diffStart + stayDays <= 0 || diffStart >= _viewDays) return const SizedBox.shrink();
                                     final visibleStart = diffStart < 0 ? 0 : diffStart;
                                     final visibleDays = diffStart + stayDays > _viewDays ? _viewDays - visibleStart : (diffStart < 0 ? stayDays + diffStart : stayDays);
                                     final leftPos = roomColWidth + (visibleStart * dateColWidth) + 4;

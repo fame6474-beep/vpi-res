@@ -286,6 +286,32 @@ function deleteById(filePath, id) {
   return next.length;
 }
 
+function isSafeExternalIcalUrl(rawUrl) {
+  let parsed;
+  try {
+    parsed = new URL(String(rawUrl || '').trim());
+  } catch (_) {
+    return null;
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+  const host = parsed.hostname.toLowerCase();
+  if (
+    !host ||
+    host === 'localhost' ||
+    host.endsWith('.local') ||
+    host === '::1' ||
+    /^127\./.test(host) ||
+    /^10\./.test(host) ||
+    /^192\.168\./.test(host) ||
+    /^169\.254\./.test(host) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+    /^0\./.test(host)
+  ) {
+    return null;
+  }
+  return parsed.toString();
+}
+
 function escapeIcalText(value) {
   return String(value || '')
     .replace(/\\/g, '\\\\')
@@ -416,6 +442,58 @@ async function handleApiRoute(req, res, pathname) {
           exportedFeedUrl: `/api/ical/${slug}.ics`,
           exportedEvents: feed.count,
         });
+      }
+    }
+
+    if (pathname === '/api/ota/fetch-ical' && req.method === 'POST') {
+      const body = await parseJsonBody(req);
+      const safeUrl = isSafeExternalIcalUrl(body.url);
+      if (!safeUrl) {
+        return sendJson(res, 400, {
+          ok: false,
+          error: 'Invalid or disallowed iCal URL. Provide a public https:// .ics feed URL from Agoda/OTA.'
+        });
+      }
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 12000);
+      try {
+        const upstream = await fetch(safeUrl, {
+          method: 'GET',
+          headers: {
+            'User-Agent': 'VarkalaParkPMS-ChannelSync/1.0',
+            Accept: 'text/calendar, text/plain, */*'
+          },
+          signal: ctrl.signal
+        });
+        const text = await upstream.text();
+        if (!upstream.ok) {
+          return sendJson(res, 502, {
+            ok: false,
+            error: `OTA server returned HTTP ${upstream.status}. Verify your Agoda iCal link is public/valid.`
+          });
+        }
+        if (Buffer.byteLength(text, 'utf8') > 2 * 1024 * 1024) {
+          return sendJson(res, 413, { ok: false, error: 'iCal feed exceeds 2 MB limit.' });
+        }
+        if (!text.includes('BEGIN:VCALENDAR')) {
+          return sendJson(res, 422, {
+            ok: false,
+            error: 'URL did not return a valid iCal (.ics) calendar feed (missing BEGIN:VCALENDAR).'
+          });
+        }
+        return sendJson(res, 200, {
+          ok: true,
+          url: safeUrl,
+          bytes: Buffer.byteLength(text, 'utf8'),
+          ics: text
+        });
+      } catch (e) {
+        return sendJson(res, 502, {
+          ok: false,
+          error: `Could not reach Agoda/OTA feed: ${e.message || e}`
+        });
+      } finally {
+        clearTimeout(timer);
       }
     }
 
