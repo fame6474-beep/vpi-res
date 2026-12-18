@@ -190,8 +190,11 @@ void main() {
       expect(find.textContaining('Restaurant'), findsWidgets);
       expect(find.text('All'), findsWidgets);
       expect(find.textContaining('Tap Pour:'), findsOneWidget);
-      expect(find.textContaining('UPI + Print'), findsOneWidget);
-      expect(find.textContaining('Auto-Print ON'), findsOneWidget);
+      expect(find.textContaining('Send to Billing ('), findsOneWidget);
+      expect(find.text('Order Entry'), findsOneWidget);
+      expect(find.text('UPI + Print'), findsNothing);
+      expect(find.text('Auto-Print ON'), findsNothing);
+      expect(find.text('Pay Now'), findsNothing);
 
       // Switch to Executive Bar and filter to Spirits -> confirm +₹20 badge & updated pricing render cleanly
       await tester.tap(find.textContaining('Executive Bar').first);
@@ -1075,12 +1078,16 @@ void main() {
         );
         await tester.pump();
         expect(find.text('Pay Now'), findsNothing);
+        expect(find.text('Print'), findsNothing);
+        expect(find.text('Go to Bills'), findsNothing);
         expect(find.text('UPI + Print'), findsNothing);
         expect(find.text('Cash + Print'), findsNothing);
         expect(find.text('Card + Print'), findsNothing);
+        expect(find.text('Auto-Print ON'), findsNothing);
+        expect(find.textContaining('Send to Billing ('), findsOneWidget);
         expect(
           find.text(
-            'Order-only mode: Select items & tap Hold / KOT. Bills are settled in the Billing section.',
+            'Sends order to Orders (KOT/BOT) & Bills. Collect payment & print receipt in the Bills section.',
           ),
           findsOneWidget,
         );

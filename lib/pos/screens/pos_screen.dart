@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../models/models.dart' as hotel_models;
 import '../models/models.dart';
-import '../services/pdf_export_service.dart';
 import '../state/pos_store.dart';
 import '../widgets/admin_feature_control_panel.dart';
 import '../widgets/menu_manager_dialog.dart';
@@ -2471,69 +2470,36 @@ class CartSection extends StatefulWidget {
 }
 
 class _CartSectionState extends State<CartSection> {
-  String _paymentMethod = 'UPI';
-  PosOrderType? _lastOrderType;
-  final TextEditingController _cashTenderedCtrl = TextEditingController();
-
-  @override
-  void dispose() {
-    _cashTenderedCtrl.dispose();
-    super.dispose();
-  }
-
-  Future<void> _runCheckoutAndPrint(
+  Future<void> _sendOrderToBilling(
     BuildContext context,
-    POSStore store, {
-    required String method,
-    required bool instantPrint,
-  }) async {
-    if (method == 'Room Charge' && store.roomNumber.trim().isEmpty) {
+    POSStore store,
+  ) async {
+    if (store.orderType == PosOrderType.room &&
+        store.roomNumber.trim().isEmpty) {
       final picked = await _pickCheckedInRoomForBilling(context, store);
       if (picked == null) return;
       store.selectRoomOrder(picked);
     }
-    final double tendered = method == 'Cash'
-        ? (double.tryParse(_cashTenderedCtrl.text.trim()) ??
-            store.cartGrandTotal)
-        : 0.0;
-    final double chg = method == 'Cash'
-        ? (tendered - store.cartGrandTotal).clamp(0.0, 999999.0)
-        : 0.0;
     final order = await store.processCheckout(
-      paymentMethod: method,
-      cashTendered: tendered,
-      changeDue: chg,
+      paymentMethod: 'Open Tab',
+      keepOpen: true,
     );
-    if (order != null) _cashTenderedCtrl.clear();
     if (!context.mounted) return;
     if (order != null) {
-      if (instantPrint) {
-        PdfExportService.printReceipt(order, profile: store.storeProfile);
-      }
+      final canBill = store.currentUser?.role.canSettleBills ?? true;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            method == 'Room Charge' && order.roomNumber.isNotEmpty
-                ? 'Bill ${order.id} posted to Room ${order.roomNumber} Folio!'
-                : instantPrint
-                    ? 'Paid & sent ${order.id} (${order.tableNumber}) to printer!'
-                    : 'Bill ${order.id} for ${order.tableNumber} paid & sent!',
+            'Order ${order.id} (${order.tableNumber}) sent to Billing & Orders!',
           ),
-          action: instantPrint
+          action: canBill
               ? SnackBarAction(
-                  label: 'View',
-                  onPressed: () {
-                    if (context.mounted) {
-                      ReceiptPreviewDialog.show(context, order);
-                    }
-                  },
+                  label: 'Go to Bills',
+                  onPressed: () => store.setNavKey('bills'),
                 )
               : null,
         ),
       );
-      if (!instantPrint) {
-        await ReceiptPreviewDialog.show(context, order);
-      }
     } else if (store.lastSyncError != null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -2949,321 +2915,6 @@ class _CartSectionState extends State<CartSection> {
     );
   }
 
-  Future<void> _openSplitBillDialog(BuildContext context, POSStore store) async {
-    String splitMode = 'Equal';
-    int guests = 2;
-    final Set<String> selectedItemKeys = {};
-    final cashCtrl = TextEditingController();
-    final upiCtrl = TextEditingController();
-    final cardCtrl = TextEditingController();
-
-    try {
-      await showDialog(
-        context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setState) {
-          final total = store.cartGrandTotal;
-          final perGuest = total / guests;
-          final itemsSubtotal = store.cartSubtotal > 0 ? store.cartSubtotal : 1.0;
-          final selectedRaw = store.cart
-              .where((i) => selectedItemKeys.contains(i.cartKey))
-              .fold<double>(
-                  0, (s, i) => s + (i.priceOverride * i.quantity));
-          final selectedProportion = (selectedRaw / itemsSubtotal).clamp(0.0, 1.0);
-          final selectedBillShare =
-              ((total * selectedProportion) * 100).roundToDouble() / 100;
-          final remainingItemShare =
-              ((total - selectedBillShare) * 100).roundToDouble() / 100;
-
-          final cashAmt = double.tryParse(cashCtrl.text.trim()) ?? 0;
-          final upiAmt = double.tryParse(upiCtrl.text.trim()) ?? 0;
-          final cardAmt = double.tryParse(cardCtrl.text.trim()) ?? 0;
-          final customEntered = cashAmt + upiAmt + cardAmt;
-          final customRem =
-              ((total - customEntered) * 100).roundToDouble() / 100;
-
-          return AlertDialog(
-            title: const Text('Split Bill Between Guests'),
-            content: SizedBox(
-              width: 420,
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    SegmentedButton<String>(
-                      segments: const [
-                        ButtonSegment(
-                          value: 'Equal',
-                          label: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Text('Equal Split', maxLines: 1),
-                          ),
-                        ),
-                        ButtonSegment(
-                          value: 'By Item',
-                          label: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Text('By Item', maxLines: 1),
-                          ),
-                        ),
-                        ButtonSegment(
-                          value: 'Custom',
-                          label: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Text('Custom', maxLines: 1),
-                          ),
-                        ),
-                      ],
-                      selected: {splitMode},
-                      onSelectionChanged: (v) =>
-                          setState(() => splitMode = v.first),
-                    ),
-                    const SizedBox(height: 16),
-                    if (splitMode == 'Equal') ...[
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          const Text(
-                            'Number of Guests:',
-                            style: TextStyle(
-                                fontSize: 16, fontWeight: FontWeight.w600),
-                          ),
-                          Row(
-                            children: [
-                              IconButton(
-                                tooltip: 'Decrease guest count',
-                                onPressed: guests > 2
-                                    ? () => setState(() => guests--)
-                                    : null,
-                                icon: const Icon(Icons.remove_circle_outline,
-                                    size: 28),
-                              ),
-                              Text('$guests',
-                                  style: const TextStyle(
-                                      fontSize: 22,
-                                      fontWeight: FontWeight.bold)),
-                              IconButton(
-                                tooltip: 'Increase guest count',
-                                onPressed: () => setState(() => guests++),
-                                icon: const Icon(Icons.add_circle_outline,
-                                    size: 28),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                      const Divider(),
-                      Text(
-                        '₹${perGuest.toStringAsFixed(2)} per guest',
-                        style: const TextStyle(
-                          fontSize: 22,
-                          fontWeight: FontWeight.w800,
-                          color: Color(0xFFC62828),
-                        ),
-                      ),
-                    ] else if (splitMode == 'By Item') ...[
-                      const Align(
-                        alignment: Alignment.centerLeft,
-                        child: Text(
-                          'Tap items to assign to Seat / Group 1:',
-                          style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w700,
-                              color: Color(0xFF111827)),
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(maxHeight: 200),
-                        child: ListView(
-                          shrinkWrap: true,
-                          children: store.cart.map((item) {
-                            final checked =
-                                selectedItemKeys.contains(item.cartKey);
-                            return CheckboxListTile(
-                              dense: true,
-                              contentPadding: EdgeInsets.zero,
-                              value: checked,
-                              title: Text(
-                                '${item.quantity}x ${item.displayName}',
-                                style: const TextStyle(
-                                    fontSize: 14, fontWeight: FontWeight.w600),
-                              ),
-                              secondary: Text(
-                                '₹${(item.priceOverride * item.quantity).toStringAsFixed(2)}',
-                                style: const TextStyle(
-                                    fontWeight: FontWeight.w800),
-                              ),
-                              onChanged: (v) {
-                                setState(() {
-                                  if (v == true) {
-                                    selectedItemKeys.add(item.cartKey);
-                                  } else {
-                                    selectedItemKeys.remove(item.cartKey);
-                                  }
-                                });
-                              },
-                            );
-                          }).toList(),
-                        ),
-                      ),
-                      const Divider(),
-                      Text(
-                        'Selected: ₹${selectedBillShare.toStringAsFixed(2)} | Remaining: ₹${remainingItemShare.toStringAsFixed(2)}',
-                        style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w800,
-                          color: Color(0xFFC62828),
-                        ),
-                      ),
-                    ] else ...[
-                      Text(
-                        'Total Due: ₹${total.toStringAsFixed(2)}',
-                        style: const TextStyle(
-                            fontSize: 16, fontWeight: FontWeight.w800),
-                      ),
-                      const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: cashCtrl,
-                              keyboardType:
-                                  const TextInputType.numberWithOptions(
-                                      decimal: true),
-                              decoration: const InputDecoration(
-                                labelText: 'Cash ₹',
-                                isDense: true,
-                                border: OutlineInputBorder(),
-                              ),
-                              onChanged: (_) => setState(() {}),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: TextField(
-                              controller: upiCtrl,
-                              keyboardType:
-                                  const TextInputType.numberWithOptions(
-                                      decimal: true),
-                              decoration: const InputDecoration(
-                                labelText: 'UPI ₹',
-                                isDense: true,
-                                border: OutlineInputBorder(),
-                              ),
-                              onChanged: (_) => setState(() {}),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: TextField(
-                              controller: cardCtrl,
-                              keyboardType:
-                                  const TextInputType.numberWithOptions(
-                                      decimal: true),
-                              decoration: const InputDecoration(
-                                labelText: 'Card ₹',
-                                isDense: true,
-                                border: OutlineInputBorder(),
-                              ),
-                              onChanged: (_) => setState(() {}),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-                      Text(
-                        'Entered: ₹${customEntered.toStringAsFixed(2)} | Remaining: ₹${customRem.toStringAsFixed(2)}',
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w800,
-                          color: customRem.abs() <= 0.05
-                              ? const Color(0xFF15803D)
-                              : const Color(0xFFC62828),
-                        ),
-                      ),
-                      if (customRem.abs() > 0.05) ...[
-                        const SizedBox(height: 6),
-                        Text(
-                          customRem > 0
-                              ? 'Short by ₹${customRem.toStringAsFixed(2)} — enter full ₹${total.toStringAsFixed(2)} to settle.'
-                              : 'Overpaid by ₹${(-customRem).toStringAsFixed(2)} — adjust to ₹${total.toStringAsFixed(2)}.',
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                            color: Color(0xFFB91C1C),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ],
-                ),
-              ),
-            ),
-            actions: [
-              OutlinedButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('Cancel'),
-              ),
-              ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFFC62828),
-                  foregroundColor: Colors.white,
-                ),
-                onPressed: (splitMode == 'Custom' && customRem.abs() > 0.05) ||
-                        (splitMode == 'By Item' && selectedItemKeys.isEmpty)
-                    ? null
-                    : () async {
-                        String summary = 'Full Bill';
-                        String payLabel = 'Split ($_paymentMethod)';
-                        Map<String, double> splits = const {};
-                        if (splitMode == 'Equal') {
-                          summary =
-                              'Equal Split ($guests x ₹${perGuest.toStringAsFixed(2)})';
-                        } else if (splitMode == 'By Item') {
-                          summary =
-                              'By Item (${selectedItemKeys.length} items: ₹${selectedBillShare.toStringAsFixed(2)} | Rem: ₹${remainingItemShare.toStringAsFixed(2)})';
-                        } else {
-                          summary =
-                              'Custom Split (Cash ₹${cashAmt.toStringAsFixed(0)}, UPI ₹${upiAmt.toStringAsFixed(0)}, Card ₹${cardAmt.toStringAsFixed(0)})';
-                          payLabel = 'Split (Custom)';
-                          splits = {
-                            if (cashAmt > 0) 'Cash': cashAmt,
-                            if (upiAmt > 0) 'UPI': upiAmt,
-                            if (cardAmt > 0) 'Card': cardAmt,
-                          };
-                        }
-                        Navigator.pop(ctx);
-                        final order = await store.processCheckout(
-                          paymentMethod: payLabel,
-                          splitSummary: summary,
-                          paymentSplits: splits,
-                        );
-                        if (context.mounted && order != null) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                  'Bill ${order.id} placed ($summary) • Order sent!'),
-                            ),
-                          );
-                          await ReceiptPreviewDialog.show(context, order);
-                        }
-                      },
-                child: const Text('Finish Split Bill'),
-              ),
-            ],
-          );
-        },
-      ),
-    );
-    } finally {
-      cashCtrl.dispose();
-      upiCtrl.dispose();
-      cardCtrl.dispose();
-    }
-  }
-
   Future<void> _openInlineCartNoteDialog(
     BuildContext context,
     POSStore store,
@@ -3329,14 +2980,6 @@ class _CartSectionState extends State<CartSection> {
   @override
   Widget build(BuildContext context) {
     final store = context.watch<POSStore>();
-    if (_lastOrderType != store.orderType) {
-      _lastOrderType = store.orderType;
-      if (store.orderType == PosOrderType.room) {
-        _paymentMethod = 'Room Charge';
-      } else if (_paymentMethod == 'Room Charge') {
-        _paymentMethod = 'UPI';
-      }
-    }
     final isBar = store.activeSection == 'bar';
     final role = store.currentUser?.role;
     final canSettleBills = role?.canSettleBills ?? true;
@@ -3349,13 +2992,6 @@ class _CartSectionState extends State<CartSection> {
       ...store.activeVenueTables,
       ...store.allTables.where((t) => !store.activeVenueTables.contains(t)),
     ];
-    if (store.cart.isEmpty && _cashTenderedCtrl.text.isNotEmpty) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && store.cart.isEmpty && _cashTenderedCtrl.text.isNotEmpty) {
-          _cashTenderedCtrl.clear();
-        }
-      });
-    }
     final openOrder = store.orderType == PosOrderType.takeaway
         ? null
         : store.openOrderForTable(store.activeTable);
@@ -3401,99 +3037,30 @@ class _CartSectionState extends State<CartSection> {
                         ),
                       ),
                     ),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        InkWell(
-                          onTap: () => store.setInstantPrintOnPay(
-                              !store.storeProfile.instantPrintOnPay),
-                          borderRadius: BorderRadius.circular(8),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 7, vertical: 4),
-                            decoration: BoxDecoration(
-                              color: store.storeProfile.instantPrintOnPay
-                                  ? const Color(0xFFDCFCE7)
-                                  : const Color(0xFFF1F5F9),
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(
-                                color: store.storeProfile.instantPrintOnPay
-                                    ? const Color(0xFF15803D)
-                                    : const Color(0xFF94A3B8),
-                              ),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  Icons.print,
-                                  size: 13,
-                                  color: store.storeProfile.instantPrintOnPay
-                                      ? const Color(0xFF15803D)
-                                      : const Color(0xFF475569),
-                                ),
-                                const SizedBox(width: 4),
-                                Text(
-                                  store.storeProfile.instantPrintOnPay
-                                      ? 'Auto-Print ON'
-                                      : 'Auto-Print OFF',
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w800,
-                                    color: store.storeProfile.instantPrintOnPay
-                                        ? const Color(0xFF15803D)
-                                        : const Color(0xFF475569),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        if (store.latestPaidOrder != null) ...[
-                          const SizedBox(width: 6),
-                          InkWell(
-                            onTap: () {
-                              final last = store.latestPaidOrder!;
-                              PdfExportService.printReceipt(
-                                last,
-                                profile: store.storeProfile,
-                              );
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text('Reprinting ${last.id}...'),
-                                ),
-                              );
-                            },
-                            borderRadius: BorderRadius.circular(8),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 7, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFEFF6FF),
-                                borderRadius: BorderRadius.circular(8),
-                                border:
-                                    Border.all(color: const Color(0xFF2563EB)),
-                              ),
-                              child: const Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(Icons.receipt,
-                                      size: 13, color: Color(0xFF1D4ED8)),
-                                  SizedBox(width: 4),
-                                  Text(
-                                    'Reprint Last',
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w800,
-                                      color: Color(0xFF1D4ED8),
-                                    ),
-                                  ),
-                                ],
-                              ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEFF6FF),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: const Color(0xFF93C5FD)),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.receipt_long,
+                              size: 13, color: Color(0xFF1D4ED8)),
+                          SizedBox(width: 4),
+                          Text(
+                            'Order Entry',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF1D4ED8),
                             ),
                           ),
                         ],
-                      ],
+                      ),
                     ),
                   ],
                 ),
@@ -3564,7 +3131,6 @@ class _CartSectionState extends State<CartSection> {
                         },
                         onSelectionChanged: (sel) async {
                           final next = sel.first;
-                          _cashTenderedCtrl.clear();
                           if (next == PosOrderType.table) {
                             final defaultTbl = isBar
                                 ? (store.barTables.isNotEmpty ? store.barTables.first : 'BAR-1')
@@ -3574,16 +3140,12 @@ class _CartSectionState extends State<CartSection> {
                             store.selectTableOrder(
                               tables.contains(store.activeTable) ? store.activeTable : defaultTbl,
                             );
-                            if (_paymentMethod == 'Room Charge') {
-                              setState(() => _paymentMethod = 'UPI');
-                            }
                           } else if (next == PosOrderType.room) {
                             store.setTable(
                               store.selectedInHouseRoom != null
                                   ? 'Room ${store.selectedInHouseRoom!.roomNumber}'
                                   : 'Room Service',
                             );
-                            setState(() => _paymentMethod = 'Room Charge');
                             await store.refreshInHouseRooms(silent: true);
                             if (!mounted) return;
                             if (store.inHouseRooms.isNotEmpty) {
@@ -3600,9 +3162,6 @@ class _CartSectionState extends State<CartSection> {
                             }
                           } else {
                             store.selectTakeawayOrder();
-                            if (_paymentMethod == 'Room Charge') {
-                              setState(() => _paymentMethod = 'UPI');
-                            }
                           }
                         },
                       ),
@@ -3717,7 +3276,6 @@ class _CartSectionState extends State<CartSection> {
                                             .firstOrNull;
                                         if (picked == null) return;
                                         store.selectRoomOrder(picked);
-                                        setState(() => _paymentMethod = 'Room Charge');
                                       },
                                     ),
                                   ),
@@ -3822,34 +3380,9 @@ class _CartSectionState extends State<CartSection> {
                             style: TextStyle(
                                 fontSize: 13, fontWeight: FontWeight.bold)),
                       ),
-                      const SizedBox(width: 4),
-                      OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          minimumSize: const Size(0, 34),
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 8, vertical: 6),
-                          side: const BorderSide(color: Color(0xFF1E293B)),
-                        ),
-                        onPressed: () {
-                          PdfExportService.printReceipt(
-                            openOrder,
-                            profile: store.storeProfile,
-                          );
-                        },
-                        icon: const Icon(Icons.print,
-                            size: 15, color: Color(0xFF1E293B)),
-                        label: const Text(
-                          'Print',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w800,
-                            color: Color(0xFF1E293B),
-                          ),
-                        ),
-                      ),
                       if (canSettleBills) ...[
                         const SizedBox(width: 6),
-                        ElevatedButton(
+                        ElevatedButton.icon(
                           style: ElevatedButton.styleFrom(
                             backgroundColor: const Color(0xFF15803D),
                             foregroundColor: Colors.white,
@@ -3857,117 +3390,9 @@ class _CartSectionState extends State<CartSection> {
                             padding: const EdgeInsets.symmetric(
                                 horizontal: 12, vertical: 6),
                           ),
-                          onPressed: () async {
-                            String settleMode = _paymentMethod;
-                            final confirmed = await showDialog<String>(
-                              context: context,
-                              builder: (cCtx) => StatefulBuilder(
-                                builder: (cCtx, setDlg) => AlertDialog(
-                                  title: Text('Confirm Settlement • ${openOrder.id}'),
-                                  content: SizedBox(
-                                    width: 360,
-                                    child: Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          'Target: ${openOrder.tableNumber}',
-                                          style: const TextStyle(fontWeight: FontWeight.w700),
-                                        ),
-                                        const SizedBox(height: 4),
-                                        Text(
-                                          'Amount Due: ₹${openOrder.total.toStringAsFixed(2)}',
-                                          style: const TextStyle(
-                                            fontSize: 18,
-                                            fontWeight: FontWeight.w800,
-                                            color: Color(0xFF15803D),
-                                          ),
-                                        ),
-                                        const SizedBox(height: 12),
-                                        const Text('Select Payment Mode:',
-                                            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
-                                        const SizedBox(height: 8),
-                                        Wrap(
-                                          spacing: 8,
-                                          runSpacing: 8,
-                                          children: [
-                                            'UPI',
-                                            'Cash',
-                                            'Card',
-                                            if (store.storeProfile.roomChargeEnabled) 'Room Charge',
-                                          ].map((m) {
-                                            final sel = settleMode == m;
-                                            return ChoiceChip(
-                                              label: Text(m),
-                                              selected: sel,
-                                              onSelected: (_) => setDlg(() => settleMode = m),
-                                            );
-                                          }).toList(),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  actions: [
-                                    OutlinedButton(
-                                      onPressed: () => Navigator.pop(cCtx),
-                                      child: const Text('Cancel'),
-                                    ),
-                                    ElevatedButton(
-                                      style: ElevatedButton.styleFrom(
-                                        backgroundColor: const Color(0xFF15803D),
-                                        foregroundColor: Colors.white,
-                                      ),
-                                      onPressed: () => Navigator.pop(cCtx, settleMode),
-                                      child: Text('Confirm ₹${openOrder.total.toStringAsFixed(0)} ($settleMode)'),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            );
-                            if (confirmed == null || !context.mounted) return;
-                            String? chosenRoom = openOrder.roomNumber.trim().isNotEmpty
-                                ? openOrder.roomNumber
-                                : (store.roomNumber.trim().isNotEmpty ? store.roomNumber : null);
-                            if (confirmed == 'Room Charge' &&
-                                (chosenRoom == null || chosenRoom.isEmpty)) {
-                              final pickedRoom = await _pickCheckedInRoomForBilling(context, store);
-                              if (pickedRoom == null) return;
-                              store.selectRoomOrder(pickedRoom);
-                              chosenRoom = pickedRoom.roomNumber;
-                            }
-                            final settled = await store.settleOpenOrder(
-                              openOrder.id,
-                              paymentMethod: confirmed,
-                              roomNumberOverride: chosenRoom,
-                            );
-                            _cashTenderedCtrl.clear();
-                            if (context.mounted && settled != null) {
-                              if (store.storeProfile.instantPrintOnPay) {
-                                PdfExportService.printReceipt(
-                                  settled,
-                                  profile: store.storeProfile,
-                                );
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: Text(
-                                        'Settled ${settled.id} & sent to printer!'),
-                                    action: SnackBarAction(
-                                      label: 'View',
-                                      onPressed: () {
-                                        if (context.mounted) {
-                                          ReceiptPreviewDialog.show(
-                                              context, settled);
-                                        }
-                                      },
-                                    ),
-                                  ),
-                                );
-                              } else {
-                                ReceiptPreviewDialog.show(context, settled);
-                              }
-                            }
-                          },
-                          child: const Text('Pay Now',
+                          onPressed: () => store.setNavKey('bills'),
+                          icon: const Icon(Icons.receipt_long, size: 15),
+                          label: const Text('Go to Bills',
                               style: TextStyle(
                                   fontSize: 13, fontWeight: FontWeight.bold)),
                         ),
@@ -4459,407 +3884,63 @@ class _CartSectionState extends State<CartSection> {
                     ),
                   ],
                 ),
-                if (canSettleBills) ...[
-                  const SizedBox(height: 10),
-                  SizedBox(
-                    width: double.infinity,
-                    child: SegmentedButton<String>(
-                      segments: [
-                        const ButtonSegment(
-                          value: 'UPI',
-                          label: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Text('UPI', maxLines: 1, softWrap: false),
-                          ),
-                        ),
-                        const ButtonSegment(
-                          value: 'Cash',
-                          label: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Text('Cash', maxLines: 1, softWrap: false),
-                          ),
-                        ),
-                        const ButtonSegment(
-                          value: 'Card',
-                          label: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Text('Card', maxLines: 1, softWrap: false),
-                          ),
-                        ),
-                        if (store.storeProfile.roomChargeEnabled)
-                          const ButtonSegment(
-                            value: 'Room Charge',
-                            label: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: Text('Room', maxLines: 1, softWrap: false),
-                            ),
-                          ),
-                      ],
-                      selected: {
-                        (!store.storeProfile.roomChargeEnabled &&
-                                _paymentMethod == 'Room Charge')
-                            ? 'UPI'
-                            : _paymentMethod
-                      },
-                      onSelectionChanged: (v) async {
-                        final next = v.first;
-                        if (next == 'Room Charge') {
-                          await store.refreshInHouseRooms(silent: true);
-                          if (!mounted) return;
-                          if (store.roomNumber.trim().isNotEmpty &&
-                              store.selectedInHouseRoom != null) {
-                            setState(() => _paymentMethod = next);
-                            return;
-                          }
-                          if (!context.mounted) return;
-                          final picked =
-                              await _pickCheckedInRoomForBilling(context, store);
-                          if (!mounted) return;
-                          if (picked != null) {
-                            store.selectRoomOrder(picked);
-                            setState(() => _paymentMethod = next);
-                          }
-                        } else {
-                          setState(() => _paymentMethod = next);
-                        }
-                      },
-                      style: ButtonStyle(
-                        padding: WidgetStateProperty.all(
-                          const EdgeInsets.symmetric(horizontal: 6),
-                        ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: isBar ? barGold : restRed,
+                      foregroundColor:
+                          isBar ? const Color(0xFF111827) : Colors.white,
+                      minimumSize: const Size(0, 52),
+                    ),
+                    icon: const Icon(Icons.receipt_long, size: 20),
+                    onPressed: store.cart.isEmpty
+                        ? null
+                        : () => _sendOrderToBilling(context, store),
+                    label: Text(
+                      store.orderType == PosOrderType.takeaway
+                          ? 'Send to Billing (Takeaway) • ₹${store.cartGrandTotal.toStringAsFixed(0)}'
+                          : (store.orderType == PosOrderType.room
+                              ? 'Send to Billing (${store.roomNumber.isNotEmpty ? 'Rm ${store.roomNumber}' : 'Select Room'}) • ₹${store.cartGrandTotal.toStringAsFixed(0)}'
+                              : 'Send to Billing (${store.activeTable}) • ₹${store.cartGrandTotal.toStringAsFixed(0)}'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.w800,
                       ),
                     ),
                   ),
-                ],
-                if (canSettleBills && _paymentMethod == 'Cash' && store.cart.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFF0FDF4),
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: const Color(0xFF86EFAC)),
-                    ),
-                    child: Builder(
-                      builder: (_) {
-                        final tendered =
-                            double.tryParse(_cashTenderedCtrl.text.trim()) ??
-                                store.cartGrandTotal;
-                        final changeDue =
-                            (tendered - store.cartGrandTotal).clamp(0.0, 999999.0);
-                        return Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: TextField(
-                                    controller: _cashTenderedCtrl,
-                                    keyboardType:
-                                        const TextInputType.numberWithOptions(
-                                            decimal: true),
-                                    onChanged: (_) => setState(() {}),
-                                    decoration: InputDecoration(
-                                      isDense: true,
-                                      labelText: 'Cash Received ₹',
-                                      hintText: store.cartGrandTotal
-                                          .toStringAsFixed(0),
-                                      border: const OutlineInputBorder(),
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Column(
-                                  crossAxisAlignment: CrossAxisAlignment.end,
-                                  children: [
-                                    const Text('Change Due',
-                                        style: TextStyle(
-                                            fontSize: 11,
-                                            color: Color(0xFF374151))),
-                                    Text(
-                                      '₹${changeDue.toStringAsFixed(2)}',
-                                      style: const TextStyle(
-                                        fontSize: 15,
-                                        fontWeight: FontWeight.w800,
-                                        color: Color(0xFF15803D),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 6),
-                            Wrap(
-                              spacing: 6,
-                              children: [
-                                ActionChip(
-                                  visualDensity: VisualDensity.compact,
-                                  label: const Text('Exact',
-                                      style: TextStyle(fontSize: 11)),
-                                  onPressed: () {
-                                    _cashTenderedCtrl.text =
-                                        store.cartGrandTotal.toStringAsFixed(0);
-                                    setState(() {});
-                                  },
-                                ),
-                                ActionChip(
-                                  visualDensity: VisualDensity.compact,
-                                  label: const Text('₹500',
-                                      style: TextStyle(fontSize: 11)),
-                                  onPressed: () {
-                                    _cashTenderedCtrl.text = '500';
-                                    setState(() {});
-                                  },
-                                ),
-                                ActionChip(
-                                  visualDensity: VisualDensity.compact,
-                                  label: const Text('₹2000',
-                                      style: TextStyle(fontSize: 11)),
-                                  onPressed: () {
-                                    _cashTenderedCtrl.text = '2000';
-                                    setState(() {});
-                                  },
-                                ),
-                              ],
-                            ),
-                          ],
-                        );
-                      },
-                    ),
+                ),
+                const SizedBox(height: 8),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 10, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFFBEB),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: const Color(0xFFFDE68A)),
                   ),
-                ],
-                const SizedBox(height: 10),
-                // Row 1: Hold Tab + Hold&Print KOT + Split
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton(
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: const Color(0xFF92400E),
-                          backgroundColor: const Color(0xFFFEF3C7),
-                          side: const BorderSide(color: barDarkGold, width: 1.5),
-                          minimumSize: const Size(0, 46),
-                        ),
-                        onPressed: store.cart.isEmpty
-                            ? null
-                            : () async {
-                                final order = await store.processCheckout(
-                                  paymentMethod: 'Open Tab',
-                                  keepOpen: true,
-                                );
-                                _cashTenderedCtrl.clear();
-                                if (!context.mounted) return;
-                                if (order != null) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(
-                                      content: Text(
-                                        'Saved to ${order.tableNumber} (${order.id}) & sent KOT!',
-                                      ),
-                                    ),
-                                  );
-                                }
-                              },
+                  child: const Row(
+                    children: [
+                      Icon(Icons.info_outline,
+                          size: 15, color: Color(0xFF92400E)),
+                      SizedBox(width: 8),
+                      Expanded(
                         child: Text(
-                          store.orderType == PosOrderType.takeaway
-                              ? 'Hold / KOT'
-                              : (store.orderType == PosOrderType.room
-                                  ? 'Hold (${store.roomNumber.isNotEmpty ? 'Rm ${store.roomNumber}' : 'Rm'})'
-                                  : 'Hold (${store.activeTable})'),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                              fontSize: 13, fontWeight: FontWeight.w800),
+                          'Sends order to Orders (KOT/BOT) & Bills. Collect payment & print receipt in the Bills section.',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF92400E),
+                          ),
                         ),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: const Color(0xFF1E293B),
-                        backgroundColor: Colors.white,
-                        side: const BorderSide(
-                            color: Color(0xFF475569), width: 1.5),
-                        minimumSize: const Size(0, 46),
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
-                      ),
-                      onPressed: store.cart.isEmpty
-                          ? null
-                          : () async {
-                              final order = await store.processCheckout(
-                                paymentMethod: 'Open Tab',
-                                keepOpen: true,
-                              );
-                              _cashTenderedCtrl.clear();
-                              if (!context.mounted) return;
-                              if (order != null) {
-                                final kots = store.kots
-                                    .where((k) => k.orderId == order.id)
-                                    .toList();
-                                if (kots.isNotEmpty) {
-                                  PdfExportService.printKOT(
-                                    kots.first,
-                                    profile: store.storeProfile,
-                                  );
-                                } else {
-                                  PdfExportService.printReceipt(
-                                    order,
-                                    profile: store.storeProfile,
-                                  );
-                                }
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: Text(
-                                      'Saved ${order.tableNumber} (${order.id}) & printing KOT!',
-                                    ),
-                                  ),
-                                );
-                              }
-                            },
-                      icon: const Icon(Icons.print, size: 17),
-                      label: const Text(
-                        'KOT',
-                        style: TextStyle(
-                            fontSize: 12.5, fontWeight: FontWeight.w800),
-                      ),
-                    ),
-                    if (canSettleBills) ...[
-                      const SizedBox(width: 6),
-                      OutlinedButton(
-                        style: OutlinedButton.styleFrom(
-                          minimumSize: const Size(0, 46),
-                          padding: const EdgeInsets.symmetric(
-                              vertical: 12, horizontal: 12),
-                        ),
-                        onPressed: store.cart.isEmpty
-                            ? null
-                            : () => _openSplitBillDialog(context, store),
-                        child: const Text('Split'),
                       ),
                     ],
-                  ],
+                  ),
                 ),
-                if (canSettleBills) ...[
-                  if (store.orderType != PosOrderType.room) ...[
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        for (final qa in [
-                          ('UPI', 'UPI + Print', Icons.qr_code_2, const Color(0xFF0F766E)),
-                          ('Cash', 'Cash + Print', Icons.payments_outlined, const Color(0xFFB45309)),
-                          ('Card', 'Card + Print', Icons.credit_card, const Color(0xFF1D4ED8)),
-                        ]) ...[
-                          if (qa.$1 != 'UPI') const SizedBox(width: 6),
-                          Expanded(
-                            child: OutlinedButton(
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: qa.$4,
-                                backgroundColor: qa.$4.withValues(alpha: 0.08),
-                                side: BorderSide(color: qa.$4, width: 1.4),
-                                minimumSize: const Size(0, 40),
-                                padding: const EdgeInsets.symmetric(horizontal: 5),
-                              ),
-                              onPressed: store.cart.isEmpty
-                                  ? null
-                                  : () => _runCheckoutAndPrint(
-                                        context,
-                                        store,
-                                        method: qa.$1,
-                                        instantPrint: true,
-                                      ),
-                              child: FittedBox(
-                                fit: BoxFit.scaleDown,
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(qa.$3, size: 14),
-                                    const SizedBox(width: 4),
-                                    Text(
-                                      qa.$2,
-                                      maxLines: 1,
-                                      softWrap: false,
-                                      style: const TextStyle(
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.w800,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ],
-                  const SizedBox(height: 8),
-                  // Row 2: Dynamic Primary Action (Pay or Post to Room Folio)
-                  SizedBox(
-                    width: double.infinity,
-                    child: ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: _paymentMethod == 'Room Charge'
-                            ? const Color(0xFF1D4ED8)
-                            : (isBar ? barGold : restRed),
-                        foregroundColor: _paymentMethod == 'Room Charge'
-                            ? Colors.white
-                            : (isBar ? const Color(0xFF111827) : Colors.white),
-                        minimumSize: const Size(0, 54),
-                      ),
-                      icon: Icon(
-                        _paymentMethod == 'Room Charge' ? Icons.hotel : Icons.print,
-                        size: 21,
-                      ),
-                      onPressed: store.cart.isEmpty
-                          ? null
-                          : () => _runCheckoutAndPrint(
-                                context,
-                                store,
-                                method: _paymentMethod,
-                                instantPrint: _paymentMethod != 'Room Charge' &&
-                                    store.storeProfile.instantPrintOnPay,
-                              ),
-                      label: Text(
-                        _paymentMethod == 'Room Charge'
-                            ? 'Post to ${store.roomNumber.isNotEmpty ? 'Room ${store.roomNumber}' : 'Room'} Folio • ₹${store.cartGrandTotal.toStringAsFixed(0)}'
-                            : (store.storeProfile.instantPrintOnPay
-                                ? 'Pay ₹${store.cartGrandTotal.toStringAsFixed(0)} & Print Instantly'
-                                : 'Pay ₹${store.cartGrandTotal.toStringAsFixed(0)} & View Bill'),
-                        style: const TextStyle(
-                            fontSize: 16.5, fontWeight: FontWeight.w800),
-                      ),
-                    ),
-                  ),
-                ],
-                if (!canSettleBills) ...[
-                  const SizedBox(height: 8),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 10, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFFFFBEB),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: const Color(0xFFFDE68A)),
-                    ),
-                    child: const Row(
-                      children: [
-                        Icon(Icons.info_outline,
-                            size: 16, color: Color(0xFF92400E)),
-                        SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            'Order-only mode: Select items & tap Hold / KOT. Bills are settled in the Billing section.',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w600,
-                              color: Color(0xFF92400E),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
               ],
             ),
           ),

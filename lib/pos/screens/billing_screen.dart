@@ -916,8 +916,10 @@ class _ReceiptInspectorPane extends StatelessWidget {
     );
   }
 
-  void _openSettleDialog(BuildContext context, POSStore store) {
-    String mode = 'UPI';
+  Future<void> _openSettleDialog(BuildContext context, POSStore store) async {
+    final canRoomCharge = store.storeProfile.roomChargeEnabled &&
+        order.roomNumber.trim().isNotEmpty;
+    String mode = canRoomCharge ? 'Room Charge' : 'UPI';
     final cashCtrl =
         TextEditingController(text: order.total.toStringAsFixed(0));
     final sCashCtrl = TextEditingController(text: '0');
@@ -925,7 +927,8 @@ class _ReceiptInspectorPane extends StatelessWidget {
         TextEditingController(text: order.total.toStringAsFixed(0));
     final sCardCtrl = TextEditingController(text: '0');
 
-    showDialog(
+    try {
+      await showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setState) {
@@ -955,11 +958,14 @@ class _ReceiptInspectorPane extends StatelessWidget {
                   ),
                   const SizedBox(height: 14),
                   SegmentedButton<String>(
-                    segments: const [
-                      ButtonSegment(value: 'UPI', label: Text('UPI')),
-                      ButtonSegment(value: 'Cash', label: Text('Cash')),
-                      ButtonSegment(value: 'Card', label: Text('Card')),
-                      ButtonSegment(value: 'Split', label: Text('Split')),
+                    segments: [
+                      const ButtonSegment(value: 'UPI', label: Text('UPI')),
+                      const ButtonSegment(value: 'Cash', label: Text('Cash')),
+                      const ButtonSegment(value: 'Card', label: Text('Card')),
+                      const ButtonSegment(value: 'Split', label: Text('Split')),
+                      if (canRoomCharge)
+                        const ButtonSegment(
+                            value: 'Room Charge', label: Text('Room')),
                     ],
                     selected: {mode},
                     onSelectionChanged: (s) => setState(() => mode = s.first),
@@ -1080,6 +1086,14 @@ class _ReceiptInspectorPane extends StatelessWidget {
                         );
                         if (context.mounted && settled != null) {
                           ReceiptPreviewDialog.show(context, settled);
+                        } else if (context.mounted &&
+                            store.lastSyncError != null) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(store.lastSyncError!),
+                              backgroundColor: const Color(0xFFC62828),
+                            ),
+                          );
                         }
                       },
                 child: const Text('Paid & Print Receipt'),
@@ -1089,6 +1103,12 @@ class _ReceiptInspectorPane extends StatelessWidget {
         },
       ),
     );
+    } finally {
+      cashCtrl.dispose();
+      sCashCtrl.dispose();
+      sUpiCtrl.dispose();
+      sCardCtrl.dispose();
+    }
   }
 
   void _openFixPaymentDialog(BuildContext context, POSStore store) {
