@@ -52,7 +52,7 @@ class InventoryScreen extends StatefulWidget {
               SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'AI Stock-Up & Invoice Scanner (Gemini)',
+                  'AI Stock-Up & Invoice Scanner',
                   style: TextStyle(fontWeight: FontWeight.w800),
                 ),
               ),
@@ -76,7 +76,7 @@ class InventoryScreen extends StatefulWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         const Text(
-                          'Upload a vendor bill, liquor challan, or bar shelf photo (or paste stock notes). Gemini AI automatically matches SKUs and prepares stock updates.',
+                          'Upload a vendor bill, liquor challan, or bar shelf photo (or paste stock notes). AI automatically matches SKUs and prepares stock updates.',
                           style: TextStyle(fontSize: 12.5, color: Color(0xFF4C1D95)),
                         ),
                         const SizedBox(height: 8),
@@ -85,7 +85,7 @@ class InventoryScreen extends StatefulWidget {
                           obscureText: !showKey,
                           decoration: InputDecoration(
                             isDense: true,
-                            labelText: 'Gemini API Key (optional on localhost:5001)',
+                            labelText: 'AI Scanner API Key (optional on localhost:5001)',
                             hintText: 'Leave blank to use Local Server key, or paste custom key',
                             border: const OutlineInputBorder(),
                             fillColor: Colors.white,
@@ -264,7 +264,7 @@ class InventoryScreen extends StatefulWidget {
                             )
                           : const Icon(Icons.document_scanner, size: 19),
                       label: Text(
-                        scanning ? 'Scanning with Gemini AI...' : 'Scan with Gemini AI',
+                        scanning ? 'Scanning with AI...' : 'Scan with AI',
                         style: const TextStyle(fontWeight: FontWeight.w800),
                       ),
                     ),
@@ -577,7 +577,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                                   InventoryScreen.openAiStockScannerDialog(
                                       context, store),
                               icon: const Icon(Icons.auto_awesome, size: 20),
-                              label: const Text('AI Scan & Stock-Up (Gemini)',
+                              label: const Text('AI Scan & Stock-Up',
                                   style: TextStyle(fontWeight: FontWeight.w800)),
                             ),
                         ],

@@ -59,7 +59,7 @@ class GeminiStockService {
   }) async {
     final cleanKey = apiKey.trim();
     if (cleanKey.isEmpty && !kIsWeb) {
-      throw Exception('Please enter your free Gemini API Key first.');
+      throw Exception('Please enter your AI Stock Scanner API Key first.');
     }
     if ((fileBytes == null || fileBytes.isEmpty) &&
         (textInput == null || textInput.trim().isEmpty)) {
@@ -209,7 +209,7 @@ Return ONLY JSON with this schema:
       }
     }
 
-    String apiErr = 'Gemini API request failed (${lastRes?.statusCode ?? 0}).';
+    String apiErr = 'AI scanner request failed (${lastRes?.statusCode ?? 0}).';
     if (lastRes != null && lastRes.body.isNotEmpty) {
       try {
         final decoded = jsonDecode(lastRes.body);
@@ -231,7 +231,7 @@ Return ONLY JSON with this schema:
     final decoded = jsonDecode(rawBody) as Map<String, dynamic>;
     final candidates = decoded['candidates'] as List<dynamic>? ?? const [];
     if (candidates.isEmpty) {
-      throw Exception('Gemini returned no candidates for this scan.');
+      throw Exception('AI scanner returned no results for this scan.');
     }
     final content = candidates.first['content'] as Map<String, dynamic>? ?? {};
     final parts = content['parts'] as List<dynamic>? ?? const [];

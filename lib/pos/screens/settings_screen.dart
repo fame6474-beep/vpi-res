@@ -717,7 +717,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             controller: _geminiKeyCtrl,
                             obscureText: !_showGeminiKey,
                             decoration: InputDecoration(
-                              labelText: 'Free Gemini API Key (for AI Stock Scanner)',
+                              labelText: 'AI Stock Scanner API Key',
                               hintText: 'AIza... (saved locally for Bar & Kitchen Stock-Up)',
                               prefixIcon: const Icon(Icons.auto_awesome, color: Color(0xFF6D28D9)),
                               suffixIcon: IconButton(

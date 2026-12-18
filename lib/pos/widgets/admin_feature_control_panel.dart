@@ -221,8 +221,8 @@ class _AdminFeatureControlPanelState extends State<AdminFeatureControlPanel>
         (v) => p.copyWith(inventoryEnabled: v),
       ),
       (
-        'AI Stock-Up & Invoice Scanner (Gemini)',
-        'Gemini camera/photo invoice scan & automated inventory update',
+        'AI Stock-Up & Invoice Scanner',
+        'AI camera/photo invoice scan & automated inventory update',
         p.aiStockScanEnabled,
         (v) => p.copyWith(aiStockScanEnabled: v),
       ),

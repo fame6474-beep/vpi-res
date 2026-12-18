@@ -4186,7 +4186,7 @@ class POSStore extends ChangeNotifier {
       _auditPosEvent(
         'POS_AI_STOCK_SCAN',
         cleanInv.isNotEmpty ? 'AI Scan ($cleanInv)' : 'AI Stock Scan',
-        'Updated $count stock item(s) via Gemini AI scanner.',
+        'Updated $count stock item(s) via AI scanner.',
         category: 'INVENTORY',
       );
       await _syncLowStockAlerts();
