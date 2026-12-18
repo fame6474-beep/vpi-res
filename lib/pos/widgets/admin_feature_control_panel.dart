@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../../services/audit_service.dart';
+import '../../services/auth_service.dart';
 import '../../services/config_service.dart';
 import '../models/models.dart';
 import '../state/pos_store.dart';
@@ -169,6 +171,43 @@ class _AdminFeatureControlPanelState extends State<AdminFeatureControlPanel>
     );
   }
 
+  Future<void> _setPortalPosSwitch({
+    required bool isReception,
+    required bool enabled,
+  }) async {
+    final cfg = ConfigService();
+    final auth = AuthService();
+    if (isReception) {
+      auth.updateManagerPermissions(allowReceptionPosAccess: enabled);
+      await cfg.updateSettings({'allowReceptionPosAccess': enabled});
+      await AuditService().logEvent(
+        actor: '${auth.currentUser.name} (${auth.currentUser.roleCode})',
+        action: enabled
+            ? 'RECEPTION_POS_ACCESS_ENABLED'
+            : 'RECEPTION_POS_ACCESS_DISABLED',
+        entity: 'Reception Portal Permissions',
+        desc: enabled
+            ? 'Admin enabled Reception switching to Bar & Restaurant POS for room orders.'
+            : 'Admin disabled Reception switching to Bar & Restaurant POS.',
+        category: 'SECURITY',
+      );
+    } else {
+      auth.updateManagerPermissions(allowPosAccess: enabled);
+      await cfg.updateSettings({'allowManagerPosAccess': enabled});
+      await AuditService().logEvent(
+        actor: '${auth.currentUser.name} (${auth.currentUser.roleCode})',
+        action: enabled
+            ? 'MANAGER_POS_ACCESS_ENABLED'
+            : 'MANAGER_POS_ACCESS_DISABLED',
+        entity: 'Manager Portal Permissions',
+        desc: enabled
+            ? 'Admin enabled Resort Manager switching to Bar & Restaurant POS.'
+            : 'Admin disabled Resort Manager switching to Bar & Restaurant POS.',
+        category: 'SECURITY',
+      );
+    }
+  }
+
   Widget _buildPosFeaturesTab(POSStore store) {
     final p = store.storeProfile;
     final items = <(String, String, bool, StoreProfile Function(bool))>[
@@ -276,6 +315,39 @@ class _AdminFeatureControlPanelState extends State<AdminFeatureControlPanel>
       ),
     ];
 
+    final cfg = ConfigService();
+
+    Widget buildPortalSwitchCards() {
+      return ListenableBuilder(
+        listenable: cfg,
+        builder: (context, _) {
+          final s = cfg.property;
+          return Column(
+            children: [
+              _buildSwitchCard(
+                title: 'Reception Room Order & Bar/Restaurant Switch',
+                subtitle:
+                    'Allow Reception & Housekeeping to switch into Bar & Restaurant POS to take room service orders (Admin-controlled).',
+                value: s.allowReceptionPosAccess,
+                activeColor: const Color(0xFF0F766E),
+                onChanged: (v) =>
+                    _setPortalPosSwitch(isReception: true, enabled: v),
+              ),
+              _buildSwitchCard(
+                title: 'Resort Manager Bar & Restaurant POS Switch',
+                subtitle:
+                    'Allow Resort Manager to switch into Bar & Restaurant POS without signing out (Admin-controlled).',
+                value: s.allowManagerPosAccess,
+                activeColor: const Color(0xFF1D4ED8),
+                onChanged: (v) =>
+                    _setPortalPosSwitch(isReception: false, enabled: v),
+              ),
+            ],
+          );
+        },
+      );
+    }
+
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
@@ -313,6 +385,7 @@ class _AdminFeatureControlPanelState extends State<AdminFeatureControlPanel>
           ],
         ),
         const SizedBox(height: 12),
+        buildPortalSwitchCards(),
         for (final item in items)
           _buildSwitchCard(
             title: item.$1,
@@ -409,6 +482,24 @@ class _AdminFeatureControlPanelState extends State<AdminFeatureControlPanel>
                 activeColor: const Color(0xFF1D4ED8),
                 onChanged: (v) => cfg.updateSettings({m.$3: v}),
               ),
+            _buildSwitchCard(
+              title: 'Reception Room Order & Bar/Restaurant Switch',
+              subtitle:
+                  'Allow Reception & Housekeeping to switch into Bar & Restaurant POS to take room service orders (Admin-controlled).',
+              value: s.allowReceptionPosAccess,
+              activeColor: const Color(0xFF0F766E),
+              onChanged: (v) =>
+                  _setPortalPosSwitch(isReception: true, enabled: v),
+            ),
+            _buildSwitchCard(
+              title: 'Resort Manager Bar & Restaurant POS Switch',
+              subtitle:
+                  'Allow Resort Manager to switch into Bar & Restaurant POS without signing out (Admin-controlled).',
+              value: s.allowManagerPosAccess,
+              activeColor: const Color(0xFF1D4ED8),
+              onChanged: (v) =>
+                  _setPortalPosSwitch(isReception: false, enabled: v),
+            ),
           ],
         );
       },

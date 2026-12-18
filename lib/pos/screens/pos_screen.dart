@@ -3847,129 +3847,131 @@ class _CartSectionState extends State<CartSection> {
                           ),
                         ),
                       ),
-                      const SizedBox(width: 6),
-                      ElevatedButton(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF15803D),
-                          foregroundColor: Colors.white,
-                          minimumSize: const Size(0, 34),
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 12, vertical: 6),
-                        ),
-                        onPressed: () async {
-                          String settleMode = _paymentMethod;
-                          final confirmed = await showDialog<String>(
-                            context: context,
-                            builder: (cCtx) => StatefulBuilder(
-                              builder: (cCtx, setDlg) => AlertDialog(
-                                title: Text('Confirm Settlement • ${openOrder.id}'),
-                                content: SizedBox(
-                                  width: 360,
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        'Target: ${openOrder.tableNumber}',
-                                        style: const TextStyle(fontWeight: FontWeight.w700),
-                                      ),
-                                      const SizedBox(height: 4),
-                                      Text(
-                                        'Amount Due: ₹${openOrder.total.toStringAsFixed(2)}',
-                                        style: const TextStyle(
-                                          fontSize: 18,
-                                          fontWeight: FontWeight.w800,
-                                          color: Color(0xFF15803D),
+                      if (canSettleBills) ...[
+                        const SizedBox(width: 6),
+                        ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF15803D),
+                            foregroundColor: Colors.white,
+                            minimumSize: const Size(0, 34),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 6),
+                          ),
+                          onPressed: () async {
+                            String settleMode = _paymentMethod;
+                            final confirmed = await showDialog<String>(
+                              context: context,
+                              builder: (cCtx) => StatefulBuilder(
+                                builder: (cCtx, setDlg) => AlertDialog(
+                                  title: Text('Confirm Settlement • ${openOrder.id}'),
+                                  content: SizedBox(
+                                    width: 360,
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          'Target: ${openOrder.tableNumber}',
+                                          style: const TextStyle(fontWeight: FontWeight.w700),
                                         ),
-                                      ),
-                                      const SizedBox(height: 12),
-                                      const Text('Select Payment Mode:',
-                                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
-                                      const SizedBox(height: 8),
-                                      Wrap(
-                                        spacing: 8,
-                                        runSpacing: 8,
-                                        children: [
-                                          'UPI',
-                                          'Cash',
-                                          'Card',
-                                          if (store.storeProfile.roomChargeEnabled) 'Room Charge',
-                                        ].map((m) {
-                                          final sel = settleMode == m;
-                                          return ChoiceChip(
-                                            label: Text(m),
-                                            selected: sel,
-                                            onSelected: (_) => setDlg(() => settleMode = m),
-                                          );
-                                        }).toList(),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                actions: [
-                                  OutlinedButton(
-                                    onPressed: () => Navigator.pop(cCtx),
-                                    child: const Text('Cancel'),
-                                  ),
-                                  ElevatedButton(
-                                    style: ElevatedButton.styleFrom(
-                                      backgroundColor: const Color(0xFF15803D),
-                                      foregroundColor: Colors.white,
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          'Amount Due: ₹${openOrder.total.toStringAsFixed(2)}',
+                                          style: const TextStyle(
+                                            fontSize: 18,
+                                            fontWeight: FontWeight.w800,
+                                            color: Color(0xFF15803D),
+                                          ),
+                                        ),
+                                        const SizedBox(height: 12),
+                                        const Text('Select Payment Mode:',
+                                            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                                        const SizedBox(height: 8),
+                                        Wrap(
+                                          spacing: 8,
+                                          runSpacing: 8,
+                                          children: [
+                                            'UPI',
+                                            'Cash',
+                                            'Card',
+                                            if (store.storeProfile.roomChargeEnabled) 'Room Charge',
+                                          ].map((m) {
+                                            final sel = settleMode == m;
+                                            return ChoiceChip(
+                                              label: Text(m),
+                                              selected: sel,
+                                              onSelected: (_) => setDlg(() => settleMode = m),
+                                            );
+                                          }).toList(),
+                                        ),
+                                      ],
                                     ),
-                                    onPressed: () => Navigator.pop(cCtx, settleMode),
-                                    child: Text('Confirm ₹${openOrder.total.toStringAsFixed(0)} ($settleMode)'),
                                   ),
-                                ],
-                              ),
-                            ),
-                          );
-                          if (confirmed == null || !context.mounted) return;
-                          String? chosenRoom = openOrder.roomNumber.trim().isNotEmpty
-                              ? openOrder.roomNumber
-                              : (store.roomNumber.trim().isNotEmpty ? store.roomNumber : null);
-                          if (confirmed == 'Room Charge' &&
-                              (chosenRoom == null || chosenRoom.isEmpty)) {
-                            final pickedRoom = await _pickCheckedInRoomForBilling(context, store);
-                            if (pickedRoom == null) return;
-                            store.selectRoomOrder(pickedRoom);
-                            chosenRoom = pickedRoom.roomNumber;
-                          }
-                          final settled = await store.settleOpenOrder(
-                            openOrder.id,
-                            paymentMethod: confirmed,
-                            roomNumberOverride: chosenRoom,
-                          );
-                          _cashTenderedCtrl.clear();
-                          if (context.mounted && settled != null) {
-                            if (store.storeProfile.instantPrintOnPay) {
-                              PdfExportService.printReceipt(
-                                settled,
-                                profile: store.storeProfile,
-                              );
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                      'Settled ${settled.id} & sent to printer!'),
-                                  action: SnackBarAction(
-                                    label: 'View',
-                                    onPressed: () {
-                                      if (context.mounted) {
-                                        ReceiptPreviewDialog.show(
-                                            context, settled);
-                                      }
-                                    },
-                                  ),
+                                  actions: [
+                                    OutlinedButton(
+                                      onPressed: () => Navigator.pop(cCtx),
+                                      child: const Text('Cancel'),
+                                    ),
+                                    ElevatedButton(
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor: const Color(0xFF15803D),
+                                        foregroundColor: Colors.white,
+                                      ),
+                                      onPressed: () => Navigator.pop(cCtx, settleMode),
+                                      child: Text('Confirm ₹${openOrder.total.toStringAsFixed(0)} ($settleMode)'),
+                                    ),
+                                  ],
                                 ),
-                              );
-                            } else {
-                              ReceiptPreviewDialog.show(context, settled);
+                              ),
+                            );
+                            if (confirmed == null || !context.mounted) return;
+                            String? chosenRoom = openOrder.roomNumber.trim().isNotEmpty
+                                ? openOrder.roomNumber
+                                : (store.roomNumber.trim().isNotEmpty ? store.roomNumber : null);
+                            if (confirmed == 'Room Charge' &&
+                                (chosenRoom == null || chosenRoom.isEmpty)) {
+                              final pickedRoom = await _pickCheckedInRoomForBilling(context, store);
+                              if (pickedRoom == null) return;
+                              store.selectRoomOrder(pickedRoom);
+                              chosenRoom = pickedRoom.roomNumber;
                             }
-                          }
-                        },
-                        child: const Text('Pay Now',
-                            style: TextStyle(
-                                fontSize: 13, fontWeight: FontWeight.bold)),
-                      ),
+                            final settled = await store.settleOpenOrder(
+                              openOrder.id,
+                              paymentMethod: confirmed,
+                              roomNumberOverride: chosenRoom,
+                            );
+                            _cashTenderedCtrl.clear();
+                            if (context.mounted && settled != null) {
+                              if (store.storeProfile.instantPrintOnPay) {
+                                PdfExportService.printReceipt(
+                                  settled,
+                                  profile: store.storeProfile,
+                                );
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                        'Settled ${settled.id} & sent to printer!'),
+                                    action: SnackBarAction(
+                                      label: 'View',
+                                      onPressed: () {
+                                        if (context.mounted) {
+                                          ReceiptPreviewDialog.show(
+                                              context, settled);
+                                        }
+                                      },
+                                    ),
+                                  ),
+                                );
+                              } else {
+                                ReceiptPreviewDialog.show(context, settled);
+                              }
+                            }
+                          },
+                          child: const Text('Pay Now',
+                              style: TextStyle(
+                                  fontSize: 13, fontWeight: FontWeight.bold)),
+                        ),
+                      ],
                     ],
                   ),
                 ],
@@ -4825,6 +4827,36 @@ class _CartSectionState extends State<CartSection> {
                         style: const TextStyle(
                             fontSize: 16.5, fontWeight: FontWeight.w800),
                       ),
+                    ),
+                  ),
+                ],
+                if (!canSettleBills) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFFBEB),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: const Color(0xFFFDE68A)),
+                    ),
+                    child: const Row(
+                      children: [
+                        Icon(Icons.info_outline,
+                            size: 16, color: Color(0xFF92400E)),
+                        SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Order-only mode: Select items & tap Hold / KOT. Bills are settled in the Billing section.',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFF92400E),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ],

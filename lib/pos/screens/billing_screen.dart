@@ -1313,17 +1313,18 @@ class _ReceiptInspectorPane extends StatelessWidget {
                       icon: const Icon(Icons.add_shopping_cart, size: 17),
                       label: const Text('+ Add Items', style: TextStyle(fontSize: 12.5)),
                     ),
-                    ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF15803D),
-                        foregroundColor: Colors.white,
-                        minimumSize: const Size(0, 38),
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                    if (store.currentUser?.role.canSettleBills ?? true)
+                      ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF15803D),
+                          foregroundColor: Colors.white,
+                          minimumSize: const Size(0, 38),
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                        ),
+                        onPressed: () => _openSettleDialog(context, store),
+                        icon: const Icon(Icons.check_circle_outline, size: 18),
+                        label: const Text('Collect Payment', style: TextStyle(fontSize: 12.5)),
                       ),
-                      onPressed: () => _openSettleDialog(context, store),
-                      icon: const Icon(Icons.check_circle_outline, size: 18),
-                      label: const Text('Collect Payment', style: TextStyle(fontSize: 12.5)),
-                    ),
                   ],
                   if (!order.isOpen && !order.isCancelled) ...[
                     OutlinedButton(

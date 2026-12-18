@@ -2622,6 +2622,14 @@ class POSStore extends ChangeNotifier {
       notifyListeners();
       return null;
     }
+    if (!keepOpen &&
+        currentUser != null &&
+        !currentUser!.role.canSettleBills) {
+      lastSyncError =
+          'Waiter / order-only staff cannot settle bills. Tap Hold / KOT to send the order to the Billing section.';
+      notifyListeners();
+      return null;
+    }
 
     lastSyncError = null;
     String tableUsed = activeTable;
@@ -2939,6 +2947,12 @@ class POSStore extends ChangeNotifier {
     double changeDue = 0.0,
     Map<String, double> paymentSplits = const {},
   }) async {
+    if (currentUser != null && !currentUser!.role.canSettleBills) {
+      lastSyncError =
+          'Only Billing / Cashier, Bartender, Manager, or Admin can settle bills.';
+      notifyListeners();
+      return null;
+    }
     final idx = _orders.indexWhere((o) => o.id == orderId);
     if (idx < 0) return null;
 

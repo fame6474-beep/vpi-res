@@ -12,6 +12,7 @@ import 'package:varkala_park/pos/screens/reports_screen.dart';
 import 'package:varkala_park/pos/screens/settlement_screen.dart';
 import 'package:varkala_park/pos/services/pdf_export_service.dart';
 import 'package:varkala_park/pos/state/pos_store.dart';
+import 'package:varkala_park/pos/widgets/admin_feature_control_panel.dart';
 import 'package:varkala_park/services/api_service.dart';
 import 'package:varkala_park/services/auth_service.dart' as pms_auth;
 import 'package:varkala_park/services/config_service.dart';
@@ -983,5 +984,127 @@ void main() {
       expect(store.formatRoomLabelForStaff(sampleRes), 'Room 101 • Confidential Guest Name');
       await store.logout();
     });
+
+    testWidgets(
+      'Waiter & Reception are order-only (cannot settle; Billing settles) and Reception POS toggle renders',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final store = POSStore();
+        addTearDown(store.dispose);
+        await tester.runAsync(() async {
+          await store.initialize();
+        });
+
+        // Ensure Reception switch appears in Admin Feature Control Panel
+        await tester.pumpWidget(
+          ChangeNotifierProvider<POSStore>.value(
+            value: store,
+            child: const MaterialApp(
+              home: Scaffold(
+                body: AdminFeatureControlPanel(initialTab: 0),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        final toggleFinder =
+            find.text('Reception Room Order & Bar/Restaurant Switch');
+        await tester.scrollUntilVisible(
+          toggleFinder,
+          300,
+          scrollable: find.byType(Scrollable).first,
+        );
+        expect(toggleFinder, findsOneWidget);
+        expect(
+          find.text('Resort Manager Bar & Restaurant POS Switch'),
+          findsOneWidget,
+        );
+
+        // Log in as Waiter -> Hold / KOT allowed, direct settle & settleOpenOrder blocked
+        late final Map<String, dynamic> wLogin;
+        BillOrder? directAttempt;
+        BillOrder? heldOrder;
+        BillOrder? waiterSettleAttempt;
+        await tester.runAsync(() async {
+          wLogin = await store.loginWithPosCredentials('waiter1', 'waiter1123');
+          final biriyani = store.allProducts.firstWhere((p) => p.id == '29');
+          expect(store.addToCart(biriyani), isTrue);
+
+          directAttempt = await store.processCheckout(
+            paymentMethod: 'Cash',
+            keepOpen: false,
+          );
+          heldOrder = await store.processCheckout(
+            paymentMethod: 'Open Tab',
+            keepOpen: true,
+          );
+          if (heldOrder != null) {
+            waiterSettleAttempt = await store.settleOpenOrder(
+              heldOrder!.id,
+              paymentMethod: 'Cash',
+            );
+          }
+        });
+        expect(wLogin['success'], isTrue);
+        expect(store.currentUser?.role.canSettleBills, isFalse);
+        expect(directAttempt, isNull);
+        expect(store.lastSyncError, isNotNull);
+        expect(heldOrder, isNotNull);
+        expect(heldOrder!.isOpen, isTrue);
+        expect(waiterSettleAttempt, isNull);
+        expect(
+          store.orders.firstWhere((o) => o.id == heldOrder!.id).isOpen,
+          isTrue,
+        );
+
+        // Pump POSScreen while Waiter has an Open Bill on the table:
+        // Pay Now, UPI + Print, Cash + Print, Card + Print, Pay ₹... must be hidden.
+        await tester.pumpWidget(
+          ChangeNotifierProvider<POSStore>.value(
+            value: store,
+            child: const MaterialApp(
+              home: Scaffold(
+                body: POSScreen(),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(find.text('Pay Now'), findsNothing);
+        expect(find.text('UPI + Print'), findsNothing);
+        expect(find.text('Cash + Print'), findsNothing);
+        expect(find.text('Card + Print'), findsNothing);
+        expect(
+          find.text(
+            'Order-only mode: Select items & tap Hold / KOT. Bills are settled in the Billing section.',
+          ),
+          findsOneWidget,
+        );
+
+        // Billing Cashier settles the held Waiter order cleanly
+        late final Map<String, dynamic> bLogin;
+        BillOrder? settled;
+        await tester.runAsync(() async {
+          await store.logout();
+          bLogin = await store.loginWithPosCredentials(
+            'billing@varkalapark.in',
+            'billing123',
+          );
+          settled = await store.settleOpenOrder(
+            heldOrder!.id,
+            paymentMethod: 'UPI',
+          );
+          await store.logout();
+        });
+        expect(bLogin['success'], isTrue);
+        expect(settled, isNotNull);
+        expect(settled!.isOpen, isFalse);
+        expect(settled!.paymentMethod, 'UPI');
+      },
+    );
   });
 }
