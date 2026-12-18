@@ -2060,6 +2060,73 @@ class ApiService {
     }
   }
 
+  ({Uint8List bytes, String mime, String fileName}) _optimizeImageForUpload({
+    required Uint8List bytes,
+    required String fileName,
+    int maxDimension = 1200,
+    int quality = 72,
+  }) {
+    final lower = fileName.toLowerCase();
+    String cleanFileName = fileName.replaceAll(RegExp(r'[^a-zA-Z0-9_\-\.]'), '_');
+    if (lower.endsWith('.pdf')) {
+      return (bytes: bytes, mime: 'application/pdf', fileName: cleanFileName);
+    }
+    String mime = (lower.endsWith('.jpg') || lower.endsWith('.jpeg'))
+        ? 'image/jpeg'
+        : (lower.endsWith('.webp') ? 'image/webp' : 'image/png');
+    try {
+      final decoded = img.decodeImage(bytes);
+      if (decoded != null) {
+        img.Image resized = decoded;
+        if (decoded.width > maxDimension || decoded.height > maxDimension) {
+          resized = decoded.width >= decoded.height
+              ? img.copyResize(decoded, width: maxDimension)
+              : img.copyResize(decoded, height: maxDimension);
+        }
+        final encoded = Uint8List.fromList(img.encodeJpg(resized, quality: quality));
+        final dotIdx = cleanFileName.lastIndexOf('.');
+        final jpgName = (cleanFileName.toLowerCase().endsWith('.jpg') ||
+                cleanFileName.toLowerCase().endsWith('.jpeg'))
+            ? cleanFileName
+            : (dotIdx != -1
+                ? '${cleanFileName.substring(0, dotIdx)}.jpg'
+                : '$cleanFileName.jpg');
+        return (bytes: encoded, mime: 'image/jpeg', fileName: jpgName);
+      }
+    } catch (_) {}
+    return (bytes: bytes, mime: mime, fileName: cleanFileName);
+  }
+
+  Future<String?> _uploadBytesToCloudStorage({
+    required String objectPath,
+    required String mime,
+    required Uint8List bytes,
+  }) async {
+    if (isLocalhost) return null;
+    try {
+      final encodedPath = Uri.encodeComponent(objectPath);
+      final uploadUrl = Uri.parse(
+        'https://storage.googleapis.com/upload/storage/v1/b/hotel-varkala-park-pms-scans/o?uploadType=media&name=$encodedPath',
+      );
+      final gcsResp = await http
+          .post(
+            uploadUrl,
+            headers: {
+              'Content-Type': mime,
+              'Cache-Control': 'public, max-age=31536000',
+              if (hasFirebaseIdToken) ...authHeaders(),
+            },
+            body: bytes,
+          )
+          .timeout(const Duration(seconds: 15));
+      if (gcsResp.statusCode == 200) {
+        final safeSegments = objectPath.split('/').map(Uri.encodeComponent).join('/');
+        return 'https://storage.googleapis.com/hotel-varkala-park-pms-scans/$safeSegments';
+      }
+    } catch (_) {}
+    return null;
+  }
+
   Future<String> uploadGuestPhoto({
     required Uint8List bytes,
     required String fileName,
@@ -2067,20 +2134,29 @@ class ApiService {
     String? guestId,
     String? guestName,
   }) async {
-    final lower = fileName.toLowerCase();
-    final mime = (lower.endsWith('.jpg') || lower.endsWith('.jpeg'))
-        ? 'image/jpeg'
-        : (lower.endsWith('.webp') ? 'image/webp' : 'image/png');
-    final base64String = base64Encode(bytes);
-    final dataUri = 'data:$mime;base64,$base64String';
+    final optimized = _optimizeImageForUpload(
+      bytes: bytes,
+      fileName: fileName,
+      maxDimension: 640,
+      quality: 75,
+    );
+    final objectName =
+        'scans/portraits/portrait_${DateTime.now().millisecondsSinceEpoch}_${optimized.fileName}';
+    final gcsUrl = await _uploadBytesToCloudStorage(
+      objectPath: objectName,
+      mime: optimized.mime,
+      bytes: optimized.bytes,
+    );
+    final storedUrl = gcsUrl ??
+        'data:${optimized.mime};base64,${base64Encode(optimized.bytes)}';
 
     if (reservationId != null && reservationId.isNotEmpty) {
-      await updateReservationPhoto(reservationId, dataUri, guestName: guestName);
+      await updateReservationPhoto(reservationId, storedUrl, guestName: guestName);
     }
     if (guestId != null && guestId.isNotEmpty) {
-      await updateGuestPhoto(guestId, dataUri, reservationId: reservationId);
+      await updateGuestPhoto(guestId, storedUrl, reservationId: reservationId);
     }
-    return dataUri;
+    return storedUrl;
   }
 
   // --- Self-Reliant Settings, Inventory, Channels & Auth APIs ---
@@ -2746,93 +2822,48 @@ class ApiService {
     String docType = 'AADHAAR_PASSPORT',
   }) async {
     final scanId = 'scan_${DateTime.now().millisecondsSinceEpoch}';
-    final lower = fileName.toLowerCase();
-    String mime = lower.endsWith('.pdf')
-        ? 'application/pdf'
-        : (lower.endsWith('.jpg') || lower.endsWith('.jpeg'))
-            ? 'image/jpeg'
-            : 'image/png';
+    final optimized = _optimizeImageForUpload(
+      bytes: bytes,
+      fileName: fileName,
+      maxDimension: 1200,
+      quality: 72,
+    );
+    final uploadBytes = optimized.bytes;
+    final mime = optimized.mime;
+    final cleanFileName = optimized.fileName;
 
-    Uint8List uploadBytes = bytes;
-    String cleanFileName = fileName.replaceAll(RegExp(r'[^a-zA-Z0-9_\-\.]'), '_');
-
-    // 1. Optimize and compress images before upload to preserve bandwidth & storage
-    if (!lower.endsWith('.pdf')) {
-      try {
-        final decoded = img.decodeImage(bytes);
-        if (decoded != null) {
-          img.Image resized = decoded;
-          // Scale down high-res photos to max 1600px dimension
-          if (decoded.width > 1600 || decoded.height > 1600) {
-            if (decoded.width >= decoded.height) {
-              resized = img.copyResize(decoded, width: 1600);
-            } else {
-              resized = img.copyResize(decoded, height: 1600);
-            }
-          }
-          // Compress to clean JPEG at 80% quality
-          uploadBytes = Uint8List.fromList(img.encodeJpg(resized, quality: 80));
-          mime = 'image/jpeg';
-          if (!cleanFileName.toLowerCase().endsWith('.jpg') && !cleanFileName.toLowerCase().endsWith('.jpeg')) {
-            final dotIdx = cleanFileName.lastIndexOf('.');
-            cleanFileName = dotIdx != -1 ? '${cleanFileName.substring(0, dotIdx)}.jpg' : '$cleanFileName.jpg';
-          }
-        }
-      } catch (_) {
-        // Fall back to original bytes if image processing is unsupported
-        uploadBytes = bytes;
-      }
-    }
-
-    // 2. Upload to Google Cloud Storage (only when authenticated with a non-localhost GCP/Firebase ID token)
+    // 2. Upload to Google Cloud Storage in production (keeps RTDB lean & cacheable)
     final storageFileName = '${scanId}_$cleanFileName';
-    if (!isLocalhost && hasFirebaseIdToken) {
+    final publicUrl = await _uploadBytesToCloudStorage(
+      objectPath: 'scans/$storageFileName',
+      mime: mime,
+      bytes: uploadBytes,
+    );
+    if (publicUrl != null) {
+      final record = {
+        'id': scanId,
+        'reservationId': reservationId,
+        'docType': docType,
+        'fileName': cleanFileName,
+        'provider': 'GOOGLE_CLOUD_STORAGE',
+        'url': publicUrl,
+        'guestName': guestName,
+        'guestEmail': guestEmail,
+        'createdAt': DateTime.now().toIso8601String(),
+      };
+
       try {
-        final encodedPath = Uri.encodeComponent('scans/$storageFileName');
-        final uploadUrl = Uri.parse(
-          'https://storage.googleapis.com/upload/storage/v1/b/hotel-varkala-park-pms-scans/o?uploadType=media&name=$encodedPath',
-        );
+        await http.put(
+          rtdbUri('$_dbBase/scans/$scanId.json'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode(record),
+        ).timeout(const Duration(seconds: 5));
+      } catch (_) {}
 
-        final gcsResp = await http.post(
-          uploadUrl,
-          headers: {
-            'Content-Type': mime,
-            ...authHeaders(),
-          },
-          body: uploadBytes,
-        ).timeout(const Duration(seconds: 15));
-
-        if (gcsResp.statusCode == 200) {
-          final encodedFile = Uri.encodeComponent(storageFileName);
-          final publicUrl = 'https://storage.googleapis.com/hotel-varkala-park-pms-scans/scans/$encodedFile';
-          final record = {
-            'id': scanId,
-            'reservationId': reservationId,
-            'docType': docType,
-            'fileName': cleanFileName,
-            'provider': 'GOOGLE_CLOUD_STORAGE',
-            'url': publicUrl,
-            'guestName': guestName,
-            'guestEmail': guestEmail,
-            'createdAt': DateTime.now().toIso8601String(),
-          };
-
-          try {
-            await http.put(
-              rtdbUri('$_dbBase/scans/$scanId.json'),
-              headers: {'Content-Type': 'application/json'},
-              body: jsonEncode(record),
-            ).timeout(const Duration(seconds: 5));
-          } catch (_) {}
-
-          return {'success': true, 'url': publicUrl, 'id': scanId};
-        }
-      } catch (_) {
-        // Cloud Storage upload error, proceed to offline/dataUri fallback below
-      }
+      return {'success': true, 'url': publicUrl, 'id': scanId};
     }
 
-    // 3. Fallback to Data URI if Cloud Storage is unreachable (offline resiliency)
+    // 3. Fallback to Data URI if Cloud Storage is unreachable (localhost or offline resiliency)
     final base64String = base64Encode(uploadBytes);
     final dataUri = 'data:$mime;base64,$base64String';
 
