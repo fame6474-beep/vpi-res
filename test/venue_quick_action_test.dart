@@ -1113,5 +1113,150 @@ void main() {
         expect(settled!.paymentMethod, 'UPI');
       },
     );
+
+    testWidgets(
+      'Waiter opens to tables & outlet selector, chooses Add to Currently Eating vs New Customer',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final store = POSStore();
+        addTearDown(store.dispose);
+        await tester.runAsync(() async {
+          await store.initialize();
+          await store.loginWithPosCredentials('waiter1', 'waiter1123');
+        });
+
+        // Waiter lands on Tables Floor View immediately instead of dishes
+        expect(store.waiterFloorMode, isTrue);
+
+        await tester.pumpWidget(
+          ChangeNotifierProvider<POSStore>.value(
+            value: store,
+            child: const MaterialApp(
+              home: Scaffold(body: POSScreen()),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        expect(
+          find.text('Select Outlet You Are Taking Orders From:'),
+          findsOneWidget,
+        );
+        expect(find.textContaining('Local Bar'), findsWidgets);
+        expect(find.text('Executive Bar'), findsWidgets);
+        expect(find.text('Restaurant'), findsWidgets);
+        expect(find.text('Room Service'), findsOneWidget);
+        expect(find.text('Takeaway Order'), findsOneWidget);
+        // Right side (selected dishes panel) has NO table dropdown or order-type selector
+        expect(find.byType(DropdownButton<String>), findsNothing);
+        expect(find.byType(SegmentedButton<PosOrderType>), findsNothing);
+        // Table numbers visible directly on floor screen (dishes hidden until table chosen)
+        expect(find.text('RB-1'), findsWidgets);
+        expect(find.text('Tap Pour:'), findsNothing);
+
+        // Choose Room Service outlet -> filters Floor View to rooms section
+        await tester.tap(find.text('Room Service').first);
+        await tester.pump();
+        expect(store.floorOutletFilter, '__rooms__');
+        expect(find.text('Refresh Rooms'), findsOneWidget);
+
+        // Choose Restaurant outlet -> filters to Table 1..Table 8 & updates activeVenue
+        await tester.tap(find.text('Restaurant').first);
+        await tester.pump();
+        expect(store.activeVenue, 'restaurant_2');
+        expect(find.text('Table 1'), findsWidgets);
+        expect(find.text('RB-1'), findsNothing);
+
+        // Choose Executive Bar outlet -> filters to EB-1..EB-8 & updates activeVenue
+        await tester.tap(find.text('Executive Bar').first);
+        await tester.pump();
+        expect(store.activeVenue, 'restaurant_1');
+        expect(find.text('EB-1'), findsWidgets);
+        expect(find.text('RB-1'), findsNothing);
+
+        // Tap EB-1 -> modal offers "Add Dish to Currently Eating" & "New Customer"
+        await tester.tap(find.text('EB-1').first);
+        await tester.pumpAndSettle();
+        expect(find.text('1. Add Dish to Currently Eating'), findsOneWidget);
+        expect(find.text('2. Or Start Order for a New Customer'), findsOneWidget);
+
+        // Start order for Customer 1
+        await tester.tap(find.textContaining('New Customer • Start Order'));
+        await tester.pumpAndSettle();
+        expect(store.waiterFloorMode, isFalse);
+        expect(store.forceNewCustomerOrder, isTrue);
+        // Menu Outlet bar shows Room Service alongside Regular Bar, Executive Bar, Restaurant
+        expect(find.text('Room Service'), findsOneWidget);
+        expect(find.text('Table EB-1'), findsOneWidget);
+        expect(find.text('Change'), findsOneWidget);
+
+        final biriyani = store.allProducts.firstWhere((p) => p.id == '29');
+        final lime = store.allProducts.firstWhere((p) => p.id == '77');
+        BillOrder? customer1Order;
+        await tester.runAsync(() async {
+          expect(store.addToCart(biriyani), isTrue);
+          customer1Order = await store.processCheckout(
+            paymentMethod: 'Open Tab',
+            keepOpen: true,
+          );
+        });
+        expect(customer1Order, isNotNull);
+        expect(customer1Order!.tableNumber, 'EB-1');
+
+        // Return to Tables, tap occupied EB-1, and choose New Customer (Separate Bill)
+        store.setWaiterFloorMode(true);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('EB-1').first);
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('Add to Currently Eating (EB-1)'),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining('New Customer • Separate Bill (EB-1)'),
+          findsOneWidget,
+        );
+
+        await tester.tap(find.textContaining('New Customer • Separate Bill (EB-1)'));
+        await tester.pumpAndSettle();
+
+        BillOrder? customer2Order;
+        await tester.runAsync(() async {
+          expect(store.addToCart(lime), isTrue);
+          customer2Order = await store.processCheckout(
+            paymentMethod: 'Open Tab',
+            keepOpen: true,
+          );
+        });
+        expect(customer2Order, isNotNull);
+        expect(customer2Order!.id, isNot(customer1Order!.id));
+        expect(customer2Order!.tableNumber, 'EB-1 (Guest #2)');
+        expect(store.openOrdersForTable('EB-1').length, 2);
+
+        // Now tap EB-1 again and add another lime juice specifically to Customer 1 (Currently Eating)
+        store.setWaiterFloorMode(true);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('EB-1').first);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Add to Currently Eating (EB-1)'));
+        await tester.pumpAndSettle();
+
+        BillOrder? appendedCustomer1;
+        await tester.runAsync(() async {
+          expect(store.addToCart(lime), isTrue);
+          appendedCustomer1 = await store.processCheckout(
+            paymentMethod: 'Open Tab',
+            keepOpen: true,
+          );
+          await store.logout();
+        });
+        expect(appendedCustomer1!.id, customer1Order!.id);
+        expect(appendedCustomer1!.items.length, 2);
+      },
+    );
   });
 }

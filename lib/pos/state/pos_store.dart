@@ -270,6 +270,10 @@ class POSStore extends ChangeNotifier {
   hotel_models.Reservation? selectedInHouseRoom;
   bool loadingRooms = false;
   bool happyHourActive = false;
+  bool waiterFloorMode = false;
+  String floorOutletFilter = 'All';
+  String? targetOpenOrderId;
+  bool forceNewCustomerOrder = false;
 
   // Cart, CRM & Promo
   final List<CartItem> _cart = [];
@@ -364,9 +368,33 @@ class POSStore extends ChangeNotifier {
     return merged.toList();
   }
 
+  static String baseTableName(String table) =>
+      table.replaceFirst(RegExp(r'\s*\(Guest #\d+\)$'), '').trim();
+
+  List<BillOrder> openOrdersForTable(String table) {
+    final clean = baseTableName(table);
+    return _orders
+        .where((o) => o.isOpen && baseTableName(o.tableNumber) == clean)
+        .toList();
+  }
+
   BillOrder? openOrderForTable(String table) {
-    final matches = _orders.where((o) => o.isOpen && o.tableNumber == table);
+    final exact = _orders.where((o) => o.isOpen && o.tableNumber == table);
+    if (exact.isNotEmpty) return exact.first;
+    final matches = openOrdersForTable(table);
     return matches.isEmpty ? null : matches.first;
+  }
+
+  BillOrder? get activeTargetOpenOrder {
+    if (orderType == PosOrderType.takeaway || forceNewCustomerOrder) {
+      return null;
+    }
+    if (targetOpenOrderId != null) {
+      return _orders
+          .where((o) => o.isOpen && o.id == targetOpenOrderId)
+          .firstOrNull;
+    }
+    return openOrderForTable(_activeTable);
   }
 
   String get activeTable => _activeTable;
@@ -1476,6 +1504,23 @@ class POSStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setWaiterFloorMode(bool val) {
+    waiterFloorMode = val;
+    notifyListeners();
+  }
+
+  void setFloorOutletFilter(String filter) {
+    floorOutletFilter = filter;
+    notifyListeners();
+  }
+
+  void openFloorForRooms() {
+    floorOutletFilter = '__rooms__';
+    waiterFloorMode = true;
+    refreshInHouseRooms(silent: true);
+    notifyListeners();
+  }
+
   void setQuickPourMl(int ml) {
     if (ml == 30 || ml == 60 || ml == 90 || ml == 750) {
       quickPourMl = ml;
@@ -1649,18 +1694,51 @@ class POSStore extends ChangeNotifier {
     selectTableOrder(trimmed);
   }
 
-  void selectTableOrder(String table) {
+  void selectTableOrder(String table, {bool openFloor = false}) {
     orderType = PosOrderType.table;
-    _activeTable = table;
+    _activeTable = baseTableName(table);
     roomNumber = '';
     selectedInHouseRoom = null;
+    targetOpenOrderId = null;
+    forceNewCustomerOrder = false;
+    waiterFloorMode = openFloor;
     if (selectedGuest != null && selectedGuest!.id.startsWith('room_')) {
       selectedGuest = null;
     }
-    final inferredVenue = venueForTable(table);
+    final inferredVenue = venueForTable(_activeTable);
     if (inferredVenue != activeVenue) {
       activeVenue = inferredVenue;
       _repriceCart();
+    }
+    notifyListeners();
+  }
+
+  void selectExistingOpenOrder(BillOrder order) {
+    final base = baseTableName(order.tableNumber);
+    if (base.toLowerCase().startsWith('room')) {
+      setTable(base);
+    } else {
+      selectTableOrder(base, openFloor: false);
+    }
+    targetOpenOrderId = order.id;
+    forceNewCustomerOrder = false;
+    waiterFloorMode = false;
+    notifyListeners();
+  }
+
+  void startNewCustomerOnTable(String table, {String guestName = ''}) {
+    selectTableOrder(table, openFloor: false);
+    targetOpenOrderId = null;
+    forceNewCustomerOrder = true;
+    waiterFloorMode = false;
+    if (guestName.trim().isNotEmpty) {
+      selectedGuest = CustomerProfile(
+        id: 'tbl_${DateTime.now().millisecondsSinceEpoch}',
+        name: guestName.trim(),
+        phone: '',
+      );
+    } else if (selectedGuest != null && selectedGuest!.id.startsWith('tbl_')) {
+      selectedGuest = null;
     }
     notifyListeners();
   }
@@ -1670,6 +1748,9 @@ class POSStore extends ChangeNotifier {
     _activeTable = 'Room ${res.roomNumber}';
     roomNumber = res.roomNumber;
     selectedInHouseRoom = res;
+    targetOpenOrderId = null;
+    forceNewCustomerOrder = false;
+    waiterFloorMode = false;
     selectedGuest = CustomerProfile(
       id: 'room_${res.id}',
       name: res.guestName,
@@ -1910,13 +1991,38 @@ class POSStore extends ChangeNotifier {
     orderType = PosOrderType.table;
     roomNumber = '';
     selectedInHouseRoom = null;
+    waiterFloorMode = false;
+    targetOpenOrderId = null;
+    forceNewCustomerOrder = false;
     switch (user.role) {
       case UserRole.kitchen:
         navIndex = 0;
         activeNavKey = 'orders';
         break;
-      case UserRole.cashier:
       case UserRole.waiter:
+        waiterFloorMode = true;
+        floorOutletFilter = 'All';
+        showAllSectionsInMenu = true;
+        activeVenue = 'local_bar';
+        refreshInHouseRooms(silent: true);
+        navIndex = 0;
+        if (storeProfile.barBillingEnabled) {
+          activeSection = 'bar';
+          activeNavKey = 'bar';
+          final lbTables = tablesForVenue('local_bar');
+          if (lbTables.isNotEmpty) {
+            _activeTable = lbTables.first;
+          }
+        } else if (storeProfile.kitchenBillingEnabled) {
+          activeSection = 'restaurant';
+          activeNavKey = 'restaurant';
+          final r2Tables = tablesForVenue('restaurant_2');
+          if (r2Tables.isNotEmpty) {
+            _activeTable = r2Tables.first;
+          }
+        }
+        break;
+      case UserRole.cashier:
         activeVenue = 'restaurant_1';
         if (storeProfile.kitchenBillingEnabled) {
           activeSection = 'restaurant';
@@ -2184,6 +2290,9 @@ class POSStore extends ChangeNotifier {
     appliedCoupon = null;
     selectedGuest = null;
     includeServiceCharge = false;
+    waiterFloorMode = false;
+    targetOpenOrderId = null;
+    forceNewCustomerOrder = false;
     offlineSync.saveCurrentUser(null);
     notifyListeners();
   }
@@ -2322,7 +2431,7 @@ class POSStore extends ChangeNotifier {
             role: staffMatch?.role ?? UserRole.waiter,
             pin: staffMatch?.pin ?? '',
           );
-          navIndex = 0;
+          _applyInitialRouteForUser(currentUser!);
           await offlineSync.saveCurrentUser(currentUser);
           notifyListeners();
           return null;
@@ -2354,6 +2463,9 @@ class POSStore extends ChangeNotifier {
     appliedCoupon = null;
     selectedGuest = null;
     includeServiceCharge = false;
+    waiterFloorMode = false;
+    targetOpenOrderId = null;
+    forceNewCustomerOrder = false;
     await offlineSync.saveCurrentUser(null);
     notifyListeners();
   }
@@ -2642,7 +2754,30 @@ class POSStore extends ChangeNotifier {
           1;
       tableUsed = 'Takeaway #$tokenCount';
     }
-    final existingOpen = keepOpen ? openOrderForTable(tableUsed) : null;
+    BillOrder? existingOpen;
+    if (keepOpen) {
+      if (orderType != PosOrderType.takeaway && targetOpenOrderId != null) {
+        existingOpen = _orders
+            .where((o) => o.isOpen && o.id == targetOpenOrderId)
+            .firstOrNull;
+        if (existingOpen != null) {
+          tableUsed = existingOpen.tableNumber;
+        }
+      } else if (orderType == PosOrderType.table && forceNewCustomerOrder) {
+        existingOpen = null;
+        final existingForBase = openOrdersForTable(tableUsed);
+        if (existingForBase.isNotEmpty) {
+          int nextNum = existingForBase.length + 1;
+          while (existingForBase
+              .any((o) => o.tableNumber == '$tableUsed (Guest #$nextNum)')) {
+            nextNum++;
+          }
+          tableUsed = '$tableUsed (Guest #$nextNum)';
+        }
+      } else {
+        existingOpen = openOrderForTable(tableUsed);
+      }
+    }
     final prefix = activeSection == 'bar' ? 'BAR' : 'RES';
     final orderId =
         existingOpen?.id ?? '$prefix-${_uuid.v4().substring(0, 5).toUpperCase()}';
@@ -2933,6 +3068,13 @@ class POSStore extends ChangeNotifier {
     selectedGuest = null;
     includeServiceCharge = false;
     cartCourseHold = false;
+    if (keepOpen) {
+      targetOpenOrderId = order.id;
+      forceNewCustomerOrder = false;
+    } else {
+      targetOpenOrderId = null;
+      forceNewCustomerOrder = false;
+    }
     notifyListeners();
     return order;
   }

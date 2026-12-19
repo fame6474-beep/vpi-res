@@ -546,8 +546,10 @@ class PosMainLayout extends StatelessWidget {
       final selectedKey = navItems[idx].key;
       if (selectedKey == 'bar') {
         store.setActiveSection('bar');
+        store.setWaiterFloorMode(false);
       } else if (selectedKey == 'restaurant') {
         store.setActiveSection('restaurant');
+        store.setWaiterFloorMode(false);
       }
       store.setNavKey(selectedKey);
       store.setNavIndex(idx);
