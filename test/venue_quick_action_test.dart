@@ -6,6 +6,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:provider/provider.dart';
 import 'package:varkala_park/models/models.dart' as pms_models;
 import 'package:varkala_park/pos/models/models.dart';
+import 'package:varkala_park/pos/pos_app.dart';
 import 'package:varkala_park/pos/screens/pos_screen.dart';
 import 'package:varkala_park/pos/screens/public_menu_screen.dart';
 import 'package:varkala_park/pos/screens/reports_screen.dart';
@@ -1256,6 +1257,108 @@ void main() {
         });
         expect(appendedCustomer1!.id, customer1Order!.id);
         expect(appendedCustomer1!.items.length, 2);
+      },
+    );
+
+    testWidgets(
+      'Responsive check across phone, tablet, laptop, and desktop viewports with floor, rooms, menu, and cart',
+      (tester) async {
+        final store = POSStore();
+        addTearDown(store.dispose);
+        await tester.runAsync(() async {
+          await store.initialize();
+          await store.loginWithPosCredentials('waiter1', 'waiter1123');
+        });
+        store.inHouseRooms = [
+          for (int r = 101; r <= 108; r++)
+            pms_models.Reservation(
+              id: 'rm_$r',
+              reservationNumber: 'VP-2026-$r',
+              guestName: 'Guest $r',
+              guestEmail: '',
+              adults: 2,
+              children: 0,
+              checkInDate: '2026-12-18',
+              checkOutDate: '2026-12-20',
+              status: 'CHECKED_IN',
+              totalAmount: 2100,
+              paymentStatus: 'PAID',
+              roomNumber: '$r',
+              roomTypeName: 'Deluxe AC Room',
+              channelName: 'Direct',
+              channelCode: 'DIRECT',
+            ),
+        ];
+
+        final sizes = <Size>[
+          const Size(360, 640),
+          const Size(390, 844),
+          const Size(768, 1024),
+          const Size(1024, 768),
+          const Size(1280, 800),
+          const Size(1440, 900),
+        ];
+
+        final oldOnError = FlutterError.onError;
+        final List<String> layoutErrors = [];
+        Size currentSz = Size.zero;
+        String currentPhase = '';
+        FlutterError.onError = (details) {
+          final lines = details.toString().split('\n').take(14).join('\n');
+          layoutErrors.add('[$currentSz | $currentPhase]\n$lines');
+        };
+
+        try {
+          for (final sz in sizes) {
+            currentSz = sz;
+            tester.view.physicalSize = sz;
+            tester.view.devicePixelRatio = 1.0;
+
+            // 1. Floor mode with 8 rooms + tables
+            currentPhase = 'floor';
+            store.setWaiterFloorMode(true);
+            store.setFloorOutletFilter('All');
+            await tester.pumpWidget(
+              ChangeNotifierProvider<POSStore>.value(
+                value: store,
+                child: const MaterialApp(
+                  home: PosMainLayout(),
+                ),
+              ),
+            );
+            await tester.pump();
+            await tester.pump(const Duration(milliseconds: 100));
+
+            // 2. Room Service mode
+            currentPhase = 'rooms';
+            store.openFloorForRooms();
+            await tester.pump();
+
+            // 3. Menu + Cart mode (with 2 items in cart)
+            currentPhase = 'menu';
+            store.selectTableOrder('EB-1', openFloor: false);
+            if (store.cart.isEmpty) {
+              store.addToCart(store.allProducts.firstWhere((p) => p.id == '29'));
+            }
+            await tester.pump();
+
+            // On mobile (<900), switch to Current Order tab to verify CartSection
+            if (sz.width < 900) {
+              currentPhase = 'mobile_cart';
+              final currentOrderTab = find.text('Current Order');
+              if (currentOrderTab.evaluate().isNotEmpty) {
+                await tester.tap(currentOrderTab);
+                await tester.pump(const Duration(milliseconds: 250));
+              }
+            }
+          }
+        } finally {
+          FlutterError.onError = oldOnError;
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        }
+        await tester.runAsync(() => store.logout());
+        expect(layoutErrors, isEmpty, reason: layoutErrors.join('\n---\n'));
       },
     );
   });

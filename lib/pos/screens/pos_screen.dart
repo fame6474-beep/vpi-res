@@ -12,39 +12,43 @@ class POSScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final width = MediaQuery.of(context).size.width;
-    final isWide = width >= 900;
-    if (isWide) {
-      final cartFlex = width < 1380 ? 3 : 2;
-      return Row(
-        children: [
-          const Expanded(flex: 5, child: ProductGrid()),
-          const VerticalDivider(
-              width: 1.5, thickness: 1.5, color: Color(0xFFCBD5E1)),
-          Expanded(flex: cartFlex, child: const CartSection()),
-        ],
-      );
-    }
-    return const DefaultTabController(
-      length: 2,
-      child: Column(
-        children: [
-          TabBar(
-            tabs: [
-              Tab(icon: Icon(Icons.grid_view), text: 'Catalog'),
-              Tab(icon: Icon(Icons.receipt_long), text: 'Current Order'),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        final isWide = width >= 900;
+        if (isWide) {
+          final cartFlex = width < 1240 ? 3 : 2;
+          return Row(
+            children: [
+              const Expanded(flex: 5, child: ProductGrid()),
+              const VerticalDivider(
+                  width: 1.5, thickness: 1.5, color: Color(0xFFCBD5E1)),
+              Expanded(flex: cartFlex, child: const CartSection()),
+            ],
+          );
+        }
+        return const DefaultTabController(
+          length: 2,
+          child: Column(
+            children: [
+              TabBar(
+                tabs: [
+                  Tab(icon: Icon(Icons.grid_view), text: 'Catalog'),
+                  Tab(icon: Icon(Icons.receipt_long), text: 'Current Order'),
+                ],
+              ),
+              Expanded(
+                child: TabBarView(
+                  children: [
+                    ProductGrid(),
+                    CartSection(),
+                  ],
+                ),
+              ),
             ],
           ),
-          Expanded(
-            child: TabBarView(
-              children: [
-                ProductGrid(),
-                CartSection(),
-              ],
-            ),
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 }
@@ -909,10 +913,416 @@ class _ProductGridState extends State<ProductGrid> {
     }
   }
 
+  Widget _buildMenuSearchField(BuildContext context) {
+    return TextField(
+      onChanged: (val) => context.read<POSStore>().setSearchQuery(val),
+      style: const TextStyle(fontSize: 15, color: Color(0xFF111827)),
+      decoration: const InputDecoration(
+        hintText: 'Search menu items...',
+        prefixIcon: Icon(Icons.search, color: Color(0xFF374151), size: 22),
+        isDense: true,
+      ),
+    );
+  }
+
+  Widget _buildDietaryToggle(POSStore store, Color restRed) {
+    return SegmentedButton<String>(
+      segments: [
+        const ButtonSegment(value: 'All', label: Text('All')),
+        const ButtonSegment(
+          value: 'Veg',
+          icon: Icon(Icons.circle, size: 13, color: Color(0xFF15803D)),
+          label: Text('Veg'),
+        ),
+        ButtonSegment(
+          value: 'Non-Veg',
+          icon: Icon(Icons.circle, size: 13, color: restRed),
+          label: const Text('Non-Veg'),
+        ),
+      ],
+      selected: {store.restaurantDietaryFilter},
+      onSelectionChanged: (val) => store.setRestaurantDietaryFilter(val.first),
+    );
+  }
+
+  Widget _buildMenuFiltersAndAlerts(
+    BuildContext context,
+    POSStore store, {
+    required bool isSmallMobile,
+    required double hPad,
+    required bool isBar,
+    required bool isAllMenu,
+    required bool allowBar,
+    required bool includeCompactControls,
+    required StoreProfile profile,
+    required Color barGold,
+    required Color barDarkGold,
+    required Color restRed,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (includeCompactControls)
+          Padding(
+            padding: EdgeInsets.fromLTRB(hPad, 0, hPad, 6),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (!isBar || isAllMenu) ...[
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: _buildDietaryToggle(store, restRed),
+                  ),
+                  const SizedBox(height: 6),
+                ],
+                _buildMenuSearchField(context),
+              ],
+            ),
+          ),
+        Padding(
+          padding: EdgeInsets.fromLTRB(hPad, 0, hPad, 6),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                spacing: 6,
+                runSpacing: 5,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  const Text(
+                    'Outlet:',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFF334155),
+                    ),
+                  ),
+                  ...[
+                    (
+                      'local_bar',
+                      isSmallMobile ? 'Reg. Bar' : profile.localBarName,
+                      isSmallMobile ? '' : 'Base',
+                      Icons.local_bar
+                    ),
+                    (
+                      'restaurant_1',
+                      isSmallMobile ? 'Exe. Bar' : profile.restaurant1Name,
+                      isSmallMobile
+                          ? '+₹${profile.restaurantAlcoholSurcharge.toStringAsFixed(0)}'
+                          : '+₹${profile.restaurantAlcoholSurcharge.toStringAsFixed(0)} Alc',
+                      Icons.local_bar_outlined
+                    ),
+                    (
+                      'restaurant_2',
+                      isSmallMobile ? 'Rest.' : profile.restaurant2Name,
+                      isSmallMobile
+                          ? '+₹${profile.restaurantAlcoholSurcharge.toStringAsFixed(0)}'
+                          : '+₹${profile.restaurantAlcoholSurcharge.toStringAsFixed(0)} Alc',
+                      Icons.restaurant_menu
+                    ),
+                  ].map((v) {
+                    final sel = store.activeVenue == v.$1;
+                    final isRestOutlet = v.$1 != 'local_bar';
+                    final chipText = v.$3.isEmpty ? v.$2 : '${v.$2} (${v.$3})';
+                    return ChoiceChip(
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      padding: EdgeInsets.symmetric(
+                          horizontal: isSmallMobile ? 5 : 6),
+                      avatar: Icon(
+                        v.$4,
+                        size: 14,
+                        color: sel
+                            ? (isRestOutlet
+                                ? Colors.white
+                                : const Color(0xFF111827))
+                            : const Color(0xFF475569),
+                      ),
+                      label: Text(chipText),
+                      selected: sel,
+                      showCheckmark: false,
+                      backgroundColor: Colors.white,
+                      selectedColor: isRestOutlet ? restRed : barGold,
+                      side: BorderSide(
+                        color: sel
+                            ? (isRestOutlet ? restRed : barDarkGold)
+                            : const Color(0xFF94A3B8),
+                        width: 1.5,
+                      ),
+                      labelStyle: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                        color: sel && isRestOutlet
+                            ? Colors.white
+                            : const Color(0xFF111827),
+                      ),
+                      onSelected: (_) => store.setActiveVenue(v.$1),
+                    );
+                  }),
+                  if (profile.roomChargeEnabled)
+                    ChoiceChip(
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      padding: EdgeInsets.symmetric(
+                          horizontal: isSmallMobile ? 5 : 6),
+                      avatar: Icon(
+                        Icons.king_bed_outlined,
+                        size: 14,
+                        color: store.orderType == PosOrderType.room
+                            ? Colors.white
+                            : const Color(0xFF1D4ED8),
+                      ),
+                      label: Text(
+                        store.orderType == PosOrderType.room &&
+                                store.roomNumber.trim().isNotEmpty
+                            ? 'Room ${store.roomNumber}'
+                            : 'Room Service',
+                      ),
+                      selected: store.orderType == PosOrderType.room,
+                      showCheckmark: false,
+                      backgroundColor: Colors.white,
+                      selectedColor: const Color(0xFF1D4ED8),
+                      side: BorderSide(
+                        color: store.orderType == PosOrderType.room
+                            ? const Color(0xFF1E40AF)
+                            : const Color(0xFF93C5FD),
+                        width: 1.5,
+                      ),
+                      labelStyle: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                        color: store.orderType == PosOrderType.room
+                            ? Colors.white
+                            : const Color(0xFF1E3A8A),
+                      ),
+                      onSelected: (_) => store.openFloorForRooms(),
+                    ),
+                ],
+              ),
+              if (allowBar &&
+                  (store.activeSection == 'bar' ||
+                      store.showAllSectionsInMenu)) ...[
+                const SizedBox(height: 5),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      const Text(
+                        'Tap Pour:',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF334155),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      ...[30, 60, 90, 750].map((ml) {
+                        final sel = store.quickPourMl == ml;
+                        return Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: ChoiceChip(
+                            visualDensity: VisualDensity.compact,
+                            materialTapTargetSize:
+                                MaterialTapTargetSize.shrinkWrap,
+                            padding: const EdgeInsets.symmetric(horizontal: 7),
+                            label: Text(
+                                ml == 750 ? '750ml Bottle' : '${ml}ml'),
+                            selected: sel,
+                            showCheckmark: false,
+                            backgroundColor: Colors.white,
+                            selectedColor: const Color(0xFFFEF3C7),
+                            side: BorderSide(
+                              color: sel
+                                  ? barDarkGold
+                                  : const Color(0xFFCBD5E1),
+                              width: sel ? 1.8 : 1.2,
+                            ),
+                            labelStyle: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800,
+                              color: sel
+                                  ? const Color(0xFF92400E)
+                                  : const Color(0xFF334155),
+                            ),
+                            onSelected: (_) => store.setQuickPourMl(ml),
+                          ),
+                        );
+                      }),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        Builder(
+          builder: (context) {
+            final sectionAlerts = store.allProducts
+                .where((p) =>
+                    p.isAvailable &&
+                    (store.showAllSectionsInMenu ||
+                        p.section == store.activeSection) &&
+                    (p.isOutOfStock || p.isLowStock || p.isImminentLowStock))
+                .toList();
+            final includeRaw =
+                store.showAllSectionsInMenu || store.activeSection != 'bar';
+            final rawAlerts =
+                includeRaw ? store.lowRawMaterials : const <RawMaterial>[];
+            final sectionTotal = sectionAlerts.length + rawAlerts.length;
+            if (sectionTotal == 0) return const SizedBox.shrink();
+            final hasCritical =
+                sectionAlerts.any((p) => p.isOutOfStock || p.isLowStock) ||
+                    rawAlerts.any((r) => r.currentStock <= r.reorderThreshold);
+            final prodPreview = sectionAlerts
+                .take(3)
+                .map((p) =>
+                    '${p.name.replaceAll(' 30ml', '')} (${p.isOutOfStock ? '0' : '${p.stockLeft}${p.unit}'})')
+                .toList();
+            if (prodPreview.length < 3) {
+              for (final r in rawAlerts.take(3 - prodPreview.length)) {
+                prodPreview.add(
+                    '${r.name} (${r.currentStock.toStringAsFixed(0)}${r.unit})');
+              }
+            }
+            final preview = prodPreview.join(' • ');
+            final extraRawNote = !includeRaw && store.lowRawMaterials.isNotEmpty
+                ? ' (+${store.lowRawMaterials.length} Raw)'
+                : '';
+            final bool isMobileScreen =
+                MediaQuery.of(context).size.width < 600;
+            return Container(
+              width: double.infinity,
+              margin: EdgeInsets.fromLTRB(hPad, 0, hPad, 8),
+              padding: EdgeInsets.symmetric(
+                horizontal: isMobileScreen ? 10 : 12,
+                vertical: 8,
+              ),
+              decoration: BoxDecoration(
+                color: hasCritical
+                    ? const Color(0xFFFEF2F2)
+                    : const Color(0xFFFFFBEB),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: hasCritical
+                      ? const Color(0xFFC62828)
+                      : const Color(0xFFD97706),
+                  width: 1.5,
+                ),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.warning_amber_rounded,
+                    size: isMobileScreen ? 17 : 19,
+                    color: hasCritical
+                        ? const Color(0xFFC62828)
+                        : const Color(0xFFB45309),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      isMobileScreen
+                          ? '${store.showAllSectionsInMenu ? 'ALL' : store.activeSection.toUpperCase()} STOCK ALERTS ($sectionTotal${!includeRaw && store.lowRawMaterials.isNotEmpty ? ' • +${store.lowRawMaterials.length} Raw' : ''})\n$preview${sectionTotal > 3 ? ' +${sectionTotal - 3} more' : ''}'
+                          : '${store.showAllSectionsInMenu ? 'ALL' : store.activeSection.toUpperCase()} STOCK ALERTS ($sectionTotal$extraRawNote): $preview${sectionTotal > 3 ? ' +${sectionTotal - 3} more' : ''}',
+                      maxLines: isMobileScreen ? 2 : 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: isMobileScreen ? 11.5 : 12.5,
+                        fontWeight: FontWeight.w800,
+                        color: hasCritical
+                            ? const Color(0xFFB91C1C)
+                            : const Color(0xFF92400E),
+                      ),
+                    ),
+                  ),
+                  if (store.currentUser?.role.canViewStock == true &&
+                      store.storeProfile.inventoryEnabled)
+                    TextButton(
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.symmetric(
+                          horizontal: isMobileScreen ? 6 : 8,
+                        ),
+                      ),
+                      onPressed: () => store.setNavKey('stock'),
+                      child: Text(
+                        isMobileScreen
+                            ? 'Restock'
+                            : (store.storeProfile.aiStockScanEnabled
+                                ? 'Restock / AI Scan'
+                                : 'Restock Stock'),
+                        style: TextStyle(
+                          fontSize: isMobileScreen ? 11.5 : 12,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            );
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _buildCategoriesStrip(
+    BuildContext context,
+    POSStore store, {
+    required double hPad,
+    required bool isBar,
+    required Color barGold,
+    required Color barDarkGold,
+    required Color restRed,
+  }) {
+    return SizedBox(
+      height: 40,
+      child: ListView.builder(
+        scrollDirection: Axis.horizontal,
+        padding: EdgeInsets.symmetric(horizontal: hPad),
+        itemCount: store.currentCategories.length,
+        itemBuilder: (context, index) {
+          final cat = store.currentCategories[index];
+          final isSelected = store.selectedCategory == cat;
+          return Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: ChoiceChip(
+              visualDensity: VisualDensity.compact,
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              label: Text(cat),
+              selected: isSelected,
+              showCheckmark: false,
+              backgroundColor: Colors.white,
+              selectedColor: isBar ? barGold : restRed,
+              side: BorderSide(
+                color: isSelected
+                    ? (isBar ? barDarkGold : restRed)
+                    : const Color(0xFF94A3B8),
+                width: 1.5,
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              labelStyle: TextStyle(
+                fontSize: 13.5,
+                color: isSelected
+                    ? (isBar ? const Color(0xFF111827) : Colors.white)
+                    : const Color(0xFF111827),
+                fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+              ),
+              onSelected: (_) => context.read<POSStore>().setCategory(cat),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final store = context.watch<POSStore>();
-    final width = MediaQuery.of(context).size.width;
+    final mediaSize = MediaQuery.of(context).size;
+    final width = mediaSize.width;
     final isSmallMobile = width < 560;
     final hPad = isSmallMobile ? 12.0 : 20.0;
     const barGold = Color(0xFFFFC107);
@@ -922,6 +1332,8 @@ class _ProductGridState extends State<ProductGrid> {
     final isBar = !isAllMenu && store.activeSection == 'bar';
     final userRole = store.currentUser?.role;
     final showFloor = store.waiterFloorMode;
+    final compactMenuScroll =
+        !showFloor && (isSmallMobile || mediaSize.height < 720);
     final canEditMenu = userRole?.canManageInventory ?? false;
     final profile = store.storeProfile;
     final allowBar = profile.barBillingEnabled && (userRole?.canAccessBar ?? true);
@@ -986,117 +1398,121 @@ class _ProductGridState extends State<ProductGrid> {
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(color: const Color(0xFF94A3B8), width: 1.5),
                   ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      InkWell(
-                        onTap: () {
-                          store.setActiveSection('all');
-                          store.setWaiterFloorMode(false);
-                        },
-                        borderRadius: BorderRadius.circular(9),
-                        child: Container(
-                          padding: EdgeInsets.symmetric(
-                              horizontal: isSmallMobile ? 9 : 12, vertical: 9),
-                          decoration: BoxDecoration(
-                            color: isAllMenu ? const Color(0xFF1E293B) : Colors.white,
-                            borderRadius: BorderRadius.circular(9),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.apps,
-                                  size: 17,
-                                  color: isAllMenu
-                                      ? Colors.white
-                                      : const Color(0xFF111827)),
-                              const SizedBox(width: 5),
-                              Text(
-                                'All',
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: isAllMenu ? FontWeight.w800 : FontWeight.w700,
-                                  color: isAllMenu
-                                      ? Colors.white
-                                      : const Color(0xFF111827),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        InkWell(
+                          onTap: () {
+                            store.setActiveSection('all');
+                            store.setWaiterFloorMode(false);
+                          },
+                          borderRadius: BorderRadius.circular(9),
+                          child: Container(
+                            padding: EdgeInsets.symmetric(
+                                horizontal: isSmallMobile ? 9 : 12, vertical: 9),
+                            decoration: BoxDecoration(
+                              color: isAllMenu ? const Color(0xFF1E293B) : Colors.white,
+                              borderRadius: BorderRadius.circular(9),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.apps,
+                                    size: 17,
+                                    color: isAllMenu
+                                        ? Colors.white
+                                        : const Color(0xFF111827)),
+                                const SizedBox(width: 5),
+                                Text(
+                                  'All',
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: isAllMenu ? FontWeight.w800 : FontWeight.w700,
+                                    color: isAllMenu
+                                        ? Colors.white
+                                        : const Color(0xFF111827),
+                                  ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 4),
-                      InkWell(
-                        onTap: () {
-                          store.navigateToSection('bar');
-                          store.setWaiterFloorMode(false);
-                        },
-                        borderRadius: BorderRadius.circular(9),
-                        child: Container(
-                          padding: EdgeInsets.symmetric(
-                              horizontal: isSmallMobile ? 10 : 14, vertical: 9),
-                          decoration: BoxDecoration(
-                            color: isBar ? barGold : Colors.white,
-                            borderRadius: BorderRadius.circular(9),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(Icons.local_bar,
-                                  size: 18, color: Color(0xFF111827)),
-                              const SizedBox(width: 6),
-                              Text(
-                                isSmallMobile ? 'Drinks' : 'Bar Drinks',
-                                style: TextStyle(
-                                  fontSize: 14.5,
-                                  fontWeight: isBar ? FontWeight.w800 : FontWeight.w700,
-                                  color: const Color(0xFF111827),
+                        const SizedBox(width: 4),
+                        InkWell(
+                          onTap: () {
+                            store.navigateToSection('bar');
+                            store.setWaiterFloorMode(false);
+                          },
+                          borderRadius: BorderRadius.circular(9),
+                          child: Container(
+                            padding: EdgeInsets.symmetric(
+                                horizontal: isSmallMobile ? 10 : 14, vertical: 9),
+                            decoration: BoxDecoration(
+                              color: isBar ? barGold : Colors.white,
+                              borderRadius: BorderRadius.circular(9),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.local_bar,
+                                    size: 18, color: Color(0xFF111827)),
+                                const SizedBox(width: 6),
+                                Text(
+                                  isSmallMobile ? 'Drinks' : 'Bar Drinks',
+                                  style: TextStyle(
+                                    fontSize: 14.5,
+                                    fontWeight: isBar ? FontWeight.w800 : FontWeight.w700,
+                                    color: const Color(0xFF111827),
+                                  ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 4),
-                      InkWell(
-                        onTap: () {
-                          store.navigateToSection('restaurant');
-                          store.setWaiterFloorMode(false);
-                        },
-                        borderRadius: BorderRadius.circular(9),
-                        child: Container(
-                          padding: EdgeInsets.symmetric(
-                              horizontal: isSmallMobile ? 10 : 14, vertical: 9),
-                          decoration: BoxDecoration(
-                            color: (!isBar && !isAllMenu) ? restRed : Colors.white,
-                            borderRadius: BorderRadius.circular(9),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.restaurant,
-                                  size: 18,
-                                  color: (!isBar && !isAllMenu)
-                                      ? Colors.white
-                                      : const Color(0xFF111827)),
-                              const SizedBox(width: 6),
-                              Text(
-                                isSmallMobile ? 'Food' : 'Food Menu',
-                                style: TextStyle(
-                                  fontSize: 14.5,
-                                  fontWeight: (!isBar && !isAllMenu)
-                                      ? FontWeight.w800
-                                      : FontWeight.w700,
-                                  color: (!isBar && !isAllMenu)
-                                      ? Colors.white
-                                      : const Color(0xFF111827),
+                        const SizedBox(width: 4),
+                        InkWell(
+                          onTap: () {
+                            store.navigateToSection('restaurant');
+                            store.setWaiterFloorMode(false);
+                          },
+                          borderRadius: BorderRadius.circular(9),
+                          child: Container(
+                            padding: EdgeInsets.symmetric(
+                                horizontal: isSmallMobile ? 10 : 14, vertical: 9),
+                            decoration: BoxDecoration(
+                              color: (!isBar && !isAllMenu) ? restRed : Colors.white,
+                              borderRadius: BorderRadius.circular(9),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.restaurant,
+                                    size: 18,
+                                    color: (!isBar && !isAllMenu)
+                                        ? Colors.white
+                                        : const Color(0xFF111827)),
+                                const SizedBox(width: 6),
+                                Text(
+                                  isSmallMobile ? 'Food' : 'Food Menu',
+                                  style: TextStyle(
+                                    fontSize: 14.5,
+                                    fontWeight: (!isBar && !isAllMenu)
+                                        ? FontWeight.w800
+                                        : FontWeight.w700,
+                                    color: (!isBar && !isAllMenu)
+                                        ? Colors.white
+                                        : const Color(0xFF111827),
+                                  ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 )
               else
@@ -1231,737 +1647,42 @@ class _ProductGridState extends State<ProductGrid> {
                   label: const Text('Add', style: TextStyle(fontSize: 12.5)),
                 ),
               ],
-              if ((!isBar || isAllMenu) && !showFloor)
-                SegmentedButton<String>(
-                  segments: const [
-                    ButtonSegment(value: 'All', label: Text('All')),
-                    ButtonSegment(
-                      value: 'Veg',
-                      icon: Icon(Icons.circle,
-                          size: 13, color: Color(0xFF15803D)),
-                      label: Text('Veg'),
-                    ),
-                    ButtonSegment(
-                      value: 'Non-Veg',
-                      icon: Icon(Icons.circle, size: 13, color: restRed),
-                      label: Text('Non-Veg'),
-                    ),
-                  ],
-                  selected: {store.restaurantDietaryFilter},
-                  onSelectionChanged: (val) =>
-                      store.setRestaurantDietaryFilter(val.first),
-                ),
-              if (!showFloor)
+              if ((!isBar || isAllMenu) && !showFloor && !compactMenuScroll)
+                _buildDietaryToggle(store, restRed),
+              if (!showFloor && !compactMenuScroll)
                 SizedBox(
                   width: isSmallMobile ? double.infinity : 220,
-                  child: TextField(
-                    onChanged: (val) =>
-                        context.read<POSStore>().setSearchQuery(val),
-                    style:
-                        const TextStyle(fontSize: 15, color: Color(0xFF111827)),
-                    decoration: const InputDecoration(
-                      hintText: 'Search menu items...',
-                      prefixIcon: Icon(Icons.search,
-                          color: Color(0xFF374151), size: 22),
-                      isDense: true,
-                    ),
-                  ),
+                  child: _buildMenuSearchField(context),
                 ),
             ],
           ),
         ),
 
-        if (!showFloor) ...[
-          Padding(
-            padding: EdgeInsets.fromLTRB(hPad, 0, hPad, 6),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 5,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    const Text(
-                      'Outlet:',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w800,
-                        color: Color(0xFF334155),
-                      ),
-                    ),
-                    ...[
-                      ('local_bar', isSmallMobile ? 'Reg. Bar' : profile.localBarName, isSmallMobile ? '' : 'Base', Icons.local_bar),
-                      (
-                        'restaurant_1',
-                        isSmallMobile ? 'Exe. Bar' : profile.restaurant1Name,
-                        isSmallMobile
-                            ? '+₹${profile.restaurantAlcoholSurcharge.toStringAsFixed(0)}'
-                            : '+₹${profile.restaurantAlcoholSurcharge.toStringAsFixed(0)} Alc',
-                        Icons.local_bar_outlined
-                      ),
-                      (
-                        'restaurant_2',
-                        isSmallMobile ? 'Rest.' : profile.restaurant2Name,
-                        isSmallMobile
-                            ? '+₹${profile.restaurantAlcoholSurcharge.toStringAsFixed(0)}'
-                            : '+₹${profile.restaurantAlcoholSurcharge.toStringAsFixed(0)} Alc',
-                        Icons.restaurant_menu
-                      ),
-                    ].map((v) {
-                      final sel = store.activeVenue == v.$1;
-                      final isRestOutlet = v.$1 != 'local_bar';
-                      final chipText = v.$3.isEmpty ? v.$2 : '${v.$2} (${v.$3})';
-                      return ChoiceChip(
-                        visualDensity: VisualDensity.compact,
-                        materialTapTargetSize:
-                            MaterialTapTargetSize.shrinkWrap,
-                        padding: EdgeInsets.symmetric(
-                            horizontal: isSmallMobile ? 5 : 6),
-                        avatar: Icon(
-                          v.$4,
-                          size: 14,
-                          color: sel
-                              ? (isRestOutlet
-                                  ? Colors.white
-                                  : const Color(0xFF111827))
-                              : const Color(0xFF475569),
-                        ),
-                        label: Text(chipText),
-                        selected: sel,
-                        showCheckmark: false,
-                        backgroundColor: Colors.white,
-                        selectedColor: isRestOutlet ? restRed : barGold,
-                        side: BorderSide(
-                          color: sel
-                              ? (isRestOutlet ? restRed : barDarkGold)
-                              : const Color(0xFF94A3B8),
-                          width: 1.5,
-                        ),
-                        labelStyle: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w800,
-                          color: sel && isRestOutlet
-                              ? Colors.white
-                              : const Color(0xFF111827),
-                        ),
-                        onSelected: (_) => store.setActiveVenue(v.$1),
-                      );
-                    }),
-                    if (profile.roomChargeEnabled)
-                      ChoiceChip(
-                        visualDensity: VisualDensity.compact,
-                        materialTapTargetSize:
-                            MaterialTapTargetSize.shrinkWrap,
-                        padding: EdgeInsets.symmetric(
-                            horizontal: isSmallMobile ? 5 : 6),
-                        avatar: Icon(
-                          Icons.king_bed_outlined,
-                          size: 14,
-                          color: store.orderType == PosOrderType.room
-                              ? Colors.white
-                              : const Color(0xFF1D4ED8),
-                        ),
-                        label: Text(
-                          store.orderType == PosOrderType.room &&
-                                  store.roomNumber.trim().isNotEmpty
-                              ? 'Room ${store.roomNumber}'
-                              : 'Room Service',
-                        ),
-                        selected: store.orderType == PosOrderType.room,
-                        showCheckmark: false,
-                        backgroundColor: Colors.white,
-                        selectedColor: const Color(0xFF1D4ED8),
-                        side: BorderSide(
-                          color: store.orderType == PosOrderType.room
-                              ? const Color(0xFF1E40AF)
-                              : const Color(0xFF93C5FD),
-                          width: 1.5,
-                        ),
-                        labelStyle: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w800,
-                          color: store.orderType == PosOrderType.room
-                              ? Colors.white
-                              : const Color(0xFF1E3A8A),
-                        ),
-                        onSelected: (_) => store.openFloorForRooms(),
-                      ),
-                  ],
-                ),
-                if (allowBar &&
-                    (store.activeSection == 'bar' ||
-                        store.showAllSectionsInMenu)) ...[
-                  const SizedBox(height: 5),
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: [
-                        const Text(
-                          'Tap Pour:',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w800,
-                            color: Color(0xFF334155),
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        ...[30, 60, 90, 750].map((ml) {
-                          final sel = store.quickPourMl == ml;
-                          return Padding(
-                            padding: const EdgeInsets.only(right: 6),
-                            child: ChoiceChip(
-                              visualDensity: VisualDensity.compact,
-                              materialTapTargetSize:
-                                  MaterialTapTargetSize.shrinkWrap,
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 7),
-                              label:
-                                  Text(ml == 750 ? '750ml Bottle' : '${ml}ml'),
-                              selected: sel,
-                              showCheckmark: false,
-                              backgroundColor: Colors.white,
-                              selectedColor: const Color(0xFFFEF3C7),
-                              side: BorderSide(
-                                color: sel
-                                    ? barDarkGold
-                                    : const Color(0xFFCBD5E1),
-                                width: sel ? 1.8 : 1.2,
-                              ),
-                              labelStyle: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w800,
-                                color: sel
-                                    ? const Color(0xFF92400E)
-                                    : const Color(0xFF334155),
-                              ),
-                              onSelected: (_) => store.setQuickPourMl(ml),
-                            ),
-                          );
-                        }),
-                      ],
-                    ),
-                  ),
-                ],
-              ],
-            ),
+        if (!showFloor && !compactMenuScroll)
+          _buildMenuFiltersAndAlerts(
+            context,
+            store,
+            isSmallMobile: isSmallMobile,
+            hPad: hPad,
+            isBar: isBar,
+            isAllMenu: isAllMenu,
+            allowBar: allowBar,
+            includeCompactControls: false,
+            profile: profile,
+            barGold: barGold,
+            barDarkGold: barDarkGold,
+            restRed: restRed,
           ),
-          Builder(
-            builder: (context) {
-              final sectionAlerts = store.allProducts
-                  .where((p) =>
-                      p.isAvailable &&
-                      (store.showAllSectionsInMenu ||
-                          p.section == store.activeSection) &&
-                      (p.isOutOfStock || p.isLowStock || p.isImminentLowStock))
-                  .toList();
-              final includeRaw =
-                  store.showAllSectionsInMenu || store.activeSection != 'bar';
-              final rawAlerts =
-                  includeRaw ? store.lowRawMaterials : const <RawMaterial>[];
-              final sectionTotal = sectionAlerts.length + rawAlerts.length;
-              if (sectionTotal == 0 && store.urgentStockAlertCount == 0) {
-                return const SizedBox.shrink();
-              }
-              if (sectionTotal == 0) return const SizedBox.shrink();
-              final hasCritical = sectionAlerts.any((p) => p.isOutOfStock || p.isLowStock) ||
-                  rawAlerts.any((r) => r.currentStock <= r.reorderThreshold);
-              final prodPreview = sectionAlerts
-                  .take(3)
-                  .map((p) => '${p.name.replaceAll(' 30ml', '')} (${p.isOutOfStock ? '0' : '${p.stockLeft}${p.unit}'})')
-                  .toList();
-              if (prodPreview.length < 3) {
-                for (final r in rawAlerts.take(3 - prodPreview.length)) {
-                  prodPreview.add('${r.name} (${r.currentStock.toStringAsFixed(0)}${r.unit})');
-                }
-              }
-              final preview = prodPreview.join(' • ');
-              final extraRawNote = !includeRaw && store.lowRawMaterials.isNotEmpty
-                  ? ' (+${store.lowRawMaterials.length} Raw)'
-                  : '';
-                final bool isMobileScreen =
-                    MediaQuery.of(context).size.width < 600;
-                return Container(
-                width: double.infinity,
-                margin: EdgeInsets.fromLTRB(hPad, 0, hPad, 8),
-                padding: EdgeInsets.symmetric(
-                  horizontal: isMobileScreen ? 10 : 12,
-                  vertical: 8,
-                ),
-                decoration: BoxDecoration(
-                  color: hasCritical ? const Color(0xFFFEF2F2) : const Color(0xFFFFFBEB),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(
-                    color: hasCritical ? const Color(0xFFC62828) : const Color(0xFFD97706),
-                    width: 1.5,
-                  ),
-                ),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.warning_amber_rounded,
-                      size: isMobileScreen ? 17 : 19,
-                      color: hasCritical ? const Color(0xFFC62828) : const Color(0xFFB45309),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        isMobileScreen
-                            ? '${store.showAllSectionsInMenu ? 'ALL' : store.activeSection.toUpperCase()} STOCK ALERTS ($sectionTotal${!includeRaw && store.lowRawMaterials.isNotEmpty ? ' • +${store.lowRawMaterials.length} Raw' : ''})\n$preview${sectionTotal > 3 ? ' +${sectionTotal - 3} more' : ''}'
-                            : '${store.showAllSectionsInMenu ? 'ALL' : store.activeSection.toUpperCase()} STOCK ALERTS ($sectionTotal$extraRawNote): $preview${sectionTotal > 3 ? ' +${sectionTotal - 3} more' : ''}',
-                        maxLines: isMobileScreen ? 2 : 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: isMobileScreen ? 11.5 : 12.5,
-                          fontWeight: FontWeight.w800,
-                          color: hasCritical ? const Color(0xFFB91C1C) : const Color(0xFF92400E),
-                        ),
-                      ),
-                    ),
-                    if (store.currentUser?.role.canViewStock == true &&
-                        store.storeProfile.inventoryEnabled)
-                      TextButton(
-                        style: TextButton.styleFrom(
-                          visualDensity: VisualDensity.compact,
-                          padding: EdgeInsets.symmetric(
-                            horizontal: isMobileScreen ? 6 : 8,
-                          ),
-                        ),
-                        onPressed: () => store.setNavKey('stock'),
-                        child: Text(
-                          isMobileScreen
-                              ? 'Restock'
-                              : (store.storeProfile.aiStockScanEnabled
-                                  ? 'Restock / AI Scan'
-                                  : 'Restock Stock'),
-                          style: TextStyle(
-                            fontSize: isMobileScreen ? 11.5 : 12,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              );
-            },
-          ),
-        ],
 
         if (showFloor) ...[
-          Container(
-            width: double.infinity,
-            margin: EdgeInsets.fromLTRB(hPad, 4, hPad, 6),
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: const Color(0xFFCBD5E1), width: 1.5),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Select Outlet You Are Taking Orders From:',
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w800,
-                    color: Color(0xFF111827),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    ...[
-                      (
-                        'local_bar',
-                        '${profile.localBarName} (Local Bar)',
-                        'Base • ${store.tablesForVenue('local_bar').length} Tables',
-                        Icons.local_bar,
-                      ),
-                      (
-                        'restaurant_1',
-                        profile.restaurant1Name,
-                        '+₹${profile.restaurantAlcoholSurcharge.toStringAsFixed(0)} Alc • ${store.tablesForVenue('restaurant_1').length} Tables',
-                        Icons.local_bar_outlined,
-                      ),
-                      (
-                        'restaurant_2',
-                        profile.restaurant2Name,
-                        '+₹${profile.restaurantAlcoholSurcharge.toStringAsFixed(0)} Alc • ${store.tablesForVenue('restaurant_2').length} Tables',
-                        Icons.restaurant,
-                      ),
-                    ].map((v) {
-                      final zoneName = v.$1 == 'local_bar'
-                          ? profile.localBarName
-                          : (v.$1 == 'restaurant_1'
-                              ? profile.restaurant1Name
-                              : profile.restaurant2Name);
-                      final isFilterMatch = store.floorOutletFilter == zoneName;
-                      final isSelectedOutlet = store.activeVenue == v.$1 &&
-                          store.floorOutletFilter == 'All' &&
-                          store.orderType == PosOrderType.table;
-                      final isRestOutlet = v.$1 != 'local_bar';
-                      return InkWell(
-                        borderRadius: BorderRadius.circular(12),
-                        onTap: () {
-                          store.setActiveVenue(v.$1);
-                          store.setFloorOutletFilter(zoneName);
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 14, vertical: 10),
-                          decoration: BoxDecoration(
-                            color: isFilterMatch || isSelectedOutlet
-                                ? (isRestOutlet ? restRed : barGold)
-                                : const Color(0xFFF8FAFC),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                              color: isFilterMatch || isSelectedOutlet
-                                  ? (isRestOutlet ? restRed : barDarkGold)
-                                  : const Color(0xFF94A3B8),
-                              width: isFilterMatch ? 2.2 : 1.5,
-                            ),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                v.$4,
-                                size: 18,
-                                color: (isFilterMatch || isSelectedOutlet) &&
-                                        isRestOutlet
-                                    ? Colors.white
-                                    : const Color(0xFF111827),
-                              ),
-                              const SizedBox(width: 8),
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    v.$2,
-                                    style: TextStyle(
-                                      fontSize: 13.5,
-                                      fontWeight: FontWeight.w800,
-                                      color: (isFilterMatch || isSelectedOutlet) &&
-                                              isRestOutlet
-                                          ? Colors.white
-                                          : const Color(0xFF111827),
-                                    ),
-                                  ),
-                                  Text(
-                                    v.$3,
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w600,
-                                      color: (isFilterMatch || isSelectedOutlet) &&
-                                              isRestOutlet
-                                          ? const Color(0xFFFEE2E2)
-                                          : const Color(0xFF475569),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                      );
-                    }),
-                    if (profile.roomChargeEnabled)
-                      InkWell(
-                        borderRadius: BorderRadius.circular(12),
-                        onTap: () {
-                          store.refreshInHouseRooms(silent: true);
-                          store.setFloorOutletFilter('__rooms__');
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 14, vertical: 10),
-                          decoration: BoxDecoration(
-                            color: store.floorOutletFilter == '__rooms__'
-                                ? const Color(0xFF1D4ED8)
-                                : const Color(0xFFEFF6FF),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                              color: store.floorOutletFilter == '__rooms__'
-                                  ? const Color(0xFF1E40AF)
-                                  : const Color(0xFF93C5FD),
-                              width: store.floorOutletFilter == '__rooms__'
-                                  ? 2.2
-                                  : 1.5,
-                            ),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                Icons.king_bed_outlined,
-                                size: 18,
-                                color: store.floorOutletFilter == '__rooms__'
-                                    ? Colors.white
-                                    : const Color(0xFF1D4ED8),
-                              ),
-                              const SizedBox(width: 8),
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'Room Service',
-                                    style: TextStyle(
-                                      fontSize: 13.5,
-                                      fontWeight: FontWeight.w800,
-                                      color:
-                                          store.floorOutletFilter == '__rooms__'
-                                              ? Colors.white
-                                              : const Color(0xFF1E3A8A),
-                                    ),
-                                  ),
-                                  Text(
-                                    '${store.inHouseRooms.length} Active Rooms',
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w600,
-                                      color:
-                                          store.floorOutletFilter == '__rooms__'
-                                              ? const Color(0xFFDBEAFE)
-                                              : const Color(0xFF475569),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    if (profile.takeawayEnabled)
-                      OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: const Color(0xFF166534),
-                          backgroundColor: const Color(0xFFF0FDF4),
-                          side: const BorderSide(
-                              color: Color(0xFF15803D), width: 1.5),
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 12, vertical: 12),
-                        ),
-                        onPressed: () {
-                          store.selectTakeawayOrder();
-                          store.setWaiterFloorMode(false);
-                        },
-                        icon: const Icon(Icons.shopping_bag_outlined, size: 18),
-                        label: const Text(
-                          'Takeaway Order',
-                          style: TextStyle(
-                              fontSize: 13, fontWeight: FontWeight.w800),
-                        ),
-                      ),
-                    ChoiceChip(
-                      label: Text('All Tables (${store.allTables.length})',
-                          style: const TextStyle(
-                              fontSize: 12.5, fontWeight: FontWeight.w700)),
-                      selected: store.floorOutletFilter == 'All',
-                      onSelected: (_) => store.setFloorOutletFilter('All'),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          if (store.floorOutletFilter != '__rooms__')
-            Padding(
-              padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 4),
-              child: Wrap(
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 12,
-                runSpacing: 8,
-                children: [
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      const Text(
-                        'Tables:',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w800,
-                          fontSize: 16,
-                          color: Color(0xFF111827),
-                        ),
-                      ),
-                      ...['All', 'Occupied', 'Available'].map((f) {
-                        final sel = _tableFilter == f;
-                        return ChoiceChip(
-                          label: Text(
-                            f == 'Occupied'
-                                ? 'Currently Eating'
-                                : (f == 'Available' ? 'Free' : 'All'),
-                          ),
-                          selected: sel,
-                          showCheckmark: false,
-                          backgroundColor: Colors.white,
-                          selectedColor: isBar ? barGold : restRed,
-                          side: BorderSide(
-                            color: sel
-                                ? const Color(0xFF111827)
-                                : const Color(0xFF94A3B8),
-                            width: 1.5,
-                          ),
-                          labelStyle: TextStyle(
-                            color: sel
-                                ? (isBar
-                                    ? const Color(0xFF111827)
-                                    : Colors.white)
-                                : const Color(0xFF111827),
-                            fontWeight: FontWeight.bold,
-                            fontSize: 13,
-                          ),
-                          onSelected: (_) => setState(() => _tableFilter = f),
-                        );
-                      }),
-                    ],
-                  ),
-                  Wrap(
-                    spacing: 6,
-                    children: [
-                      OutlinedButton.icon(
-                        onPressed: () =>
-                            _openTransferMergeDialog(context, store),
-                        icon: const Icon(Icons.swap_horiz, size: 17),
-                        label: const Text('Shift / Merge Table'),
-                      ),
-                      TextButton.icon(
-                        onPressed: () => store.refreshInHouseRooms(),
-                        icon: const Icon(Icons.refresh, size: 17),
-                        label: Text('Rooms (${store.inHouseRooms.length})'),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          if (store.floorOutletFilter == '__rooms__' ||
-              store.inHouseRooms.isNotEmpty)
-            Container(
-              width: double.infinity,
-              margin: EdgeInsets.fromLTRB(hPad, 4, hPad, 8),
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: const Color(0xFFEFF6FF),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: const Color(0xFF93C5FD), width: 1.5),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Expanded(
-                        child: Text(
-                          store.hideRoomOccupantName
-                              ? 'Active Rooms (${store.inHouseRooms.length} Active • Tap to Select Room)'
-                              : 'Active Booked & Checked-In Rooms (${store.inHouseRooms.length} Active • Tap to Select Room)',
-                          style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w800,
-                            color: Color(0xFF1E3A8A),
-                          ),
-                        ),
-                      ),
-                      TextButton.icon(
-                        onPressed: () => store.refreshInHouseRooms(),
-                        icon: const Icon(Icons.refresh, size: 16),
-                        label: const Text('Refresh Rooms'),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  if (store.inHouseRooms.isEmpty)
-                    const Text(
-                      'No active Booked or Checked-In hotel rooms found right now.',
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        color: Color(0xFF475569),
-                        fontWeight: FontWeight.w600,
-                      ),
-                    )
-                  else
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: store.inHouseRooms.map((r) {
-                        final isSel = store.selectedInHouseRoom?.id == r.id;
-                        final roomTab =
-                            store.openOrderForTable('Room ${r.roomNumber}');
-                        return InkWell(
-                          onTap: () {
-                            store.selectRoomOrder(r);
-                          },
-                          borderRadius: BorderRadius.circular(10),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 12, vertical: 8),
-                            decoration: BoxDecoration(
-                              color: isSel
-                                  ? const Color(0xFF1D4ED8)
-                                  : Colors.white,
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(
-                                color: isSel
-                                    ? const Color(0xFF1E40AF)
-                                    : (roomTab != null
-                                        ? restRed
-                                        : const Color(0xFF93C5FD)),
-                                width: 1.5,
-                              ),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  store.formatRoomLabelForStaff(r),
-                                  style: TextStyle(
-                                    fontSize: 13.5,
-                                    fontWeight: FontWeight.w800,
-                                    color: isSel
-                                        ? Colors.white
-                                        : const Color(0xFF111827),
-                                  ),
-                                ),
-                                Text(
-                                  roomTab != null
-                                      ? 'Open Tab: ₹${roomTab.total.toStringAsFixed(0)}'
-                                      : '${r.reservationNumber} • Ready for Room Order',
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w600,
-                                    color: isSel
-                                        ? const Color(0xFFDBEAFE)
-                                        : (roomTab != null
-                                            ? restRed
-                                            : const Color(0xFF475569)),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        );
-                      }).toList(),
-                    ),
-                ],
-              ),
-            ),
-          if (store.floorOutletFilter != '__rooms__' &&
-              store.storeProfile.tableServiceEnabled)
-            Expanded(
-              child: LayoutBuilder(
+          Expanded(
+            child: LayoutBuilder(
               builder: (context, gridBox) {
-                final floorCols = gridBox.maxWidth >= 1120
+                final floorCols = gridBox.maxWidth >= 1100
                     ? 4
-                    : (gridBox.maxWidth >= 740
+                    : (gridBox.maxWidth >= 700
                         ? 3
-                        : (gridBox.maxWidth >= 420 ? 2 : 1));
+                        : (gridBox.maxWidth >= 380 ? 2 : 1));
                 final tables = store.allTables.where((t) {
                   final isBarTbl = store.barTables.contains(t);
                   if (isBarTbl && !(userRole?.canAccessBar ?? true)) {
@@ -1975,272 +1696,869 @@ class _ProductGridState extends State<ProductGrid> {
                     return false;
                   }
                   final tableOpenOrders = store.openOrdersForTable(t);
-                  if (_tableFilter == 'Occupied') return tableOpenOrders.isNotEmpty;
-                  if (_tableFilter == 'Available') return tableOpenOrders.isEmpty;
+                  if (_tableFilter == 'Occupied') {
+                    return tableOpenOrders.isNotEmpty;
+                  }
+                  if (_tableFilter == 'Available') {
+                    return tableOpenOrders.isEmpty;
+                  }
                   return true;
                 }).toList();
 
-                return GridView.builder(
-                  padding: EdgeInsets.all(hPad),
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: floorCols,
-                    childAspectRatio: isSmallMobile ? 0.92 : 1.08,
-                    crossAxisSpacing: 12,
-                    mainAxisSpacing: 12,
-                  ),
-                  itemCount: tables.length,
-                  itemBuilder: (context, idx) {
-                    final table = tables[idx];
-                    final isBarTable = store.barTables.contains(table);
-                    final zoneLabel = store.tableSectionZone(table);
-                    final cap = store.tableCapacity(table);
-                    final waiter = store.assignedWaiterForTable(table);
-                    final tableOpenOrders = store.openOrdersForTable(table);
-                    final openOrder = tableOpenOrders.isEmpty ? null : tableOpenOrders.first;
-                    final isSelected = store.activeTable == table && store.orderType == PosOrderType.table;
-                    final isOccupied = openOrder != null;
-                    final itemCount = tableOpenOrders.fold<int>(
-                      0,
-                      (sum, o) =>
-                          sum +
-                          o.items.fold<int>(
-                            0,
-                            (s, i) => s + ((i['quantity'] as num?)?.toInt() ?? 1),
-                          ),
-                    );
-                    final totalAmt = tableOpenOrders.fold<double>(
-                      0.0,
-                      (sum, o) => sum + o.total,
-                    );
-                    final occMins = openOrder != null
-                        ? DateTime.now().difference(openOrder.createdAt).inMinutes
-                        : 0;
-
-                    return InkWell(
-                      onTap: () => _openTableCustomerChoiceDialog(
-                        context,
-                        store,
-                        table,
-                      ),
-                      borderRadius: BorderRadius.circular(14),
+                return CustomScrollView(
+                  slivers: [
+                    SliverToBoxAdapter(
                       child: Container(
-                        padding: EdgeInsets.all(isSmallMobile ? 10 : 14),
+                        width: double.infinity,
+                        margin: EdgeInsets.fromLTRB(hPad, 4, hPad, 6),
+                        padding: EdgeInsets.all(isSmallMobile ? 10 : 12),
                         decoration: BoxDecoration(
-                          color: isOccupied
-                              ? const Color(0xFFFEF2F2)
-                              : Colors.white,
+                          color: Colors.white,
                           borderRadius: BorderRadius.circular(14),
                           border: Border.all(
-                            color: isSelected
-                                ? barDarkGold
-                                : (isOccupied
-                                    ? restRed
-                                    : const Color(0xFFCBD5E1)),
-                            width: isSelected ? 2.5 : 1.5,
-                          ),
+                              color: const Color(0xFFCBD5E1), width: 1.5),
                         ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            const Text(
+                              'Select Outlet You Are Taking Orders From:',
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF111827),
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
                               children: [
-                                Expanded(
-                                  child: Text(
-                                    table,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: isSmallMobile ? 15 : 18,
-                                      fontWeight: FontWeight.w800,
-                                      color: const Color(0xFF111827),
+                                ...[
+                                  (
+                                    'local_bar',
+                                    '${profile.localBarName} (Local Bar)',
+                                    'Base • ${store.tablesForVenue('local_bar').length} Tables',
+                                    Icons.local_bar,
+                                  ),
+                                  (
+                                    'restaurant_1',
+                                    profile.restaurant1Name,
+                                    '+₹${profile.restaurantAlcoholSurcharge.toStringAsFixed(0)} Alc • ${store.tablesForVenue('restaurant_1').length} Tables',
+                                    Icons.local_bar_outlined,
+                                  ),
+                                  (
+                                    'restaurant_2',
+                                    profile.restaurant2Name,
+                                    '+₹${profile.restaurantAlcoholSurcharge.toStringAsFixed(0)} Alc • ${store.tablesForVenue('restaurant_2').length} Tables',
+                                    Icons.restaurant,
+                                  ),
+                                ].map((v) {
+                                  final zoneName = v.$1 == 'local_bar'
+                                      ? profile.localBarName
+                                      : (v.$1 == 'restaurant_1'
+                                          ? profile.restaurant1Name
+                                          : profile.restaurant2Name);
+                                  final isFilterMatch =
+                                      store.floorOutletFilter == zoneName;
+                                  final isSelectedOutlet =
+                                      store.activeVenue == v.$1 &&
+                                          store.floorOutletFilter == 'All' &&
+                                          store.orderType == PosOrderType.table;
+                                  final isRestOutlet = v.$1 != 'local_bar';
+                                  return InkWell(
+                                    borderRadius: BorderRadius.circular(12),
+                                    onTap: () {
+                                      store.setActiveVenue(v.$1);
+                                      store.setFloorOutletFilter(zoneName);
+                                    },
+                                    child: Container(
+                                      padding: EdgeInsets.symmetric(
+                                          horizontal: isSmallMobile ? 10 : 14,
+                                          vertical: isSmallMobile ? 8 : 10),
+                                      decoration: BoxDecoration(
+                                        color: isFilterMatch || isSelectedOutlet
+                                            ? (isRestOutlet ? restRed : barGold)
+                                            : const Color(0xFFF8FAFC),
+                                        borderRadius: BorderRadius.circular(12),
+                                        border: Border.all(
+                                          color: isFilterMatch || isSelectedOutlet
+                                              ? (isRestOutlet
+                                                  ? restRed
+                                                  : barDarkGold)
+                                              : const Color(0xFF94A3B8),
+                                          width: isFilterMatch ? 2.2 : 1.5,
+                                        ),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            v.$4,
+                                            size: 18,
+                                            color: (isFilterMatch ||
+                                                        isSelectedOutlet) &&
+                                                    isRestOutlet
+                                                ? Colors.white
+                                                : const Color(0xFF111827),
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Flexible(
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Text(
+                                                  v.$2,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    fontSize: isSmallMobile
+                                                        ? 12.5
+                                                        : 13.5,
+                                                    fontWeight: FontWeight.w800,
+                                                    color: (isFilterMatch ||
+                                                                isSelectedOutlet) &&
+                                                            isRestOutlet
+                                                        ? Colors.white
+                                                        : const Color(
+                                                            0xFF111827),
+                                                  ),
+                                                ),
+                                                Text(
+                                                  v.$3,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    fontSize: 11,
+                                                    fontWeight: FontWeight.w600,
+                                                    color: (isFilterMatch ||
+                                                                isSelectedOutlet) &&
+                                                            isRestOutlet
+                                                        ? const Color(
+                                                            0xFFFEE2E2)
+                                                        : const Color(
+                                                            0xFF475569),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  );
+                                }),
+                                if (profile.roomChargeEnabled)
+                                  InkWell(
+                                    borderRadius: BorderRadius.circular(12),
+                                    onTap: () {
+                                      store.refreshInHouseRooms(silent: true);
+                                      store.setFloorOutletFilter('__rooms__');
+                                    },
+                                    child: Container(
+                                      padding: EdgeInsets.symmetric(
+                                          horizontal: isSmallMobile ? 10 : 14,
+                                          vertical: isSmallMobile ? 8 : 10),
+                                      decoration: BoxDecoration(
+                                        color: store.floorOutletFilter ==
+                                                '__rooms__'
+                                            ? const Color(0xFF1D4ED8)
+                                            : const Color(0xFFEFF6FF),
+                                        borderRadius: BorderRadius.circular(12),
+                                        border: Border.all(
+                                          color: store.floorOutletFilter ==
+                                                  '__rooms__'
+                                              ? const Color(0xFF1E40AF)
+                                              : const Color(0xFF93C5FD),
+                                          width: store.floorOutletFilter ==
+                                                  '__rooms__'
+                                              ? 2.2
+                                              : 1.5,
+                                        ),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            Icons.king_bed_outlined,
+                                            size: 18,
+                                            color: store.floorOutletFilter ==
+                                                    '__rooms__'
+                                                ? Colors.white
+                                                : const Color(0xFF1D4ED8),
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Flexible(
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Text(
+                                                  'Room Service',
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    fontSize: isSmallMobile
+                                                        ? 12.5
+                                                        : 13.5,
+                                                    fontWeight: FontWeight.w800,
+                                                    color: store
+                                                                .floorOutletFilter ==
+                                                            '__rooms__'
+                                                        ? Colors.white
+                                                        : const Color(
+                                                            0xFF1E3A8A),
+                                                  ),
+                                                ),
+                                                Text(
+                                                  '${store.inHouseRooms.length} Active Rooms',
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    fontSize: 11,
+                                                    fontWeight: FontWeight.w600,
+                                                    color: store
+                                                                .floorOutletFilter ==
+                                                            '__rooms__'
+                                                        ? const Color(
+                                                            0xFFDBEAFE)
+                                                        : const Color(
+                                                            0xFF475569),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ],
+                                      ),
                                     ),
                                   ),
-                                ),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 7, vertical: 3),
-                                  decoration: BoxDecoration(
-                                    color: isOccupied
-                                        ? const Color(0xFFFEE2E2)
-                                        : const Color(0xFFDCFCE7),
-                                    borderRadius: BorderRadius.circular(6),
-                                    border: Border.all(
-                                      color: isOccupied
-                                          ? restRed
-                                          : const Color(0xFF15803D),
+                                if (profile.takeawayEnabled)
+                                  OutlinedButton.icon(
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: const Color(0xFF166534),
+                                      backgroundColor: const Color(0xFFF0FDF4),
+                                      side: const BorderSide(
+                                          color: Color(0xFF15803D), width: 1.5),
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 12, vertical: 12),
+                                    ),
+                                    onPressed: () {
+                                      store.selectTakeawayOrder();
+                                      store.setWaiterFloorMode(false);
+                                    },
+                                    icon: const Icon(
+                                        Icons.shopping_bag_outlined,
+                                        size: 18),
+                                    label: const Text(
+                                      'Takeaway Order',
+                                      style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w800),
                                     ),
                                   ),
-                                  child: Text(
-                                    isOccupied
-                                        ? (tableOpenOrders.length > 1
-                                            ? '${tableOpenOrders.length} EATING'
-                                            : '${occMins}m • EATING')
-                                        : 'FREE',
-                                    style: TextStyle(
-                                      fontSize: 10.5,
-                                      fontWeight: FontWeight.w800,
-                                      color: isOccupied
-                                          ? restRed
-                                          : const Color(0xFF15803D),
-                                    ),
-                                  ),
+                                ChoiceChip(
+                                  label: Text(
+                                      'All Tables (${store.allTables.length})',
+                                      style: const TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w700)),
+                                  selected: store.floorOutletFilter == 'All',
+                                  onSelected: (_) =>
+                                      store.setFloorOutletFilter('All'),
                                 ),
                               ],
                             ),
-                                Row(
-                                  mainAxisAlignment:
-                                      MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    Expanded(
-                                      child: Text(
-                                        '$zoneLabel • $cap seats',
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w700,
-                                          color: isBarTable
-                                              ? barDarkGold
-                                              : const Color(0xFF64748B),
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 6),
-                                    InkWell(
-                                      onTap: () => _openAssignWaiterDialog(
-                                          context, store, table),
-                                      borderRadius: BorderRadius.circular(6),
-                                      child: Container(
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 7, vertical: 3),
-                                        decoration: BoxDecoration(
-                                          color: const Color(0xFFEFF6FF),
-                                          borderRadius:
-                                              BorderRadius.circular(6),
-                                          border: Border.all(
-                                              color: const Color(0xFF93C5FD)),
-                                        ),
-                                        child: Text(
-                                          waiter.isEmpty ? '+ Waiter' : waiter,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            fontSize: 10.5,
-                                            fontWeight: FontWeight.w800,
-                                            color: Color(0xFF1D4ED8),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                            if (isOccupied) ...[
-                              Text(
-                                tableOpenOrders.length > 1
-                                    ? '${tableOpenOrders.length} active parties • $itemCount item(s)'
-                                    : '${openOrder.id} • $itemCount item(s)',
-                                style: const TextStyle(
-                                  fontSize: 13,
-                                  color: Color(0xFF374151),
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Text(
-                                    '₹${totalAmt.toStringAsFixed(0)}',
-                                    style: const TextStyle(
-                                      fontSize: 18,
-                                      fontWeight: FontWeight.w800,
-                                      color: restRed,
-                                    ),
-                                  ),
-                                  InkWell(
-                                    onTap: () => _openTransferMergeDialog(
-                                      context,
-                                      store,
-                                      initialFrom: table,
-                                    ),
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 7, vertical: 3),
-                                      decoration: BoxDecoration(
-                                        color: const Color(0xFFFEF3C7),
-                                        borderRadius: BorderRadius.circular(6),
-                                      ),
-                                      child: const Text(
-                                        'Shift/Merge',
-                                        style: TextStyle(
-                                          fontSize: 10.5,
-                                          fontWeight: FontWeight.w800,
-                                          color: Color(0xFF92400E),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ] else
-                              const Text(
-                                'Tap to start order',
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  color: Color(0xFF374151),
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
                           ],
                         ),
                       ),
-                    );
-                  },
+                    ),
+                    if (store.floorOutletFilter != '__rooms__')
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: EdgeInsets.symmetric(
+                              horizontal: hPad, vertical: 4),
+                          child: Wrap(
+                            alignment: WrapAlignment.spaceBetween,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: 12,
+                            runSpacing: 8,
+                            children: [
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  const Text(
+                                    'Tables:',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 16,
+                                      color: Color(0xFF111827),
+                                    ),
+                                  ),
+                                  ...['All', 'Occupied', 'Available'].map((f) {
+                                    final sel = _tableFilter == f;
+                                    return ChoiceChip(
+                                      label: Text(
+                                        f == 'Occupied'
+                                            ? 'Currently Eating'
+                                            : (f == 'Available'
+                                                ? 'Free'
+                                                : 'All'),
+                                      ),
+                                      selected: sel,
+                                      showCheckmark: false,
+                                      backgroundColor: Colors.white,
+                                      selectedColor: isBar ? barGold : restRed,
+                                      side: BorderSide(
+                                        color: sel
+                                            ? const Color(0xFF111827)
+                                            : const Color(0xFF94A3B8),
+                                        width: 1.5,
+                                      ),
+                                      labelStyle: TextStyle(
+                                        color: sel
+                                            ? (isBar
+                                                ? const Color(0xFF111827)
+                                                : Colors.white)
+                                            : const Color(0xFF111827),
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 13,
+                                      ),
+                                      onSelected: (_) =>
+                                          setState(() => _tableFilter = f),
+                                    );
+                                  }),
+                                ],
+                              ),
+                              Wrap(
+                                spacing: 6,
+                                children: [
+                                  OutlinedButton.icon(
+                                    onPressed: () =>
+                                        _openTransferMergeDialog(context, store),
+                                    icon: const Icon(Icons.swap_horiz, size: 17),
+                                    label: const Text('Shift / Merge Table'),
+                                  ),
+                                  TextButton.icon(
+                                    onPressed: () => store.refreshInHouseRooms(),
+                                    icon: const Icon(Icons.refresh, size: 17),
+                                    label: Text(
+                                        'Rooms (${store.inHouseRooms.length})'),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    if (store.floorOutletFilter == '__rooms__' ||
+                        store.inHouseRooms.isNotEmpty)
+                      SliverToBoxAdapter(
+                        child: Container(
+                          width: double.infinity,
+                          margin: EdgeInsets.fromLTRB(hPad, 4, hPad, 8),
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFEFF6FF),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                                color: const Color(0xFF93C5FD), width: 1.5),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      store.hideRoomOccupantName
+                                          ? 'Active Rooms (${store.inHouseRooms.length} Active • Tap to Select Room)'
+                                          : 'Active Booked & Checked-In Rooms (${store.inHouseRooms.length} Active • Tap to Select Room)',
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w800,
+                                        color: Color(0xFF1E3A8A),
+                                      ),
+                                    ),
+                                  ),
+                                  TextButton.icon(
+                                    onPressed: () =>
+                                        store.refreshInHouseRooms(),
+                                    icon: const Icon(Icons.refresh, size: 16),
+                                    label: const Text('Refresh Rooms'),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                              if (store.inHouseRooms.isEmpty)
+                                const Text(
+                                  'No active Booked or Checked-In hotel rooms found right now.',
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    color: Color(0xFF475569),
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                )
+                              else
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  children: store.inHouseRooms.map((r) {
+                                    final isSel =
+                                        store.selectedInHouseRoom?.id == r.id;
+                                    final roomTab = store.openOrderForTable(
+                                        'Room ${r.roomNumber}');
+                                    return InkWell(
+                                      onTap: () => store.selectRoomOrder(r),
+                                      borderRadius: BorderRadius.circular(10),
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 12, vertical: 8),
+                                        decoration: BoxDecoration(
+                                          color: isSel
+                                              ? const Color(0xFF1D4ED8)
+                                              : Colors.white,
+                                          borderRadius:
+                                              BorderRadius.circular(10),
+                                          border: Border.all(
+                                            color: isSel
+                                                ? const Color(0xFF1E40AF)
+                                                : (roomTab != null
+                                                    ? restRed
+                                                    : const Color(0xFF93C5FD)),
+                                            width: 1.5,
+                                          ),
+                                        ),
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              store.formatRoomLabelForStaff(r),
+                                              style: TextStyle(
+                                                fontSize: 13.5,
+                                                fontWeight: FontWeight.w800,
+                                                color: isSel
+                                                    ? Colors.white
+                                                    : const Color(0xFF111827),
+                                              ),
+                                            ),
+                                            Text(
+                                              roomTab != null
+                                                  ? 'Open Tab: ₹${roomTab.total.toStringAsFixed(0)}'
+                                                  : '${r.reservationNumber} • Ready for Room Order',
+                                              style: TextStyle(
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w600,
+                                                color: isSel
+                                                    ? const Color(0xFFDBEAFE)
+                                                    : (roomTab != null
+                                                        ? restRed
+                                                        : const Color(
+                                                            0xFF475569)),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    );
+                                  }).toList(),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    if (store.floorOutletFilter != '__rooms__' &&
+                        store.storeProfile.tableServiceEnabled)
+                      SliverPadding(
+                        padding: EdgeInsets.all(hPad),
+                        sliver: SliverGrid(
+                          gridDelegate:
+                              SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: floorCols,
+                            childAspectRatio:
+                                isSmallMobile ? 1.02 : 1.08,
+                            crossAxisSpacing: 12,
+                            mainAxisSpacing: 12,
+                          ),
+                          delegate: SliverChildBuilderDelegate(
+                            (context, idx) {
+                              final table = tables[idx];
+                              final isBarTable =
+                                  store.barTables.contains(table);
+                              final zoneLabel = store.tableSectionZone(table);
+                              final cap = store.tableCapacity(table);
+                              final waiter =
+                                  store.assignedWaiterForTable(table);
+                              final tableOpenOrders =
+                                  store.openOrdersForTable(table);
+                              final openOrder = tableOpenOrders.isEmpty
+                                  ? null
+                                  : tableOpenOrders.first;
+                              final isSelected = store.activeTable == table &&
+                                  store.orderType == PosOrderType.table;
+                              final isOccupied = openOrder != null;
+                              final itemCount = tableOpenOrders.fold<int>(
+                                0,
+                                (sum, o) =>
+                                    sum +
+                                    o.items.fold<int>(
+                                      0,
+                                      (s, i) =>
+                                          s +
+                                          ((i['quantity'] as num?)?.toInt() ??
+                                              1),
+                                    ),
+                              );
+                              final totalAmt = tableOpenOrders.fold<double>(
+                                0.0,
+                                (sum, o) => sum + o.total,
+                              );
+                              final occMins = openOrder != null
+                                  ? DateTime.now()
+                                      .difference(openOrder.createdAt)
+                                      .inMinutes
+                                  : 0;
+
+                              return InkWell(
+                                onTap: () => _openTableCustomerChoiceDialog(
+                                  context,
+                                  store,
+                                  table,
+                                ),
+                                borderRadius: BorderRadius.circular(14),
+                                child: Container(
+                                  padding:
+                                      EdgeInsets.all(isSmallMobile ? 10 : 14),
+                                  decoration: BoxDecoration(
+                                    color: isOccupied
+                                        ? const Color(0xFFFEF2F2)
+                                        : Colors.white,
+                                    borderRadius: BorderRadius.circular(14),
+                                    border: Border.all(
+                                      color: isSelected
+                                          ? barDarkGold
+                                          : (isOccupied
+                                              ? restRed
+                                              : const Color(0xFFCBD5E1)),
+                                      width: isSelected ? 2.5 : 1.5,
+                                    ),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.spaceBetween,
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              table,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize:
+                                                    isSmallMobile ? 15 : 18,
+                                                fontWeight: FontWeight.w800,
+                                                color: const Color(0xFF111827),
+                                              ),
+                                            ),
+                                          ),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 7, vertical: 3),
+                                            decoration: BoxDecoration(
+                                              color: isOccupied
+                                                  ? const Color(0xFFFEE2E2)
+                                                  : const Color(0xFFDCFCE7),
+                                              borderRadius:
+                                                  BorderRadius.circular(6),
+                                              border: Border.all(
+                                                color: isOccupied
+                                                    ? restRed
+                                                    : const Color(0xFF15803D),
+                                              ),
+                                            ),
+                                            child: Text(
+                                              isOccupied
+                                                  ? (tableOpenOrders.length > 1
+                                                      ? '${tableOpenOrders.length} EATING'
+                                                      : '${occMins}m • EATING')
+                                                  : 'FREE',
+                                              style: TextStyle(
+                                                fontSize: 10.5,
+                                                fontWeight: FontWeight.w800,
+                                                color: isOccupied
+                                                    ? restRed
+                                                    : const Color(0xFF15803D),
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.spaceBetween,
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              '$zoneLabel • $cap seats',
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w700,
+                                                color: isBarTable
+                                                    ? barDarkGold
+                                                    : const Color(0xFF64748B),
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 6),
+                                          InkWell(
+                                            onTap: () =>
+                                                _openAssignWaiterDialog(
+                                                    context, store, table),
+                                            borderRadius:
+                                                BorderRadius.circular(6),
+                                            child: Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                      horizontal: 7,
+                                                      vertical: 3),
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFFEFF6FF),
+                                                borderRadius:
+                                                    BorderRadius.circular(6),
+                                                border: Border.all(
+                                                    color: const Color(
+                                                        0xFF93C5FD)),
+                                              ),
+                                              child: Text(
+                                                waiter.isEmpty
+                                                    ? '+ Waiter'
+                                                    : waiter,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  fontSize: 10.5,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: Color(0xFF1D4ED8),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      if (isOccupied) ...[
+                                        Text(
+                                          tableOpenOrders.length > 1
+                                              ? '${tableOpenOrders.length} active parties • $itemCount item(s)'
+                                              : '${openOrder.id} • $itemCount item(s)',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 13,
+                                            color: Color(0xFF374151),
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                        Row(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.spaceBetween,
+                                          children: [
+                                            Flexible(
+                                              child: Text(
+                                                '₹${totalAmt.toStringAsFixed(0)}',
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  fontSize: 18,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: restRed,
+                                                ),
+                                              ),
+                                            ),
+                                            InkWell(
+                                              onTap: () =>
+                                                  _openTransferMergeDialog(
+                                                context,
+                                                store,
+                                                initialFrom: table,
+                                              ),
+                                              child: Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                        horizontal: 7,
+                                                        vertical: 3),
+                                                decoration: BoxDecoration(
+                                                  color:
+                                                      const Color(0xFFFEF3C7),
+                                                  borderRadius:
+                                                      BorderRadius.circular(6),
+                                                ),
+                                                child: const Text(
+                                                  'Shift/Merge',
+                                                  style: TextStyle(
+                                                    fontSize: 10.5,
+                                                    fontWeight: FontWeight.w800,
+                                                    color: Color(0xFF92400E),
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ] else
+                                        const Text(
+                                          'Tap to start order',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            color: Color(0xFF374151),
+                                            fontWeight: FontWeight.w500,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              );
+                            },
+                            childCount: tables.length,
+                          ),
+                        ),
+                      ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ] else if (compactMenuScroll) ...[
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, prodBox) {
+                final prodCols = prodBox.maxWidth >= 1060
+                    ? 4
+                    : (prodBox.maxWidth >= 680
+                        ? 3
+                        : (prodBox.maxWidth >= 430 ? 2 : 1));
+                return CustomScrollView(
+                  slivers: [
+                    SliverToBoxAdapter(
+                      child: _buildMenuFiltersAndAlerts(
+                        context,
+                        store,
+                        isSmallMobile: isSmallMobile,
+                        hPad: hPad,
+                        isBar: isBar,
+                        isAllMenu: isAllMenu,
+                        allowBar: allowBar,
+                        includeCompactControls: true,
+                        profile: profile,
+                        barGold: barGold,
+                        barDarkGold: barDarkGold,
+                        restRed: restRed,
+                      ),
+                    ),
+                    SliverToBoxAdapter(
+                      child: Column(
+                        children: [
+                          _buildCategoriesStrip(
+                            context,
+                            store,
+                            hPad: hPad,
+                            isBar: isBar,
+                            barGold: barGold,
+                            barDarkGold: barDarkGold,
+                            restRed: restRed,
+                          ),
+                          const SizedBox(height: 4),
+                        ],
+                      ),
+                    ),
+                    if (store.products.isEmpty)
+                      const SliverFillRemaining(
+                        hasScrollBody: false,
+                        child: Center(
+                          child: Text(
+                            'No matching items found.',
+                            style: TextStyle(
+                              color: Color(0xFF374151),
+                              fontSize: 18,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      )
+                    else if (isSmallMobile)
+                      SliverPadding(
+                        padding: EdgeInsets.fromLTRB(hPad, 8, hPad, 84),
+                        sliver: SliverList.separated(
+                          itemCount: store.products.length,
+                          separatorBuilder: (_, _) => const SizedBox(height: 10),
+                          itemBuilder: (context, index) => _buildMobileProductCard(
+                            context,
+                            store,
+                            store.products[index],
+                            profile: profile,
+                            canEditMenu: canEditMenu,
+                            barGold: barGold,
+                            barDarkGold: barDarkGold,
+                            restRed: restRed,
+                          ),
+                        ),
+                      )
+                    else
+                      SliverPadding(
+                        padding: EdgeInsets.all(hPad),
+                        sliver: SliverGrid(
+                          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: prodCols,
+                            childAspectRatio: 0.58,
+                            crossAxisSpacing: 14,
+                            mainAxisSpacing: 14,
+                          ),
+                          delegate: SliverChildBuilderDelegate(
+                            (context, index) => _buildDesktopProductCard(
+                              context,
+                              store,
+                              store.products[index],
+                              profile: profile,
+                              canEditMenu: canEditMenu,
+                              barGold: barGold,
+                              barDarkGold: barDarkGold,
+                              restRed: restRed,
+                            ),
+                            childCount: store.products.length,
+                          ),
+                        ),
+                      ),
+                  ],
                 );
               },
             ),
           ),
         ] else ...[
-          // Categories Strip
-          SizedBox(
-            height: 40,
-            child: ListView.builder(
-              scrollDirection: Axis.horizontal,
-              padding: EdgeInsets.symmetric(horizontal: hPad),
-              itemCount: store.currentCategories.length,
-              itemBuilder: (context, index) {
-                final cat = store.currentCategories[index];
-                final isSelected = store.selectedCategory == cat;
-                return Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: ChoiceChip(
-                    visualDensity: VisualDensity.compact,
-                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    label: Text(cat),
-                    selected: isSelected,
-                    showCheckmark: false,
-                    backgroundColor: Colors.white,
-                    selectedColor: isBar ? barGold : restRed,
-                    side: BorderSide(
-                      color: isSelected
-                          ? (isBar ? barDarkGold : restRed)
-                          : const Color(0xFF94A3B8),
-                      width: 1.5,
-                    ),
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 10, vertical: 4),
-                    labelStyle: TextStyle(
-                      fontSize: 13.5,
-                      color: isSelected
-                          ? (isBar ? const Color(0xFF111827) : Colors.white)
-                          : const Color(0xFF111827),
-                      fontWeight:
-                          isSelected ? FontWeight.w800 : FontWeight.w600,
-                    ),
-                    onSelected: (_) => context.read<POSStore>().setCategory(cat),
-                  ),
-                );
-              },
-            ),
+          _buildCategoriesStrip(
+            context,
+            store,
+            hPad: hPad,
+            isBar: isBar,
+            barGold: barGold,
+            barDarkGold: barDarkGold,
+            restRed: restRed,
           ),
           const SizedBox(height: 4),
 
@@ -2256,741 +2574,655 @@ class _ProductGridState extends State<ProductGrid> {
                       ),
                     ),
                   )
-                : isSmallMobile
-                    ? ListView.separated(
-                        padding: EdgeInsets.fromLTRB(hPad, 8, hPad, 84),
+                : LayoutBuilder(
+                    builder: (context, prodBox) {
+                      final prodCols = prodBox.maxWidth >= 1060
+                          ? 4
+                          : (prodBox.maxWidth >= 680
+                              ? 3
+                              : (prodBox.maxWidth >= 430 ? 2 : 1));
+                      return GridView.builder(
+                        padding: EdgeInsets.all(hPad),
+                        gridDelegate:
+                            SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: prodCols,
+                          childAspectRatio: 0.58,
+                          crossAxisSpacing: 14,
+                          mainAxisSpacing: 14,
+                        ),
                         itemCount: store.products.length,
-                        separatorBuilder: (_, _) => const SizedBox(height: 10),
-                        itemBuilder: (context, index) {
-                          final product = store.products[index];
-                          final isRest = product.section == 'restaurant';
-                          final effPrice =
-                              store.effectivePriceForProduct(product);
-                          final baseVenuePrice =
-                              store.venueBasePriceForProduct(product);
-                          final hasVenueSurcharge =
-                              store.venueAlcoholSurchargeForProduct(product) > 0;
-                          final hasHappyHour = effPrice < baseVenuePrice;
-                          final isOos = product.isOutOfStock;
-
-                          return InkWell(
-                            onTap: () => _quickAddProduct(context, store, product),
-                            borderRadius: BorderRadius.circular(14),
-                            child: Opacity(
-                              opacity: isOos ? 0.55 : 1.0,
-                              child: Container(
-                                padding: const EdgeInsets.all(10),
-                                decoration: BoxDecoration(
-                                  color: isOos
-                                      ? const Color(0xFFFEF2F2)
-                                      : Colors.white,
-                                  borderRadius: BorderRadius.circular(14),
-                                  border: Border.all(
-                                    color: isOos
-                                        ? const Color(0xFFC62828)
-                                        : product.isLowStock
-                                            ? const Color(0xFFC2410C)
-                                            : product.isImminentLowStock
-                                                ? const Color(0xFFD97706)
-                                                : const Color(0xFFCBD5E1),
-                                    width: (isOos || product.isLowStock || product.isImminentLowStock)
-                                        ? 2.0
-                                        : 1.5,
-                                  ),
-                                ),
-                              child: Row(
-                                children: [
-                                  ClipRRect(
-                                    borderRadius: BorderRadius.circular(10),
-                                    child: Container(
-                                      width: 72,
-                                      height: 72,
-                                      color: isRest
-                                          ? const Color(0xFFF3F4F6)
-                                          : Colors.white,
-                                      child: Image.asset(
-                                        'assets/images/${product.id}.jpg',
-                                        fit: isRest
-                                            ? BoxFit.cover
-                                            : BoxFit.contain,
-                                        errorBuilder: (_, _, _) => Icon(
-                                          product.type == 'bar'
-                                              ? Icons.local_bar
-                                              : Icons.restaurant,
-                                          size: 32,
-                                          color: const Color(0xFF64748B),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Row(
-                                          children: [
-                                            Container(
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                      horizontal: 6,
-                                                      vertical: 2),
-                                              decoration: BoxDecoration(
-                                                color: Colors.white,
-                                                borderRadius:
-                                                    BorderRadius.circular(4),
-                                                border: Border.all(
-                                                  color: isRest
-                                                      ? (product.isVeg
-                                                          ? const Color(
-                                                              0xFF15803D)
-                                                          : restRed)
-                                                      : barDarkGold,
-                                                ),
-                                              ),
-                                              child: Text(
-                                                isRest
-                                                    ? (product.isVeg
-                                                        ? 'VEG'
-                                                        : 'NON-VEG')
-                                                    : (product.unit == 'ml'
-                                                        ? '${product.deductionPerUnit}ml'
-                                                        : 'BAR'),
-                                                style: TextStyle(
-                                                  fontSize: 10,
-                                                  fontWeight: FontWeight.w800,
-                                                  color: isRest
-                                                      ? (product.isVeg
-                                                          ? const Color(
-                                                              0xFF15803D)
-                                                          : restRed)
-                                                      : const Color(0xFF92400E),
-                                                ),
-                                              ),
-                                            ),
-                                            const Spacer(),
-                                            if (hasVenueSurcharge)
-                                              Container(
-                                                margin: const EdgeInsets.only(right: 6),
-                                                padding: const EdgeInsets.symmetric(
-                                                    horizontal: 5, vertical: 2),
-                                                decoration: BoxDecoration(
-                                                  color: const Color(0xFFFEE2E2),
-                                                  borderRadius: BorderRadius.circular(4),
-                                                ),
-                                                child: Text(
-                                                  '+₹${profile.restaurantAlcoholSurcharge.toStringAsFixed(0)}',
-                                                  style: const TextStyle(
-                                                    fontSize: 10,
-                                                    fontWeight: FontWeight.w800,
-                                                    color: Color(0xFFB91C1C),
-                                                  ),
-                                                ),
-                                              ),
-                                            if (hasHappyHour)
-                                              Padding(
-                                                padding: const EdgeInsets.only(
-                                                    right: 6),
-                                                child: Text(
-                                                  '₹${baseVenuePrice.toStringAsFixed(0)}',
-                                                  style: const TextStyle(
-                                                    fontSize: 13,
-                                                    decoration: TextDecoration
-                                                        .lineThrough,
-                                                    color: Color(0xFF64748B),
-                                                  ),
-                                                ),
-                                              ),
-                                            Text(
-                                              '₹${effPrice.toStringAsFixed(0)}',
-                                              style: TextStyle(
-                                                fontSize: 17,
-                                                fontWeight: FontWeight.w800,
-                                                color: product.section == 'bar'
-                                                    ? barDarkGold
-                                                    : restRed,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                        const SizedBox(height: 4),
-                                        Text(
-                                          product.name,
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            fontSize: 15,
-                                            fontWeight: FontWeight.w800,
-                                            color: Color(0xFF111827),
-                                          ),
-                                        ),
-                                        const SizedBox(height: 6),
-                                        Row(
-                                          children: [
-                                            Expanded(
-                                              child: Text(
-                                                isOos
-                                                    ? 'OUT OF STOCK'
-                                                    : 'Stock: ${product.stockLeft} ${product.unit}',
-                                                style: TextStyle(
-                                                  fontSize: 12,
-                                                  fontWeight: FontWeight.w800,
-                                                  color: isOos
-                                                      ? const Color(0xFFC62828)
-                                                      : product.isLowStock
-                                                          ? const Color(0xFFC2410C)
-                                                          : const Color(0xFF374151),
-                                                ),
-                                              ),
-                                            ),
-                                            if (canEditMenu)
-                                              IconButton(
-                                                tooltip: 'Edit ${product.name}',
-                                                visualDensity:
-                                                    VisualDensity.compact,
-                                                onPressed: () =>
-                                                    _openAddEditDishDialog(
-                                                        context, store,
-                                                        existing: product),
-                                                icon: const Icon(Icons.edit,
-                                                    size: 18),
-                                              ),
-                                            if (!isOos)
-                                              Wrap(
-                                                spacing: 5,
-                                                runSpacing: 4,
-                                                children: [
-                                                  if (_isThirtyMlSpirit(product)) ...[
-                                                    _quickPourPill(
-                                                      context,
-                                                      store,
-                                                      product,
-                                                      30,
-                                                      bg: const Color(0xFFFFFBEB),
-                                                      border: barGold,
-                                                      fg: const Color(0xFF92400E),
-                                                    ),
-                                                    _quickPourPill(
-                                                      context,
-                                                      store,
-                                                      product,
-                                                      60,
-                                                      bg: const Color(0xFFFEF3C7),
-                                                      border: barDarkGold,
-                                                      fg: const Color(0xFF92400E),
-                                                    ),
-                                                    _quickPourPill(
-                                                      context,
-                                                      store,
-                                                      product,
-                                                      90,
-                                                      bg: const Color(0xFFFFEDD5),
-                                                      border: const Color(0xFFEA580C),
-                                                      fg: const Color(0xFF9A3412),
-                                                    ),
-                                                  ] else
-                                                    InkWell(
-                                                      onTap: () => _quickAddProduct(
-                                                          context, store, product,
-                                                          qty: 2),
-                                                      borderRadius:
-                                                          BorderRadius.circular(8),
-                                                      child: Container(
-                                                        padding: const EdgeInsets
-                                                            .symmetric(
-                                                            horizontal: 8,
-                                                            vertical: 5),
-                                                        decoration: BoxDecoration(
-                                                          color: const Color(
-                                                              0xFFFEE2E2),
-                                                          borderRadius:
-                                                              BorderRadius.circular(
-                                                                  8),
-                                                          border: Border.all(
-                                                              color: restRed),
-                                                        ),
-                                                        child: const Text(
-                                                          '+2 Qty',
-                                                          style: TextStyle(
-                                                            fontSize: 11.5,
-                                                            fontWeight:
-                                                                FontWeight.w800,
-                                                            color:
-                                                                Color(0xFF991B1B),
-                                                          ),
-                                                        ),
-                                                      ),
-                                                    ),
-                                                  InkWell(
-                                                    onTap: () =>
-                                                        _openOptionsNoteDialog(
-                                                            context,
-                                                            store,
-                                                            product),
-                                                    borderRadius:
-                                                        BorderRadius.circular(8),
-                                                    child: Container(
-                                                      padding:
-                                                          const EdgeInsets.symmetric(
-                                                              horizontal: 10,
-                                                              vertical: 5),
-                                                      decoration: BoxDecoration(
-                                                        color:
-                                                            const Color(0xFFF1F5F9),
-                                                        borderRadius:
-                                                            BorderRadius.circular(8),
-                                                        border: Border.all(
-                                                            color: const Color(
-                                                                0xFF94A3B8)),
-                                                      ),
-                                                      child: const Text(
-                                                        '+ Opt',
-                                                        style: TextStyle(
-                                                          fontSize: 12,
-                                                          fontWeight: FontWeight.bold,
-                                                          color: Color(0xFF111827),
-                                                        ),
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ],
-                                              ),
-                                          ],
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            ),
-                          );
-                        },
-                      )
-                    : LayoutBuilder(
-                        builder: (context, prodBox) {
-                          final prodCols = prodBox.maxWidth >= 1060
-                              ? 4
-                              : (prodBox.maxWidth >= 680
-                                  ? 3
-                                  : (prodBox.maxWidth >= 430 ? 2 : 1));
-                          return GridView.builder(
-                            padding: EdgeInsets.all(hPad),
-                            gridDelegate:
-                                SliverGridDelegateWithFixedCrossAxisCount(
-                              crossAxisCount: prodCols,
-                              childAspectRatio: 0.58,
-                              crossAxisSpacing: 14,
-                              mainAxisSpacing: 14,
-                            ),
-                        itemCount: store.products.length,
-                        itemBuilder: (context, index) {
-                          final product = store.products[index];
-                          final isRest = product.section == 'restaurant';
-                          final effPrice =
-                              store.effectivePriceForProduct(product);
-                          final baseVenuePrice =
-                              store.venueBasePriceForProduct(product);
-                          final hasVenueSurcharge =
-                              store.venueAlcoholSurchargeForProduct(product) > 0;
-                          final hasHappyHour = effPrice < baseVenuePrice;
-                          final isOos = product.isOutOfStock;
-
-                          return InkWell(
-                            onTap: () => _quickAddProduct(context, store, product),
-                            borderRadius: BorderRadius.circular(16),
-                            child: Opacity(
-                              opacity: isOos ? 0.55 : 1.0,
-                              child: Container(
-                                decoration: BoxDecoration(
-                                  color: isOos
-                                      ? const Color(0xFFFEF2F2)
-                                      : Colors.white,
-                                  borderRadius: BorderRadius.circular(16),
-                                  border: Border.all(
-                                    color: isOos
-                                        ? const Color(0xFFC62828)
-                                        : product.isLowStock
-                                            ? const Color(0xFFC2410C)
-                                            : product.isImminentLowStock
-                                                ? const Color(0xFFD97706)
-                                                : const Color(0xFFCBD5E1),
-                                    width: (isOos || product.isLowStock || product.isImminentLowStock)
-                                        ? 2.0
-                                        : 1.5,
-                                  ),
-                                ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  Expanded(
-                                    child: ClipRRect(
-                                      borderRadius: const BorderRadius.vertical(
-                                        top: Radius.circular(14),
-                                      ),
-                                      child: Stack(
-                                        fit: StackFit.expand,
-                                        children: [
-                                          Container(
-                                            color: isRest
-                                                ? const Color(0xFFF3F4F6)
-                                                : Colors.white,
-                                            padding: isRest
-                                                ? EdgeInsets.zero
-                                                : const EdgeInsets.all(8),
-                                            child: Image.asset(
-                                              'assets/images/${product.id}.jpg',
-                                              fit: isRest
-                                                  ? BoxFit.cover
-                                                  : BoxFit.contain,
-                                              errorBuilder: (_, _, _) =>
-                                                  Container(
-                                                color: const Color(0xFFF1F5F9),
-                                                child: Icon(
-                                                  product.type == 'bar'
-                                                      ? Icons.local_bar
-                                                      : Icons.restaurant,
-                                                  size: 42,
-                                                  color:
-                                                      const Color(0xFF64748B),
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                          Positioned(
-                                            top: 8,
-                                            right: 8,
-                                            child: Row(
-                                              children: [
-                                                if (canEditMenu)
-                                                  Semantics(
-                                                    button: true,
-                                                    label: 'Edit ${product.name}',
-                                                    child: InkWell(
-                                                      onTap: () =>
-                                                          _openAddEditDishDialog(
-                                                              context, store,
-                                                              existing: product),
-                                                      child: Container(
-                                                        padding:
-                                                            const EdgeInsets.all(
-                                                                6),
-                                                        margin:
-                                                            const EdgeInsets.only(
-                                                                right: 6),
-                                                        decoration: BoxDecoration(
-                                                          color: Colors.white,
-                                                          borderRadius:
-                                                              BorderRadius
-                                                                  .circular(8),
-                                                          border: Border.all(
-                                                              color: const Color(
-                                                                  0xFF94A3B8)),
-                                                        ),
-                                                        child: const Icon(
-                                                            Icons.edit,
-                                                            size: 16,
-                                                            color: Color(
-                                                                0xFF111827)),
-                                                      ),
-                                                    ),
-                                                  ),
-                                                Container(
-                                                  padding: const EdgeInsets
-                                                      .symmetric(
-                                                      horizontal: 8,
-                                                      vertical: 4),
-                                                  decoration: BoxDecoration(
-                                                    color: Colors.white,
-                                                    borderRadius:
-                                                        BorderRadius.circular(
-                                                            6),
-                                                    border: Border.all(
-                                                      color: isRest
-                                                          ? (product.isVeg
-                                                              ? const Color(
-                                                                  0xFF15803D)
-                                                              : restRed)
-                                                          : barDarkGold,
-                                                    ),
-                                                  ),
-                                                  child: Row(
-                                                    mainAxisSize:
-                                                        MainAxisSize.min,
-                                                    children: [
-                                                      if (isRest) ...[
-                                                        Icon(
-                                                          Icons.circle,
-                                                          size: 9,
-                                                          color: product.isVeg
-                                                              ? const Color(
-                                                                  0xFF15803D)
-                                                              : restRed,
-                                                        ),
-                                                        const SizedBox(
-                                                            width: 4),
-                                                      ],
-                                                      Text(
-                                                        isRest
-                                                            ? (product.isVeg
-                                                                ? 'VEG'
-                                                                : 'NON-VEG')
-                                                            : (product.unit ==
-                                                                    'ml'
-                                                                ? '${product.deductionPerUnit}ml'
-                                                                : 'BAR'),
-                                                        style: TextStyle(
-                                                          color: isRest
-                                                              ? (product.isVeg
-                                                                  ? const Color(
-                                                                      0xFF15803D)
-                                                                  : restRed)
-                                                              : const Color(
-                                                                  0xFF92400E),
-                                                          fontSize: 11,
-                                                          fontWeight:
-                                                              FontWeight.w800,
-                                                        ),
-                                                      ),
-                                                    ],
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                  Padding(
-                                    padding: const EdgeInsets.fromLTRB(
-                                        12, 10, 12, 10),
-                                    child: Column(
-                                      children: [
-                                        Text(
-                                          product.name,
-                                          textAlign: TextAlign.center,
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            fontSize: 15,
-                                            fontWeight: FontWeight.w800,
-                                            color: Color(0xFF111827),
-                                          ),
-                                        ),
-                                        const SizedBox(height: 6),
-                                        Row(
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.center,
-                                          children: [
-                                            if (hasVenueSurcharge)
-                                              Container(
-                                                margin: const EdgeInsets.only(right: 6),
-                                                padding: const EdgeInsets.symmetric(
-                                                    horizontal: 5, vertical: 2),
-                                                decoration: BoxDecoration(
-                                                  color: const Color(0xFFFEE2E2),
-                                                  borderRadius: BorderRadius.circular(5),
-                                                ),
-                                                child: Text(
-                                                  '+₹${profile.restaurantAlcoholSurcharge.toStringAsFixed(0)}',
-                                                  style: const TextStyle(
-                                                    fontSize: 10,
-                                                    fontWeight: FontWeight.w800,
-                                                    color: Color(0xFFB91C1C),
-                                                  ),
-                                                ),
-                                              ),
-                                            if (hasHappyHour)
-                                              Padding(
-                                                padding: const EdgeInsets.only(
-                                                    right: 6),
-                                                child: Text(
-                                                  '₹${baseVenuePrice.toStringAsFixed(0)}',
-                                                  style: const TextStyle(
-                                                    fontSize: 13,
-                                                    decoration: TextDecoration
-                                                        .lineThrough,
-                                                    color: Color(0xFF64748B),
-                                                  ),
-                                                ),
-                                              ),
-                                            Text(
-                                              '₹${effPrice.toStringAsFixed(0)}',
-                                              style: TextStyle(
-                                                fontSize: 19,
-                                                fontWeight: FontWeight.w800,
-                                                color: product.section == 'bar'
-                                                    ? barDarkGold
-                                                    : restRed,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                        if (_isThirtyMlSpirit(product)) ...[
-                                          const SizedBox(height: 2),
-                                          Text(
-                                            'Tap: ${store.quickPourMl == 750 ? '750ml' : '${store.quickPourMl}ml'} ₹${store.pourPrice(product, store.quickPourMl).toStringAsFixed(0)}',
-                                            textAlign: TextAlign.center,
-                                            style: const TextStyle(
-                                              fontSize: 10.5,
-                                              fontWeight: FontWeight.w700,
-                                              color: Color(0xFF475569),
-                                            ),
-                                          ),
-                                        ],
-                                        if (!isOos) ...[
-                                          const SizedBox(height: 6),
-                                          Wrap(
-                                            alignment: WrapAlignment.center,
-                                            spacing: 4,
-                                            runSpacing: 4,
-                                            children: [
-                                              if (_isThirtyMlSpirit(product)) ...[
-                                                _quickPourPill(
-                                                  context,
-                                                  store,
-                                                  product,
-                                                  30,
-                                                  bg: const Color(0xFFFFFBEB),
-                                                  border: barGold,
-                                                  fg: const Color(0xFF92400E),
-                                                ),
-                                                _quickPourPill(
-                                                  context,
-                                                  store,
-                                                  product,
-                                                  60,
-                                                  bg: const Color(0xFFFEF3C7),
-                                                  border: barDarkGold,
-                                                  fg: const Color(0xFF92400E),
-                                                ),
-                                                _quickPourPill(
-                                                  context,
-                                                  store,
-                                                  product,
-                                                  90,
-                                                  bg: const Color(0xFFFFEDD5),
-                                                  border: const Color(0xFFEA580C),
-                                                  fg: const Color(0xFF9A3412),
-                                                ),
-                                              ] else
-                                                InkWell(
-                                                  onTap: () => _quickAddProduct(
-                                                      context, store, product,
-                                                      qty: 2),
-                                                  borderRadius:
-                                                      BorderRadius.circular(8),
-                                                  child: Container(
-                                                    padding: const EdgeInsets
-                                                        .symmetric(
-                                                        horizontal: 7,
-                                                        vertical: 4),
-                                                    decoration: BoxDecoration(
-                                                      color: const Color(
-                                                          0xFFFEE2E2),
-                                                      borderRadius:
-                                                          BorderRadius.circular(
-                                                              8),
-                                                      border: Border.all(
-                                                          color: restRed),
-                                                    ),
-                                                    child: const Text(
-                                                      '+2 Qty',
-                                                      style: TextStyle(
-                                                        fontSize: 10.5,
-                                                        fontWeight:
-                                                            FontWeight.w800,
-                                                        color:
-                                                            Color(0xFF991B1B),
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ),
-                                              InkWell(
-                                                onTap: () =>
-                                                    _openOptionsNoteDialog(
-                                                        context,
-                                                        store,
-                                                        product),
-                                                borderRadius:
-                                                    BorderRadius.circular(8),
-                                                child: Container(
-                                                  padding: const EdgeInsets
-                                                      .symmetric(
-                                                      horizontal: 8,
-                                                      vertical: 4),
-                                                  decoration: BoxDecoration(
-                                                    color:
-                                                        const Color(0xFFF1F5F9),
-                                                    borderRadius:
-                                                        BorderRadius.circular(
-                                                            8),
-                                                    border: Border.all(
-                                                        color: const Color(
-                                                            0xFF94A3B8)),
-                                                  ),
-                                                  child: const Text(
-                                                    '+ Opt',
-                                                    style: TextStyle(
-                                                      fontSize: 11.5,
-                                                      fontWeight:
-                                                          FontWeight.bold,
-                                                      color: Color(0xFF111827),
-                                                    ),
-                                                  ),
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ],
-                                        const SizedBox(height: 8),
-                                        ClipRRect(
-                                          borderRadius:
-                                              BorderRadius.circular(4),
-                                          child: LinearProgressIndicator(
-                                            value: product.stockRatio,
-                                            minHeight: 6,
-                                            backgroundColor:
-                                                const Color(0xFFE2E8F0),
-                                            color: product.isLowStock
-                                                ? const Color(0xFFC2410C)
-                                                : (product.section == 'bar'
-                                                    ? barDarkGold
-                                                    : restRed),
-                                          ),
-                                        ),
-                                        const SizedBox(height: 4),
-                                        Text(
-                                          isOos
-                                              ? 'OUT OF STOCK'
-                                              : 'Stock: ${product.stockLeft} / ${product.maxStock} ${product.unit}',
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w800,
-                                            color: isOos
-                                                ? const Color(0xFFC62828)
-                                                : product.isLowStock
-                                                    ? const Color(0xFFC2410C)
-                                                    : const Color(0xFF374151),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            ),
-                          );
-                        },
+                        itemBuilder: (context, index) => _buildDesktopProductCard(
+                          context,
+                          store,
+                          store.products[index],
+                          profile: profile,
+                          canEditMenu: canEditMenu,
+                          barGold: barGold,
+                          barDarkGold: barDarkGold,
+                          restRed: restRed,
+                        ),
                       );
                     },
                   ),
           ),
         ],
       ],
+    );
+  }
+
+  Widget _buildMobileProductCard(
+    BuildContext context,
+    POSStore store,
+    Product product, {
+    required StoreProfile profile,
+    required bool canEditMenu,
+    required Color barGold,
+    required Color barDarkGold,
+    required Color restRed,
+  }) {
+    final isRest = product.section == 'restaurant';
+    final effPrice = store.effectivePriceForProduct(product);
+    final baseVenuePrice = store.venueBasePriceForProduct(product);
+    final hasVenueSurcharge = store.venueAlcoholSurchargeForProduct(product) > 0;
+    final hasHappyHour = effPrice < baseVenuePrice;
+    final isOos = product.isOutOfStock;
+
+    return InkWell(
+      onTap: () => _quickAddProduct(context, store, product),
+      borderRadius: BorderRadius.circular(14),
+      child: Opacity(
+        opacity: isOos ? 0.55 : 1.0,
+        child: Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: isOos ? const Color(0xFFFEF2F2) : Colors.white,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: isOos
+                  ? const Color(0xFFC62828)
+                  : product.isLowStock
+                      ? const Color(0xFFC2410C)
+                      : product.isImminentLowStock
+                          ? const Color(0xFFD97706)
+                          : const Color(0xFFCBD5E1),
+              width: (isOos || product.isLowStock || product.isImminentLowStock)
+                  ? 2.0
+                  : 1.5,
+            ),
+          ),
+          child: Row(
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: Container(
+                  width: 72,
+                  height: 72,
+                  color: isRest ? const Color(0xFFF3F4F6) : Colors.white,
+                  child: Image.asset(
+                    'assets/images/${product.id}.jpg',
+                    fit: isRest ? BoxFit.cover : BoxFit.contain,
+                    errorBuilder: (_, _, _) => Icon(
+                      product.type == 'bar' ? Icons.local_bar : Icons.restaurant,
+                      size: 32,
+                      color: const Color(0xFF64748B),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(4),
+                            border: Border.all(
+                              color: isRest
+                                  ? (product.isVeg
+                                      ? const Color(0xFF15803D)
+                                      : restRed)
+                                  : barDarkGold,
+                            ),
+                          ),
+                          child: Text(
+                            isRest
+                                ? (product.isVeg ? 'VEG' : 'NON-VEG')
+                                : (product.unit == 'ml'
+                                    ? '${product.deductionPerUnit}ml'
+                                    : 'BAR'),
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w800,
+                              color: isRest
+                                  ? (product.isVeg
+                                      ? const Color(0xFF15803D)
+                                      : restRed)
+                                  : const Color(0xFF92400E),
+                            ),
+                          ),
+                        ),
+                        const Spacer(),
+                        if (hasVenueSurcharge)
+                          Container(
+                            margin: const EdgeInsets.only(right: 6),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 5, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFEE2E2),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: Text(
+                              '+₹${profile.restaurantAlcoholSurcharge.toStringAsFixed(0)}',
+                              style: const TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFFB91C1C),
+                              ),
+                            ),
+                          ),
+                        if (hasHappyHour)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: Text(
+                              '₹${baseVenuePrice.toStringAsFixed(0)}',
+                              style: const TextStyle(
+                                fontSize: 13,
+                                decoration: TextDecoration.lineThrough,
+                                color: Color(0xFF64748B),
+                              ),
+                            ),
+                          ),
+                        Text(
+                          '₹${effPrice.toStringAsFixed(0)}',
+                          style: TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w800,
+                            color: product.section == 'bar'
+                                ? barDarkGold
+                                : restRed,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      product.name,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF111827),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            isOos
+                                ? 'OUT OF STOCK'
+                                : 'Stock: ${product.stockLeft} ${product.unit}',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                              color: isOos
+                                  ? const Color(0xFFC62828)
+                                  : product.isLowStock
+                                      ? const Color(0xFFC2410C)
+                                      : const Color(0xFF374151),
+                            ),
+                          ),
+                        ),
+                        if (canEditMenu)
+                          IconButton(
+                            tooltip: 'Edit ${product.name}',
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () => _openAddEditDishDialog(
+                                context, store,
+                                existing: product),
+                            icon: const Icon(Icons.edit, size: 18),
+                          ),
+                        if (!isOos)
+                          Wrap(
+                            spacing: 5,
+                            runSpacing: 4,
+                            children: [
+                              if (_isThirtyMlSpirit(product)) ...[
+                                _quickPourPill(
+                                  context,
+                                  store,
+                                  product,
+                                  30,
+                                  bg: const Color(0xFFFFFBEB),
+                                  border: barGold,
+                                  fg: const Color(0xFF92400E),
+                                ),
+                                _quickPourPill(
+                                  context,
+                                  store,
+                                  product,
+                                  60,
+                                  bg: const Color(0xFFFEF3C7),
+                                  border: barDarkGold,
+                                  fg: const Color(0xFF92400E),
+                                ),
+                                _quickPourPill(
+                                  context,
+                                  store,
+                                  product,
+                                  90,
+                                  bg: const Color(0xFFFFEDD5),
+                                  border: const Color(0xFFEA580C),
+                                  fg: const Color(0xFF9A3412),
+                                ),
+                              ] else
+                                InkWell(
+                                  onTap: () => _quickAddProduct(
+                                      context, store, product,
+                                      qty: 2),
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 8, vertical: 5),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFFEE2E2),
+                                      borderRadius: BorderRadius.circular(8),
+                                      border: Border.all(color: restRed),
+                                    ),
+                                    child: const Text(
+                                      '+2 Qty',
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: Color(0xFF991B1B),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              InkWell(
+                                onTap: () => _openOptionsNoteDialog(
+                                    context, store, product),
+                                borderRadius: BorderRadius.circular(8),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 10, vertical: 5),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFF1F5F9),
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(
+                                        color: const Color(0xFF94A3B8)),
+                                  ),
+                                  child: const Text(
+                                    '+ Opt',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.bold,
+                                      color: Color(0xFF111827),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDesktopProductCard(
+    BuildContext context,
+    POSStore store,
+    Product product, {
+    required StoreProfile profile,
+    required bool canEditMenu,
+    required Color barGold,
+    required Color barDarkGold,
+    required Color restRed,
+  }) {
+    final isRest = product.section == 'restaurant';
+    final effPrice = store.effectivePriceForProduct(product);
+    final baseVenuePrice = store.venueBasePriceForProduct(product);
+    final hasVenueSurcharge = store.venueAlcoholSurchargeForProduct(product) > 0;
+    final hasHappyHour = effPrice < baseVenuePrice;
+    final isOos = product.isOutOfStock;
+
+    return InkWell(
+      onTap: () => _quickAddProduct(context, store, product),
+      borderRadius: BorderRadius.circular(16),
+      child: Opacity(
+        opacity: isOos ? 0.55 : 1.0,
+        child: Container(
+          decoration: BoxDecoration(
+            color: isOos ? const Color(0xFFFEF2F2) : Colors.white,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: isOos
+                  ? const Color(0xFFC62828)
+                  : product.isLowStock
+                      ? const Color(0xFFC2410C)
+                      : product.isImminentLowStock
+                          ? const Color(0xFFD97706)
+                          : const Color(0xFFCBD5E1),
+              width: (isOos || product.isLowStock || product.isImminentLowStock)
+                  ? 2.0
+                  : 1.5,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: ClipRRect(
+                  borderRadius:
+                      const BorderRadius.vertical(top: Radius.circular(14)),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Container(
+                        color: isRest ? const Color(0xFFF3F4F6) : Colors.white,
+                        padding:
+                            isRest ? EdgeInsets.zero : const EdgeInsets.all(8),
+                        child: Image.asset(
+                          'assets/images/${product.id}.jpg',
+                          fit: isRest ? BoxFit.cover : BoxFit.contain,
+                          errorBuilder: (_, _, _) => Container(
+                            color: const Color(0xFFF1F5F9),
+                            child: Icon(
+                              product.type == 'bar'
+                                  ? Icons.local_bar
+                                  : Icons.restaurant,
+                              size: 42,
+                              color: const Color(0xFF64748B),
+                            ),
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        top: 8,
+                        right: 8,
+                        child: Row(
+                          children: [
+                            if (canEditMenu)
+                              Semantics(
+                                button: true,
+                                label: 'Edit ${product.name}',
+                                child: InkWell(
+                                  onTap: () => _openAddEditDishDialog(
+                                      context, store,
+                                      existing: product),
+                                  child: Container(
+                                    padding: const EdgeInsets.all(6),
+                                    margin: const EdgeInsets.only(right: 6),
+                                    decoration: BoxDecoration(
+                                      color: Colors.white,
+                                      borderRadius: BorderRadius.circular(8),
+                                      border: Border.all(
+                                          color: const Color(0xFF94A3B8)),
+                                    ),
+                                    child: const Icon(Icons.edit,
+                                        size: 16, color: Color(0xFF111827)),
+                                  ),
+                                ),
+                              ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(
+                                  color: isRest
+                                      ? (product.isVeg
+                                          ? const Color(0xFF15803D)
+                                          : restRed)
+                                      : barDarkGold,
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (isRest) ...[
+                                    Icon(
+                                      Icons.circle,
+                                      size: 9,
+                                      color: product.isVeg
+                                          ? const Color(0xFF15803D)
+                                          : restRed,
+                                    ),
+                                    const SizedBox(width: 4),
+                                  ],
+                                  Text(
+                                    isRest
+                                        ? (product.isVeg ? 'VEG' : 'NON-VEG')
+                                        : (product.unit == 'ml'
+                                            ? '${product.deductionPerUnit}ml'
+                                            : 'BAR'),
+                                    style: TextStyle(
+                                      color: isRest
+                                          ? (product.isVeg
+                                              ? const Color(0xFF15803D)
+                                              : restRed)
+                                          : const Color(0xFF92400E),
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                child: Column(
+                  children: [
+                    Text(
+                      product.name,
+                      textAlign: TextAlign.center,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF111827),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        if (hasVenueSurcharge)
+                          Container(
+                            margin: const EdgeInsets.only(right: 6),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 5, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFEE2E2),
+                              borderRadius: BorderRadius.circular(5),
+                            ),
+                            child: Text(
+                              '+₹${profile.restaurantAlcoholSurcharge.toStringAsFixed(0)}',
+                              style: const TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFFB91C1C),
+                              ),
+                            ),
+                          ),
+                        if (hasHappyHour)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: Text(
+                              '₹${baseVenuePrice.toStringAsFixed(0)}',
+                              style: const TextStyle(
+                                fontSize: 13,
+                                decoration: TextDecoration.lineThrough,
+                                color: Color(0xFF64748B),
+                              ),
+                            ),
+                          ),
+                        Text(
+                          '₹${effPrice.toStringAsFixed(0)}',
+                          style: TextStyle(
+                            fontSize: 19,
+                            fontWeight: FontWeight.w800,
+                            color: product.section == 'bar'
+                                ? barDarkGold
+                                : restRed,
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (_isThirtyMlSpirit(product)) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        'Tap: ${store.quickPourMl == 750 ? '750ml' : '${store.quickPourMl}ml'} ₹${store.pourPrice(product, store.quickPourMl).toStringAsFixed(0)}',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF475569),
+                        ),
+                      ),
+                    ],
+                    if (!isOos) ...[
+                      const SizedBox(height: 6),
+                      Wrap(
+                        alignment: WrapAlignment.center,
+                        spacing: 4,
+                        runSpacing: 4,
+                        children: [
+                          if (_isThirtyMlSpirit(product)) ...[
+                            _quickPourPill(
+                              context,
+                              store,
+                              product,
+                              30,
+                              bg: const Color(0xFFFFFBEB),
+                              border: barGold,
+                              fg: const Color(0xFF92400E),
+                            ),
+                            _quickPourPill(
+                              context,
+                              store,
+                              product,
+                              60,
+                              bg: const Color(0xFFFEF3C7),
+                              border: barDarkGold,
+                              fg: const Color(0xFF92400E),
+                            ),
+                            _quickPourPill(
+                              context,
+                              store,
+                              product,
+                              90,
+                              bg: const Color(0xFFFFEDD5),
+                              border: const Color(0xFFEA580C),
+                              fg: const Color(0xFF9A3412),
+                            ),
+                          ] else
+                            InkWell(
+                              onTap: () => _quickAddProduct(
+                                  context, store, product,
+                                  qty: 2),
+                              borderRadius: BorderRadius.circular(8),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 7, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFFEE2E2),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(color: restRed),
+                                ),
+                                child: const Text(
+                                  '+2 Qty',
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFF991B1B),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          InkWell(
+                            onTap: () => _openOptionsNoteDialog(
+                                context, store, product),
+                            borderRadius: BorderRadius.circular(8),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF1F5F9),
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(
+                                    color: const Color(0xFF94A3B8)),
+                              ),
+                              child: const Text(
+                                '+ Opt',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.bold,
+                                  color: Color(0xFF111827),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                    const SizedBox(height: 8),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(4),
+                      child: LinearProgressIndicator(
+                        value: product.stockRatio,
+                        minHeight: 6,
+                        backgroundColor: const Color(0xFFE2E8F0),
+                        color: product.isLowStock
+                            ? const Color(0xFFC2410C)
+                            : (product.section == 'bar' ? barDarkGold : restRed),
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      isOos
+                          ? 'OUT OF STOCK'
+                          : 'Stock: ${product.stockLeft} / ${product.maxStock} ${product.unit}',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                        color: isOos
+                            ? const Color(0xFFC62828)
+                            : product.isLowStock
+                                ? const Color(0xFFC2410C)
+                                : const Color(0xFF374151),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -4007,8 +4239,14 @@ class _CartSectionState extends State<CartSection> {
                 top: BorderSide(color: Color(0xFFCBD5E1), width: 1.5),
               ),
             ),
-            child: Column(
-              children: [
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.of(context).size.height * 0.62,
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
                 // Guest CRM & Coupon selector
                 Row(
                   children: [
@@ -4099,11 +4337,14 @@ class _CartSectionState extends State<CartSection> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const Text('Items Total',
-                        style: TextStyle(
-                            color: Color(0xFF374151),
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600)),
+                    const Expanded(
+                      child: Text('Items Total',
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              color: Color(0xFF374151),
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600)),
+                    ),
                     Text('₹${store.cartSubtotal.toStringAsFixed(2)}',
                         style: const TextStyle(
                             fontSize: 15, fontWeight: FontWeight.w700)),
@@ -4114,7 +4355,7 @@ class _CartSectionState extends State<CartSection> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Flexible(
+                      Expanded(
                         child: Text(
                           'Coupon (${store.appliedCoupon?.code ?? 'PROMO'})',
                           overflow: TextOverflow.ellipsis,
@@ -4138,7 +4379,7 @@ class _CartSectionState extends State<CartSection> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Flexible(
+                      Expanded(
                         child: Text(
                           store.isCompBill
                               ? '100% Comp (${store.adHocDiscountReason})'
@@ -4164,12 +4405,15 @@ class _CartSectionState extends State<CartSection> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(
-                          store.storeProfile.liquorTaxPercent > 0
-                              ? 'Bar Liquor (${store.storeProfile.liquorTaxLabel})'
-                              : 'Liquor / Alcohol (No GST)',
-                          style:
-                              const TextStyle(color: Color(0xFF374151), fontSize: 13)),
+                      Expanded(
+                        child: Text(
+                            store.storeProfile.liquorTaxPercent > 0
+                                ? 'Bar Liquor (${store.storeProfile.liquorTaxLabel})'
+                                : 'Liquor / Alcohol (No GST)',
+                            overflow: TextOverflow.ellipsis,
+                            style:
+                                const TextStyle(color: Color(0xFF374151), fontSize: 13)),
+                      ),
                       Text(
                           '₹${store.cartAlcoholSubtotal.toStringAsFixed(2)}',
                           style: const TextStyle(
@@ -4182,10 +4426,13 @@ class _CartSectionState extends State<CartSection> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(
-                          '${store.storeProfile.liquorTaxLabel} (${store.storeProfile.liquorTaxPercent.toStringAsFixed(1)}%)',
-                          style:
-                              const TextStyle(color: Color(0xFF374151), fontSize: 13)),
+                      Expanded(
+                        child: Text(
+                            '${store.storeProfile.liquorTaxLabel} (${store.storeProfile.liquorTaxPercent.toStringAsFixed(1)}%)',
+                            overflow: TextOverflow.ellipsis,
+                            style:
+                                const TextStyle(color: Color(0xFF374151), fontSize: 13)),
+                      ),
                       Text(
                           '₹${store.cartLiquorTax.toStringAsFixed(2)}',
                           style: const TextStyle(
@@ -4197,12 +4444,15 @@ class _CartSectionState extends State<CartSection> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(
-                        store.cartAlcoholSubtotal > 0
-                            ? 'Food GST (5%)'
-                            : 'GST Tax (5%)',
-                        style: const TextStyle(
-                            color: Color(0xFF374151), fontSize: 14)),
+                    Expanded(
+                      child: Text(
+                          store.cartAlcoholSubtotal > 0
+                              ? 'Food GST (5%)'
+                              : 'GST Tax (5%)',
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              color: Color(0xFF374151), fontSize: 14)),
+                    ),
                     Text(
                         '₹${(store.cartCGST + store.cartSGST).toStringAsFixed(2)}',
                         style: const TextStyle(
@@ -4212,18 +4462,23 @@ class _CartSectionState extends State<CartSection> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Row(
-                      children: [
-                        Checkbox(
-                          value: store.includeServiceCharge,
-                          onChanged: (v) =>
-                              store.toggleServiceCharge(v ?? false),
-                          visualDensity: VisualDensity.compact,
-                        ),
-                        const Text('Service Charge (5%)',
-                            style: TextStyle(
-                                color: Color(0xFF374151), fontSize: 14)),
-                      ],
+                    Expanded(
+                      child: Row(
+                        children: [
+                          Checkbox(
+                            value: store.includeServiceCharge,
+                            onChanged: (v) =>
+                                store.toggleServiceCharge(v ?? false),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          const Flexible(
+                            child: Text('Service Charge (5%)',
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                    color: Color(0xFF374151), fontSize: 14)),
+                          ),
+                        ],
+                      ),
                     ),
                     Text('₹${store.cartServiceCharge.toStringAsFixed(2)}',
                         style: const TextStyle(
@@ -4238,12 +4493,15 @@ class _CartSectionState extends State<CartSection> {
                         onChanged: (v) => store.toggleCartCourseHold(v ?? false),
                         visualDensity: VisualDensity.compact,
                       ),
-                      const Text(
-                        'Hold Kitchen Course (Fire Later on KDS)',
-                        style: TextStyle(
-                          color: Color(0xFF92400E),
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
+                      const Expanded(
+                        child: Text(
+                          'Hold Kitchen Course (Fire Later on KDS)',
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: Color(0xFF92400E),
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
                       ),
                     ],
@@ -4252,9 +4510,12 @@ class _CartSectionState extends State<CartSection> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text('Round-Off',
-                          style:
-                              TextStyle(color: Color(0xFF475569), fontSize: 13)),
+                      const Expanded(
+                        child: Text('Round-Off',
+                            overflow: TextOverflow.ellipsis,
+                            style:
+                                TextStyle(color: Color(0xFF475569), fontSize: 13)),
+                      ),
                       Text(
                         '${store.cartRoundOff >= 0 ? '+' : '-'}₹${store.cartRoundOff.abs().toStringAsFixed(2)}',
                         style: const TextStyle(
@@ -4267,17 +4528,27 @@ class _CartSectionState extends State<CartSection> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const Text('Total to Pay',
-                        style: TextStyle(
-                            fontSize: 20,
+                    const Expanded(
+                      child: Text('Total to Pay',
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF111827))),
+                    ),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerRight,
+                        child: Text(
+                          '₹${store.cartGrandTotal.toStringAsFixed(2)}',
+                          style: TextStyle(
+                            fontSize: 24,
                             fontWeight: FontWeight.w800,
-                            color: Color(0xFF111827))),
-                    Text(
-                      '₹${store.cartGrandTotal.toStringAsFixed(2)}',
-                      style: TextStyle(
-                        fontSize: 24,
-                        fontWeight: FontWeight.w800,
-                        color: accentColor,
+                            color: accentColor,
+                          ),
+                        ),
                       ),
                     ),
                   ],
@@ -4339,7 +4610,9 @@ class _CartSectionState extends State<CartSection> {
                     ],
                   ),
                 ),
-              ],
+                  ],
+                ),
+              ),
             ),
           ),
         ],

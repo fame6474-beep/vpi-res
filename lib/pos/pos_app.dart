@@ -417,7 +417,7 @@ class PosMainLayout extends StatelessWidget {
     final isBar = store.activeSection == 'bar';
     final width = MediaQuery.of(context).size.width;
     final isMobile = width < 760;
-    final isCompact = width < 1020;
+    final isCompact = width < 1260;
 
     final profile = store.storeProfile;
     final visibleOpenOrders = store.openOrders
@@ -947,7 +947,7 @@ class PosMainLayout extends StatelessWidget {
           : Row(
               children: [
                 NavigationRail(
-                  minWidth: 108,
+                  minWidth: isCompact ? 80 : 108,
                   backgroundColor: Colors.white,
                   indicatorColor: const Color(0xFFC62828),
                   selectedIndex: safeIndex,
