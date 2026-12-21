@@ -79,7 +79,12 @@ class _PdfPreviewDialogState extends State<PdfPreviewDialog> {
   Future<void> _applyGuestNameEdit([String? overrideName]) async {
     final regenerator = widget.onRegenerateWithGuestName;
     if (regenerator == null || _savingGuestName) return;
-    final raw = (overrideName ?? _guestNameController.text).trim();
+    final raw = (overrideName ?? _guestNameController.text)
+        .replaceAll('\r\n', '\n')
+        .split('\n')
+        .map((line) => line.trim())
+        .where((line) => line.isNotEmpty)
+        .join('\n');
     final fallbackName = (widget.defaultInvoiceGuestName ?? '').trim();
     final effectiveName = raw.isNotEmpty ? raw : fallbackName;
 
@@ -274,52 +279,65 @@ class _PdfPreviewDialogState extends State<PdfPreviewDialog> {
                 ),
                 child: _editingGuestName
                     ? Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Icon(Icons.badge_outlined, size: 17, color: AppTheme.primary),
+                          const Padding(
+                            padding: EdgeInsets.only(top: 10),
+                            child: Icon(Icons.badge_outlined, size: 17, color: AppTheme.primary),
+                          ),
                           const SizedBox(width: 8),
                           Expanded(
-                            child: SizedBox(
-                              height: 36,
-                              child: TextField(
-                                controller: _guestNameController,
-                                autofocus: true,
-                                enabled: !_savingGuestName,
-                                style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
-                                decoration: const InputDecoration(
-                                  hintText: 'Enter guest / company name for checkout bill',
-                                  contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                                  filled: true,
-                                  fillColor: Colors.white,
-                                ),
-                                onSubmitted: (_) => _applyGuestNameEdit(),
+                            child: TextField(
+                              controller: _guestNameController,
+                              autofocus: true,
+                              enabled: !_savingGuestName,
+                              keyboardType: TextInputType.multiline,
+                              textInputAction: TextInputAction.newline,
+                              minLines: 2,
+                              maxLines: 4,
+                              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
+                              decoration: const InputDecoration(
+                                hintText: 'Guest Name\nCompany Name / GSTIN (press Enter for next line)',
+                                helperText: 'Press Enter to go to the next line, then click Update Bill.',
+                                helperStyle: TextStyle(fontSize: 10.5, color: AppTheme.textMuted),
+                                isDense: true,
+                                contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                filled: true,
+                                fillColor: Colors.white,
                               ),
                             ),
                           ),
                           const SizedBox(width: 8),
-                          ElevatedButton.icon(
-                            onPressed: _savingGuestName ? null : () => _applyGuestNameEdit(),
-                            icon: const Icon(Icons.check, size: 15),
-                            label: Text(
-                              _savingGuestName ? 'Updating...' : 'Update Bill',
-                              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
-                            ),
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: AppTheme.primaryContainer,
-                              foregroundColor: Colors.white,
-                              elevation: 0,
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                          Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: ElevatedButton.icon(
+                              onPressed: _savingGuestName ? null : () => _applyGuestNameEdit(),
+                              icon: const Icon(Icons.check, size: 15),
+                              label: Text(
+                                _savingGuestName ? 'Updating...' : 'Update Bill',
+                                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                              ),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: AppTheme.primaryContainer,
+                                foregroundColor: Colors.white,
+                                elevation: 0,
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                              ),
                             ),
                           ),
                           const SizedBox(width: 6),
-                          TextButton(
-                            onPressed: _savingGuestName
-                                ? null
-                                : () => setState(() {
-                                      _guestNameController.text = _currentGuestName;
-                                      _editingGuestName = false;
-                                    }),
-                            child: const Text('Cancel', style: TextStyle(fontSize: 11.5, color: AppTheme.textMuted)),
+                          Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: TextButton(
+                              onPressed: _savingGuestName
+                                  ? null
+                                  : () => setState(() {
+                                        _guestNameController.text = _currentGuestName;
+                                        _editingGuestName = false;
+                                      }),
+                              child: const Text('Cancel', style: TextStyle(fontSize: 11.5, color: AppTheme.textMuted)),
+                            ),
                           ),
                         ],
                       )
@@ -331,8 +349,12 @@ class _PdfPreviewDialogState extends State<PdfPreviewDialog> {
                         children: [
                           Row(
                             mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              const Icon(Icons.person_outline, size: 16, color: AppTheme.primary),
+                              const Padding(
+                                padding: EdgeInsets.only(top: 1),
+                                child: Icon(Icons.person_outline, size: 16, color: AppTheme.primary),
+                              ),
                               const SizedBox(width: 6),
                               const Text(
                                 'Checkout Bill Guest: ',
@@ -341,6 +363,8 @@ class _PdfPreviewDialogState extends State<PdfPreviewDialog> {
                               Flexible(
                                 child: Text(
                                   _currentGuestName.isNotEmpty ? _currentGuestName : 'Guest',
+                                  maxLines: 3,
+                                  softWrap: true,
                                   style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
                                   overflow: TextOverflow.ellipsis,
                                 ),

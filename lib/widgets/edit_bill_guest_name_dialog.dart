@@ -90,12 +90,17 @@ Future<Reservation?> editAndSaveBillGuestName(
               TextField(
                 controller: controller,
                 autofocus: true,
-                textInputAction: TextInputAction.done,
-                onSubmitted: (v) => Navigator.pop(ctx, v),
+                keyboardType: TextInputType.multiline,
+                textInputAction: TextInputAction.newline,
+                minLines: 2,
+                maxLines: 4,
                 style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                 decoration: InputDecoration(
-                  hintText: fresh.guestName,
-                  prefixIcon: const Icon(Icons.person_outline, size: 17),
+                  hintText: '${fresh.guestName}\nCompany Name / GSTIN (press Enter for next line)',
+                  prefixIcon: const Padding(
+                    padding: EdgeInsets.only(bottom: 18),
+                    child: Icon(Icons.person_outline, size: 17),
+                  ),
                   isDense: true,
                   contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
@@ -103,7 +108,7 @@ Future<Reservation?> editAndSaveBillGuestName(
               ),
               const SizedBox(height: 8),
               const Text(
-                'Only updates the hotel room checkout bill & GST Tax Invoice holder name. Booking history & CRM guest profile stay unchanged.',
+                'Press Enter to add a Company Name or details on the next line. Only updates this hotel room checkout bill & GST Tax Invoice.',
                 style: TextStyle(fontSize: 10.5, color: Color(0xFF64748B)),
               ),
             ],
@@ -142,7 +147,12 @@ Future<Reservation?> editAndSaveBillGuestName(
 
   if (submittedName == null) return null;
 
-  final trimmed = submittedName.trim();
+  final trimmed = submittedName
+      .replaceAll('\r\n', '\n')
+      .split('\n')
+      .map((line) => line.trim())
+      .where((line) => line.isNotEmpty)
+      .join('\n');
   final String? normalizedOverride =
       (trimmed.isEmpty || trimmed == fresh.guestName.trim()) ? null : trimmed;
 

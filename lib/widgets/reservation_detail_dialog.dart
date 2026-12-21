@@ -1081,10 +1081,14 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
                     const SizedBox(height: 4),
                     TextField(
                       controller: billGuestCtrl,
+                      keyboardType: TextInputType.multiline,
+                      textInputAction: TextInputAction.newline,
+                      minLines: 2,
+                      maxLines: 4,
                       style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
                       decoration: InputDecoration(
-                        hintText: 'Guest / company name printed on checkout Tax Invoice',
-                        helperText: 'Applies only to this hotel room checkout bill.',
+                        hintText: 'Guest Name\nCompany Name / GSTIN (press Enter for next line)',
+                        helperText: 'Press Enter for a second line (company name). Applies only to this checkout bill.',
                         helperStyle: const TextStyle(fontSize: 10.5, color: Color(0xFF64748B)),
                         contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                         suffixIcon: billGuestCtrl.text.trim() != fresh.guestName.trim()

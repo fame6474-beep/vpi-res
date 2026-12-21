@@ -978,10 +978,14 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
                       const SizedBox(height: 4),
                       TextField(
                         controller: billGuestController,
+                        keyboardType: TextInputType.multiline,
+                        textInputAction: TextInputAction.newline,
+                        minLines: 2,
+                        maxLines: 4,
                         style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
                         decoration: InputDecoration(
-                          hintText: 'Guest / company name printed on checkout Tax Invoice',
-                          helperText: 'Applies only to this hotel room checkout bill.',
+                          hintText: 'Guest Name\nCompany Name / GSTIN (press Enter for next line)',
+                          helperText: 'Press Enter for a second line (company name). Applies only to this checkout bill.',
                           helperStyle: const TextStyle(fontSize: 10.5, color: AppTheme.textMuted),
                           contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                           suffixIcon: billGuestController.text.trim() != res.guestName.trim()

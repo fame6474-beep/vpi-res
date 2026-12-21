@@ -97,13 +97,22 @@ void main() {
       await tester.tap(find.text('Edit Guest Name'));
       await tester.pump();
 
-      await tester.enterText(find.byType(TextField), 'Kerala Coast Holidays');
+      final editorField = tester.widget<TextField>(find.byType(TextField));
+      expect(editorField.keyboardType, equals(TextInputType.multiline));
+      expect(editorField.textInputAction, equals(TextInputAction.newline));
+      expect(editorField.onSubmitted, isNull);
+      expect(editorField.maxLines, greaterThan(1));
+
+      await tester.enterText(
+        find.byType(TextField),
+        'Suvadeep Basu\nTeressa Holidays',
+      );
       await tester.tap(find.text('Update Bill'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
 
-      expect(regeneratedWith, equals('Kerala Coast Holidays'));
-      expect(find.text('Kerala Coast Holidays'), findsOneWidget);
+      expect(regeneratedWith, equals('Suvadeep Basu\nTeressa Holidays'));
+      expect(find.text('Suvadeep Basu\nTeressa Holidays'), findsOneWidget);
       expect(find.text('Reset'), findsOneWidget);
 
       await tester.tap(find.text('Reset'));
@@ -164,6 +173,10 @@ void main() {
 
       expect(find.text('Edit Checkout Bill Holder Name'), findsOneWidget);
       expect(find.text('Save Bill Name'), findsOneWidget);
+      final modalField = tester.widget<TextField>(find.byType(TextField));
+      expect(modalField.keyboardType, equals(TextInputType.multiline));
+      expect(modalField.textInputAction, equals(TextInputAction.newline));
+      expect(modalField.onSubmitted, isNull);
       expect(tester.takeException(), isNull);
     });
   });

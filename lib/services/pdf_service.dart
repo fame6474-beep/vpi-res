@@ -11,6 +11,50 @@ import '../widgets/pdf_preview_dialog.dart';
 import 'api_service.dart';
 
 class PdfService {
+  /// Splits multi-line bill holder name (e.g. Guest Name on line 1, Company / GSTIN on lines 2+)
+  /// into styled PDF text widgets under `BILLED TO`.
+  static List<pw.Widget> _buildBilledToNameLines(String rawName) {
+    final lines = rawName
+        .replaceAll('\r\n', '\n')
+        .split('\n')
+        .map((l) => l.trim())
+        .where((l) => l.isNotEmpty)
+        .toList();
+    if (lines.isEmpty) {
+      return [
+        pw.Text(
+          'Guest',
+          style: pw.TextStyle(
+            fontSize: 11,
+            fontWeight: pw.FontWeight.bold,
+            color: PdfColor.fromHex('#0F172A'),
+          ),
+        ),
+      ];
+    }
+    return [
+      pw.Text(
+        lines.first,
+        style: pw.TextStyle(
+          fontSize: 11,
+          fontWeight: pw.FontWeight.bold,
+          color: PdfColor.fromHex('#0F172A'),
+        ),
+      ),
+      for (final extra in lines.skip(1)) ...[
+        pw.SizedBox(height: 1.5),
+        pw.Text(
+          extra,
+          style: pw.TextStyle(
+            fontSize: 10,
+            fontWeight: pw.FontWeight.bold,
+            color: PdfColor.fromHex('#1E293B'),
+          ),
+        ),
+      ],
+    ];
+  }
+
   /// Loads bundled local Roboto fonts first so PDF export stays 100% offline-ready.
   static Future<({pw.Font? regular, pw.Font? bold, pw.Font? fallback})> _loadPdfFonts() async {
     try {
@@ -433,14 +477,7 @@ class PdfService {
                           ),
                         ),
                         pw.SizedBox(height: 5),
-                        pw.Text(
-                          primary.effectiveInvoiceGuestName,
-                          style: pw.TextStyle(
-                            fontSize: 11,
-                            fontWeight: pw.FontWeight.bold,
-                            color: PdfColor.fromHex('#0F172A'),
-                          ),
-                        ),
+                        ..._buildBilledToNameLines(primary.effectiveInvoiceGuestName),
                         pw.SizedBox(height: 2),
                         pw.Text(
                           'Mobile: ${primary.guestPhone != null && primary.guestPhone!.isNotEmpty ? primary.guestPhone : "9746541654"}',
@@ -934,14 +971,7 @@ class PdfService {
                           ),
                         ),
                         pw.SizedBox(height: 5),
-                        pw.Text(
-                          reservation.effectiveInvoiceGuestName,
-                          style: pw.TextStyle(
-                            fontSize: 11,
-                            fontWeight: pw.FontWeight.bold,
-                            color: PdfColor.fromHex('#0F172A'),
-                          ),
-                        ),
+                        ..._buildBilledToNameLines(reservation.effectiveInvoiceGuestName),
                         pw.SizedBox(height: 2),
                         pw.Text(
                           'Mobile: ${reservation.guestPhone != null && reservation.guestPhone!.isNotEmpty ? reservation.guestPhone : "9746541654"}',
