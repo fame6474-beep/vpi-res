@@ -165,6 +165,8 @@ class Reservation {
   final bool idVerified;
   final String? invoiceNumber;
   final String? invoiceGuestName;
+  final double paidAmount;
+  final List<Map<String, dynamic>> paymentHistory;
   final String? checkoutPaymentMethod;
   final String? checkoutNotes;
   final String? photoUrl;
@@ -222,8 +224,15 @@ class Reservation {
         if (cm.isNotEmpty) return cm;
       }
     }
+    if (paymentHistory.isNotEmpty) {
+      final lastMethod = (paymentHistory.last['method'] ?? '').toString().trim();
+      if (lastMethod.isNotEmpty) return lastMethod;
+    }
     if (paymentStatus.trim().toUpperCase() == 'PAID') {
       return 'Pre-Paid';
+    }
+    if (paymentStatus.trim().toUpperCase() == 'PARTIAL') {
+      return 'Partial';
     }
     return 'Pending';
   }
@@ -393,6 +402,8 @@ class Reservation {
     this.idVerified = false,
     this.invoiceNumber,
     this.invoiceGuestName,
+    this.paidAmount = 0.0,
+    this.paymentHistory = const [],
     this.checkoutPaymentMethod,
     this.checkoutNotes,
     this.photoUrl,
@@ -426,10 +437,50 @@ class Reservation {
           ? 0.0
           : additionalCharges);
 
-  bool get hasUnpaidExtras => unpaidExtraChargesTotal > 0.01;
+  bool get isPaid => paymentStatus.trim().toUpperCase() == 'PAID';
 
-  double get unpaidBalanceTotal =>
-      (paymentStatus != 'PAID' ? totalAmount : 0.0) + unpaidExtraChargesTotal;
+  bool get isPartial =>
+      !isPaid &&
+      (paymentStatus.trim().toUpperCase() == 'PARTIAL' ||
+          paidAmount > 0.01 ||
+          settledExtraChargesTotal > 0.01);
+
+  double get settledExtraChargesTotal => extraCharges.isNotEmpty
+      ? extraCharges.fold<double>(
+          0.0,
+          (s, c) =>
+              s +
+              (c['settled'] == true
+                  ? ((c['amount'] as num?)?.toDouble() ?? 0.0)
+                  : 0.0),
+        )
+      : (status == 'CHECKED_OUT' && isPaid ? additionalCharges : 0.0);
+
+  double get effectiveRoomPaidAmount =>
+      isPaid ? totalAmount : paidAmount.clamp(0.0, totalAmount);
+
+  double get unpaidRoomAmount {
+    final rem = totalAmount - effectiveRoomPaidAmount;
+    return rem <= 0.01 ? 0.0 : rem;
+  }
+
+  double get partialExtrasCredit =>
+      paidAmount > totalAmount ? (paidAmount - totalAmount).clamp(0.0, unpaidExtraChargesTotal) : 0.0;
+
+  double get effectivePaidTotal {
+    if (isPaid) {
+      return (totalAmount + settledExtraChargesTotal + partialExtrasCredit)
+          .clamp(0.0, grandTotal);
+    }
+    return (paidAmount + settledExtraChargesTotal).clamp(0.0, grandTotal);
+  }
+
+  bool get hasUnpaidExtras => (unpaidExtraChargesTotal - partialExtrasCredit) > 0.01;
+
+  double get unpaidBalanceTotal {
+    final remaining = grandTotal - effectivePaidTotal;
+    return remaining <= 0.01 ? 0.0 : remaining;
+  }
 
   double get grandTotal => totalAmount + extraChargesTotal;
 
@@ -477,6 +528,13 @@ class Reservation {
       idVerified: json['idVerified'] == true || (json['idScanUrl'] != null && json['idScanUrl'].toString().isNotEmpty) || (json['idScanBackUrl'] != null && json['idScanBackUrl'].toString().isNotEmpty),
       invoiceNumber: json['invoiceNumber']?.toString(),
       invoiceGuestName: json['invoiceGuestName']?.toString(),
+      paidAmount: (json['paidAmount'] as num?)?.toDouble() ?? 0.0,
+      paymentHistory: (json['paymentHistory'] is List)
+          ? (json['paymentHistory'] as List)
+              .whereType<Map>()
+              .map((p) => Map<String, dynamic>.from(p))
+              .toList()
+          : const [],
       checkoutPaymentMethod: json['checkoutPaymentMethod']?.toString(),
       checkoutNotes: json['checkoutNotes']?.toString(),
       photoUrl: json['photoUrl']?.toString(),
@@ -527,6 +585,8 @@ class Reservation {
     'invoiceNumber': invoiceNumber,
     if (invoiceGuestName != null && invoiceGuestName!.trim().isNotEmpty)
       'invoiceGuestName': invoiceGuestName!.trim(),
+    if (paidAmount > 0) 'paidAmount': paidAmount,
+    if (paymentHistory.isNotEmpty) 'paymentHistory': paymentHistory,
     if (checkoutPaymentMethod != null &&
         checkoutPaymentMethod!.trim().isNotEmpty)
       'checkoutPaymentMethod': checkoutPaymentMethod!.trim(),
@@ -567,8 +627,11 @@ class Reservation {
     String? idProofNumber,
     bool? idVerified,
     String? invoiceNumber,
+    bool clearInvoiceNumber = false,
     String? invoiceGuestName,
     bool clearInvoiceGuestName = false,
+    double? paidAmount,
+    List<Map<String, dynamic>>? paymentHistory,
     String? checkoutPaymentMethod,
     String? checkoutNotes,
     String? photoUrl,
@@ -605,10 +668,14 @@ class Reservation {
       idScanType: idScanType ?? this.idScanType,
       idProofNumber: idProofNumber ?? this.idProofNumber,
       idVerified: idVerified ?? this.idVerified,
-      invoiceNumber: invoiceNumber ?? this.invoiceNumber,
+      invoiceNumber: clearInvoiceNumber
+          ? null
+          : (invoiceNumber ?? this.invoiceNumber),
       invoiceGuestName: clearInvoiceGuestName
           ? null
           : (invoiceGuestName ?? this.invoiceGuestName),
+      paidAmount: paidAmount ?? this.paidAmount,
+      paymentHistory: paymentHistory ?? this.paymentHistory,
       checkoutPaymentMethod:
           checkoutPaymentMethod ?? this.checkoutPaymentMethod,
       checkoutNotes: checkoutNotes ?? this.checkoutNotes,

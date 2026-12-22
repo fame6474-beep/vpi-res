@@ -12,6 +12,7 @@ import '../utils/camera_helper.dart';
 import 'guest_photo_viewer.dart';
 import 'document_preview_dialog.dart';
 import 'edit_bill_guest_name_dialog.dart';
+import 'record_room_payment_dialog.dart';
 
 class ReservationDetailDialog extends StatefulWidget {
   final Reservation reservation;
@@ -144,6 +145,18 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
           }
           widget.onRefresh();
         },
+        onInvoiceNumberChanged: (updatedNumber) {
+          if (!mounted) return;
+          if (_res.id == primaryId) {
+            setState(() {
+              _res = _res.copyWith(
+                invoiceNumber: updatedNumber,
+                clearInvoiceNumber: updatedNumber == null || updatedNumber.trim().isEmpty,
+              );
+            });
+          }
+          widget.onRefresh();
+        },
       );
     } catch (e) {
       if (mounted) {
@@ -167,6 +180,16 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
             _res = _res.copyWith(
               invoiceGuestName: updatedName,
               clearInvoiceGuestName: updatedName == null || updatedName.trim().isEmpty,
+            );
+          });
+          widget.onRefresh();
+        },
+        onInvoiceNumberChanged: (updatedNumber) {
+          if (!mounted) return;
+          setState(() {
+            _res = _res.copyWith(
+              invoiceNumber: updatedNumber,
+              clearInvoiceNumber: updatedNumber == null || updatedNumber.trim().isEmpty,
             );
           });
           widget.onRefresh();
@@ -242,6 +265,16 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
                       _res = _res.copyWith(
                         invoiceGuestName: updatedName,
                         clearInvoiceGuestName: updatedName == null || updatedName.trim().isEmpty,
+                      );
+                    });
+                    widget.onRefresh();
+                  },
+                  onInvoiceNumberChanged: (updatedNumber) {
+                    if (!mounted) return;
+                    setState(() {
+                      _res = _res.copyWith(
+                        invoiceNumber: updatedNumber,
+                        clearInvoiceNumber: updatedNumber == null || updatedNumber.trim().isEmpty,
                       );
                     });
                     widget.onRefresh();
@@ -986,10 +1019,9 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
       _extraCharges = List<Map<String, dynamic>>.from(fresh.extraCharges);
     });
 
-    final double unpaidRoom =
-        fresh.paymentStatus == 'PAID' ? 0.0 : fresh.totalAmount;
+    final double unpaidRoom = fresh.unpaidRoomAmount;
     final double unpaidExtras = fresh.unpaidExtraChargesTotal;
-    final double dueNow = unpaidRoom + unpaidExtras;
+    final double dueNow = fresh.unpaidBalanceTotal;
     final double total = fresh.totalAmount + fresh.extraChargesTotal;
 
     String collectMethod = (fresh.checkoutPaymentMethod != null &&
@@ -998,9 +1030,11 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
         : (dueNow > 0.01 ? 'UPI' : 'Pre-Paid');
     bool confirmed = dueNow <= 0.01;
     String? editedBillGuestName;
+    String? editedBillNumber;
 
     setState(() => _loading = false);
     final billGuestCtrl = TextEditingController(text: fresh.effectiveInvoiceGuestName);
+    final billNumberCtrl = TextEditingController(text: (fresh.invoiceNumber ?? '').trim());
     bool? proceed;
     try {
       proceed = await showDialog<bool>(
@@ -1061,7 +1095,7 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
                           const SizedBox(height: 4),
                           Text(
                             dueNow > 0.01
-                                ? 'Room: ${fresh.paymentStatus == 'PAID' ? 'Paid' : _currency.format(unpaidRoom)} • POS / Extras Due: ${_currency.format(unpaidExtras)}'
+                                ? '${fresh.effectivePaidTotal > 0.01 ? 'Paid: ${_currency.format(fresh.effectivePaidTotal)} • ' : ''}Room: ${fresh.isPaid ? 'Paid' : _currency.format(unpaidRoom)} • POS/Extras Due: ${_currency.format(unpaidExtras)}'
                                 : 'Room ${fresh.roomNumber} • ${fresh.guestName}',
                             style: TextStyle(
                               fontSize: 11.5,
@@ -1102,6 +1136,21 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
                             : null,
                       ),
                       onChanged: (_) => setDlg(() {}),
+                    ),
+                    const SizedBox(height: 10),
+                    const Text(
+                      'Bill / Invoice Number (Optional):',
+                      style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 4),
+                    TextField(
+                      controller: billNumberCtrl,
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, fontFamily: 'monospace'),
+                      decoration: InputDecoration(
+                        hintText: _config.property.formatInvoiceNumber(_config.property.nextInvoiceSequence),
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      ),
                     ),
                     const SizedBox(height: 12),
                     Text(
@@ -1159,10 +1208,13 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
                       (rawBill.isEmpty || rawBill == fresh.guestName.trim())
                           ? null
                           : rawBill;
+                  final rawNum = billNumberCtrl.text.trim();
                   final previewRes = fresh.copyWith(
                     extraCharges: _extraCharges,
                     invoiceGuestName: normalized,
                     clearInvoiceGuestName: normalized == null,
+                    invoiceNumber: rawNum.isNotEmpty ? rawNum : fresh.invoiceNumber,
+                    clearInvoiceNumber: rawNum.isEmpty && (fresh.invoiceNumber ?? '').isNotEmpty,
                   );
                   await PdfService.generateAndPrintInvoice(
                     reservation: previewRes,
@@ -1182,6 +1234,20 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
                             invoiceGuestName: updatedName,
                             clearInvoiceGuestName:
                                 updatedName == null || updatedName.trim().isEmpty,
+                          );
+                        });
+                        widget.onRefresh();
+                      }
+                    },
+                    onInvoiceNumberChanged: (updatedNum) {
+                      billNumberCtrl.text = (updatedNum ?? '').trim();
+                      if (ctx.mounted) setDlg(() {});
+                      if (mounted) {
+                        setState(() {
+                          _res = _res.copyWith(
+                            invoiceNumber: updatedNum,
+                            clearInvoiceNumber:
+                                updatedNum == null || updatedNum.trim().isEmpty,
                           );
                         });
                         widget.onRefresh();
@@ -1211,9 +1277,11 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
         final rawBill = billGuestCtrl.text.trim();
         editedBillGuestName =
             (rawBill.isEmpty || rawBill == fresh.guestName.trim()) ? '' : rawBill;
+        editedBillNumber = billNumberCtrl.text.trim();
       }
     } finally {
       billGuestCtrl.dispose();
+      billNumberCtrl.dispose();
     }
     if (proceed != true || !mounted) return;
     setState(() => _loading = true);
@@ -1240,6 +1308,7 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
           ? 'Collected ${_currency.format(dueNow)} via $effectivePayMethod at Check-Out'
           : 'Settled via $effectivePayMethod at Check-Out',
       invoiceGuestName: editedBillGuestName,
+      invoiceNumber: editedBillNumber,
       checkoutPaymentMethod: effectivePayMethod,
     );
     if (resp['success'] == true) {
@@ -1260,13 +1329,19 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
         final resolvedInvoiceName = editedBillGuestName == null
             ? _res.invoiceGuestName
             : (editedBillGuestName.isNotEmpty ? editedBillGuestName : null);
+        final resolvedInvoiceNum = editedBillNumber == null
+            ? _res.invoiceNumber
+            : (editedBillNumber.isNotEmpty ? editedBillNumber : null);
         _res = _res.copyWith(
           status: 'CHECKED_OUT',
           paymentStatus: 'PAID',
+          paidAmount: _res.totalAmount,
           additionalCharges: fresh.extraChargesTotal,
           extraCharges: settledExtras,
           invoiceGuestName: resolvedInvoiceName,
           clearInvoiceGuestName: editedBillGuestName != null && editedBillGuestName.isEmpty,
+          invoiceNumber: resolvedInvoiceNum,
+          clearInvoiceNumber: editedBillNumber != null && editedBillNumber.isEmpty,
           checkoutPaymentMethod: effectivePayMethod,
         );
         _message = 'Check-out completed! Room marked Dirty for housekeeping turnover.';
@@ -1395,6 +1470,45 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
       _res = updated;
       _message =
           'Checkout bill holder name updated to "${updated.effectiveInvoiceGuestName}".';
+    });
+    widget.onRefresh();
+  }
+
+  Future<void> _openEditBillNumberDialog() async {
+    final updated = await editAndSaveBillNumber(
+      context,
+      _res,
+      fetchFresh: false,
+      apiService: _api,
+      fallbackAutoInvoiceNumber: _config.property.formatInvoiceNumber(
+        _config.property.nextInvoiceSequence,
+      ),
+    );
+    if (updated == null || !mounted) return;
+    setState(() {
+      _res = updated;
+      _message = (updated.invoiceNumber != null &&
+              updated.invoiceNumber!.trim().isNotEmpty)
+          ? 'Hotel room bill number updated to "${updated.invoiceNumber!.trim()}".'
+          : 'Hotel room bill number reset to auto sequence.';
+    });
+    widget.onRefresh();
+  }
+
+  Future<void> _openRecordPaymentDialog() async {
+    final updated = await recordRoomPaymentDialog(
+      context,
+      _res,
+      fetchFresh: true,
+      apiService: _api,
+    );
+    if (updated == null || !mounted) return;
+    setState(() {
+      _res = updated;
+      _extraCharges = List<Map<String, dynamic>>.from(updated.extraCharges);
+      _message = updated.isPaid
+          ? 'Payment marked PAID for #${updated.reservationNumber}.'
+          : 'Partial payment recorded • Remaining balance: ${_currency.format(updated.unpaidBalanceTotal)}.';
     });
     widget.onRefresh();
   }
@@ -3183,6 +3297,26 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
                               ),
                             ),
 
+                          // Receive Full / Partial Payment Button
+                          if (!isCancelled && _res.unpaidBalanceTotal > 0.01)
+                            ElevatedButton.icon(
+                              onPressed: _loading ? null : _openRecordPaymentDialog,
+                              icon: const Icon(Icons.payments_outlined, size: 15, color: Colors.white),
+                              label: Text(
+                                _res.effectivePaidTotal > 0.01
+                                    ? 'Pay Balance (${_currency.format(_res.unpaidBalanceTotal)})'
+                                    : 'Mark Paid / Partial',
+                                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                              ),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFF059669),
+                                foregroundColor: Colors.white,
+                                elevation: 0,
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                              ),
+                            ),
+
                           // Edit Bill Holder Name Button (Active & Checked-Out stays)
                           if (!isCancelled)
                             OutlinedButton.icon(
@@ -3192,6 +3326,20 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
                               style: OutlinedButton.styleFrom(
                                 side: const BorderSide(color: Color(0xFFC7D2FE)),
                                 backgroundColor: const Color(0xFFEEF2FF),
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                              ),
+                            ),
+
+                          // Edit Hotel Room Bill Number Button
+                          if (!isCancelled)
+                            OutlinedButton.icon(
+                              onPressed: _loading ? null : _openEditBillNumberDialog,
+                              icon: const Icon(Icons.tag, size: 15, color: Color(0xFF0369A1)),
+                              label: const Text('Edit Bill No.', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF0369A1))),
+                              style: OutlinedButton.styleFrom(
+                                side: const BorderSide(color: Color(0xFFBAE6FD)),
+                                backgroundColor: const Color(0xFFF0F9FF),
                                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                               ),
@@ -3715,6 +3863,70 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
                                 Icon(Icons.edit, size: 10, color: Color(0xFF4F46E5)),
                                 SizedBox(width: 2),
                                 Text('Edit', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: Color(0xFF4F46E5))),
+                              ],
+                            ),
+                          ),
+                        )
+                      : null,
+                ),
+                _infoCard(
+                  colWidth,
+                  'Bill / Invoice No.',
+                  (_res.invoiceNumber != null &&
+                          _res.invoiceNumber!.trim().isNotEmpty)
+                      ? _res.invoiceNumber!.trim()
+                      : 'Auto (${_config.property.formatInvoiceNumber(_config.property.nextInvoiceSequence)})',
+                  Icons.receipt_long_outlined,
+                  action: (_res.status.toUpperCase() != 'CANCELLED')
+                      ? InkWell(
+                          onTap: _loading ? null : _openEditBillNumberDialog,
+                          borderRadius: BorderRadius.circular(6),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF0F9FF),
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(color: const Color(0xFFBAE6FD)),
+                            ),
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.edit, size: 10, color: Color(0xFF0369A1)),
+                                SizedBox(width: 2),
+                                Text('Edit', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: Color(0xFF0369A1))),
+                              ],
+                            ),
+                          ),
+                        )
+                      : null,
+                ),
+                _infoCard(
+                  colWidth,
+                  'Payment & Balance',
+                  _res.unpaidBalanceTotal <= 0.01
+                      ? 'PAID (${_currency.format(_res.grandTotal)})'
+                      : (_res.effectivePaidTotal > 0.01
+                          ? 'PARTIAL • Paid ${_currency.format(_res.effectivePaidTotal)} / Due ${_currency.format(_res.unpaidBalanceTotal)}'
+                          : 'PENDING (${_currency.format(_res.unpaidBalanceTotal)} Due)'),
+                  Icons.payments_outlined,
+                  action: (_res.status.toUpperCase() != 'CANCELLED' &&
+                          _res.unpaidBalanceTotal > 0.01)
+                      ? InkWell(
+                          onTap: _loading ? null : _openRecordPaymentDialog,
+                          borderRadius: BorderRadius.circular(6),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFECFDF5),
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(color: const Color(0xFFA7F3D0)),
+                            ),
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.payments_outlined, size: 10, color: Color(0xFF059669)),
+                                SizedBox(width: 2),
+                                Text('Pay / Mark Paid', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: Color(0xFF059669))),
                               ],
                             ),
                           ),
@@ -4437,7 +4649,82 @@ class _ReservationDetailDialogState extends State<ReservationDetailDialog> {
           ],
         ),
 
-        const SizedBox(height: 20),
+        const SizedBox(height: 12),
+
+        // Payment Settlement & Partial Payment Status Banner
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: _res.unpaidBalanceTotal <= 0.01
+                ? const Color(0xFFECFDF5)
+                : (_res.effectivePaidTotal > 0.01
+                    ? const Color(0xFFEFF6FF)
+                    : const Color(0xFFFFFBEB)),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: _res.unpaidBalanceTotal <= 0.01
+                  ? const Color(0xFFA7F3D0)
+                  : (_res.effectivePaidTotal > 0.01
+                      ? const Color(0xFFBFDBFE)
+                      : const Color(0xFFFDE68A)),
+            ),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _res.unpaidBalanceTotal <= 0.01
+                          ? 'Folio Fully Paid (${_currency.format(_res.grandTotal)})'
+                          : (_res.effectivePaidTotal > 0.01
+                              ? 'Partial Payment Received: ${_currency.format(_res.effectivePaidTotal)} • Balance Due: ${_currency.format(_res.unpaidBalanceTotal)}'
+                              : 'Payment Pending: ${_currency.format(_res.unpaidBalanceTotal)} Due'),
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
+                        color: _res.unpaidBalanceTotal <= 0.01
+                            ? const Color(0xFF065F46)
+                            : (_res.effectivePaidTotal > 0.01
+                                ? const Color(0xFF1E40AF)
+                                : const Color(0xFF92400E)),
+                      ),
+                    ),
+                    if (_res.paymentHistory.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        _res.paymentHistory
+                            .map((p) =>
+                                '${_currency.format((p['amount'] as num?)?.toDouble() ?? 0)} (${p['method'] ?? 'Cash'})')
+                            .join(' • '),
+                        style: const TextStyle(fontSize: 11, color: Color(0xFF475569)),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              if (_res.status.toUpperCase() != 'CANCELLED' &&
+                  _res.unpaidBalanceTotal > 0.01) ...[
+                const SizedBox(width: 10),
+                ElevatedButton.icon(
+                  onPressed: _loading ? null : _openRecordPaymentDialog,
+                  icon: const Icon(Icons.payments_outlined, size: 15, color: Colors.white),
+                  label: const Text('Mark Paid / Partial', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF059669),
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+
+        const SizedBox(height: 16),
 
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,

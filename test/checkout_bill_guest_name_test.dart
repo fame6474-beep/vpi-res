@@ -354,4 +354,163 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   });
+
+  group('Hotel Room Bill Number Editing & Partial / Full Payment', () {
+    test('Reservation partial payment, extra charge settlement, and JSON round-trip', () {
+      final pending = Reservation(
+        id: 'res_pay_1',
+        reservationNumber: 'VP-2026-9910',
+        guestName: 'Meera Nair',
+        guestEmail: 'meera@example.com',
+        adults: 2,
+        children: 0,
+        checkInDate: '2026-12-21',
+        checkOutDate: '2026-12-22',
+        status: 'CHECKED_IN',
+        totalAmount: 2100,
+        paymentStatus: 'PENDING',
+        roomNumber: '105',
+        roomTypeName: 'Deluxe AC Room',
+        channelName: 'Direct Portal',
+        channelCode: 'DIRECT',
+        extraCharges: const [
+          {'description': 'POS Room Charge', 'amount': 300.0, 'settled': false},
+        ],
+      );
+
+      expect(pending.isPaid, isFalse);
+      expect(pending.isPartial, isFalse);
+      expect(pending.grandTotal, equals(2400));
+      expect(pending.effectivePaidTotal, equals(0));
+      expect(pending.unpaidBalanceTotal, equals(2400));
+
+      final partial = pending.copyWith(
+        paymentStatus: 'PARTIAL',
+        paidAmount: 1000,
+        checkoutPaymentMethod: 'UPI',
+        paymentHistory: const [
+          {'amount': 1000.0, 'method': 'UPI', 'type': 'PARTIAL', 'date': '2026-12-21T10:00:00Z'},
+        ],
+      );
+      expect(partial.isPartial, isTrue);
+      expect(partial.effectivePaidTotal, equals(1000));
+      expect(partial.unpaidRoomAmount, equals(1100));
+      expect(partial.unpaidBalanceTotal, equals(1400));
+      expect(partial.effectiveCheckoutPaymentMethod, equals('UPI'));
+
+      final roundTripped = Reservation.fromJson(partial.toJson());
+      expect(roundTripped.paidAmount, equals(1000));
+      expect(roundTripped.paymentHistory.length, equals(1));
+      expect(roundTripped.unpaidBalanceTotal, equals(1400));
+
+      final partialOverflow = partial.copyWith(paidAmount: 2200);
+      expect(partialOverflow.partialExtrasCredit, equals(100));
+      expect(partialOverflow.unpaidBalanceTotal, equals(200));
+
+      final clearedInv = partial.copyWith(invoiceNumber: 'GST/26-27/105')
+          .copyWith(clearInvoiceNumber: true);
+      expect(clearedInv.invoiceNumber, isNull);
+    });
+
+    testWidgets('PdfPreviewDialog allows editing and resetting Bill Number', (tester) async {
+      String? savedNumber;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: PdfPreviewDialog(
+              bytes: Uint8List.fromList([0x25, 0x50, 0x44, 0x46]),
+              fileName: 'Invoice_VP-2026-9001.pdf',
+              title: 'Tax Invoice Preview — #VP-2026-9001',
+              initialInvoiceGuestName: 'Arjun Nair',
+              defaultInvoiceGuestName: 'Arjun Nair',
+              onRegenerateWithGuestName: (_) async =>
+                  Uint8List.fromList([0x25, 0x50, 0x44, 0x46]),
+              initialInvoiceNumber: 'VP-INV-0278',
+              defaultInvoiceNumber: 'VP-INV-0278',
+              onRegenerateWithInvoiceNumber: (numStr) async {
+                savedNumber = numStr;
+                return Uint8List.fromList([0x25, 0x50, 0x44, 0x46, 0x2D, 0x32]);
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('VP-INV-0278'), findsOneWidget);
+      expect(find.text('Edit Bill No.'), findsOneWidget);
+
+      await tester.tap(find.text('Edit Bill No.'));
+      await tester.pump();
+
+      await tester.enterText(find.byType(TextField), 'GST-2026-501');
+      await tester.tap(find.text('Update Bill No.'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      expect(savedNumber, equals('GST-2026-501'));
+      expect(find.text('GST-2026-501'), findsOneWidget);
+      expect(find.text('Reset Auto'), findsOneWidget);
+
+      await tester.tap(find.text('Reset Auto'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      expect(savedNumber, equals(''));
+      expect(find.text('VP-INV-0278'), findsOneWidget);
+    });
+
+    testWidgets('ReservationDetailDialog shows Edit Bill No. and Mark Paid / Partial for pending folio', (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final pendingRes = Reservation(
+        id: 'res_pending_detail_1',
+        reservationNumber: 'VP-2026-8094',
+        guestName: 'Suvadeep Basu',
+        guestEmail: 'suvadeep@example.com',
+        guestPhone: '9846566765',
+        adults: 2,
+        children: 0,
+        checkInDate: '2026-12-21',
+        checkOutDate: '2026-12-22',
+        status: 'CHECKED_IN',
+        totalAmount: 2100,
+        paymentStatus: 'PENDING',
+        roomNumber: '105',
+        roomTypeName: 'Deluxe AC Room',
+        channelName: 'Direct Guest Portal',
+        channelCode: 'DIRECT',
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ReservationDetailDialog(
+              reservation: pendingRes,
+              onRefresh: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      expect(find.text('Edit Bill No.'), findsOneWidget);
+      expect(find.text('Mark Paid / Partial'), findsOneWidget);
+      expect(find.text('Bill / Invoice No.'), findsOneWidget);
+
+      await tester.tap(find.text('Mark Paid / Partial'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      expect(find.text('Receive Payment / Mark Paid'), findsOneWidget);
+      expect(find.text('Pay Partial Amount'), findsOneWidget);
+      expect(find.text('Mark Full Paid (₹2,100)'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
 }

@@ -820,19 +820,29 @@ class ApiService {
     List<Map<String, dynamic>>? extraCharges,
     String? checkoutNotes,
     String? invoiceGuestName,
+    String? invoiceNumber,
     String? checkoutPaymentMethod,
   }) async {
     final trimmedInvoiceGuest = invoiceGuestName?.trim();
+    final trimmedInvoiceNum = invoiceNumber?.trim();
     final trimmedPayMethod = checkoutPaymentMethod?.trim();
+    final idxExisting = fallbackReservations.indexWhere((r) => r.id == reservationId || r.reservationNumber == reservationId);
+    final double? settledRoomPaid = paymentStatus.toUpperCase() == 'PAID' && idxExisting != -1
+        ? fallbackReservations[idxExisting].totalAmount
+        : null;
     final payload = {
       'status': 'CHECKED_OUT',
       'paymentStatus': paymentStatus,
+      if (settledRoomPaid != null) 'paidAmount': settledRoomPaid,
       'additionalCharges': additionalCharges,
       if (extraCharges != null) 'extraCharges': extraCharges,
       if (checkoutNotes != null) 'checkoutNotes': checkoutNotes,
       if (trimmedInvoiceGuest != null)
         'invoiceGuestName':
             trimmedInvoiceGuest.isNotEmpty ? trimmedInvoiceGuest : null,
+      if (trimmedInvoiceNum != null)
+        'invoiceNumber':
+            trimmedInvoiceNum.isNotEmpty ? trimmedInvoiceNum : null,
       if (trimmedPayMethod != null && trimmedPayMethod.isNotEmpty)
         'checkoutPaymentMethod': trimmedPayMethod,
     };
@@ -852,12 +862,17 @@ class ApiService {
         fallbackReservations[idx] = fallbackReservations[idx].copyWith(
           status: 'CHECKED_OUT',
           paymentStatus: paymentStatus,
+          paidAmount: settledRoomPaid ?? fallbackReservations[idx].paidAmount,
           additionalCharges: additionalCharges,
           extraCharges: extraCharges ?? fallbackReservations[idx].extraCharges,
           invoiceGuestName: (trimmedInvoiceGuest != null && trimmedInvoiceGuest.isNotEmpty)
               ? trimmedInvoiceGuest
               : null,
           clearInvoiceGuestName: trimmedInvoiceGuest != null && trimmedInvoiceGuest.isEmpty,
+          invoiceNumber: (trimmedInvoiceNum != null && trimmedInvoiceNum.isNotEmpty)
+              ? trimmedInvoiceNum
+              : fallbackReservations[idx].invoiceNumber,
+          clearInvoiceNumber: trimmedInvoiceNum != null && trimmedInvoiceNum.isEmpty,
           checkoutPaymentMethod: (trimmedPayMethod != null && trimmedPayMethod.isNotEmpty)
               ? trimmedPayMethod
               : fallbackReservations[idx].checkoutPaymentMethod,
@@ -969,6 +984,180 @@ class ApiService {
       );
       await applyLocalUpdate();
       return true;
+    }
+  }
+
+  Future<bool> updateReservationInvoiceNumber(
+    String reservationId,
+    String? invoiceNumber,
+  ) async {
+    final cleanId = _resolveReservationNodeKey(reservationId);
+    if (cleanId.isEmpty) return false;
+    final trimmed = (invoiceNumber ?? '').trim();
+    final payload = <String, dynamic>{
+      'invoiceNumber': trimmed.isNotEmpty ? trimmed : null,
+    };
+
+    Future<void> applyLocalUpdate() async {
+      final idx = fallbackReservations.indexWhere(
+        (r) =>
+            r.id == reservationId ||
+            sanitizeCasePreservingKey(r.id) == cleanId ||
+            sanitizeKey(r.id) == sanitizeKey(cleanId) ||
+            r.reservationNumber == reservationId,
+      );
+      if (idx != -1) {
+        fallbackReservations[idx] = fallbackReservations[idx].copyWith(
+          invoiceNumber: trimmed.isNotEmpty ? trimmed : null,
+          clearInvoiceNumber: trimmed.isEmpty,
+        );
+        await OfflineSyncService().saveCache(
+          'reservations',
+          fallbackReservations.map((r) => r.toJson()).toList(),
+        );
+      }
+    }
+
+    try {
+      final res = await http
+          .patch(
+            rtdbUri('$_dbBase/reservations/$cleanId.json'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode(payload),
+          )
+          .timeout(const Duration(seconds: 4));
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        return false;
+      }
+      await applyLocalUpdate();
+      RealtimeService().triggerSyncPulse();
+      return true;
+    } catch (_) {
+      await OfflineSyncService().queueMutation(
+        method: 'PATCH',
+        url: '$_dbBase/reservations/$cleanId.json',
+        body: payload,
+        label: 'Update hotel room bill number',
+      );
+      await applyLocalUpdate();
+      return true;
+    }
+  }
+
+  Future<Reservation?> recordReservationPayment({
+    required Reservation reservation,
+    required double amount,
+    required String paymentMethod,
+    bool markFullPaid = false,
+    String? note,
+    String? receivedBy,
+  }) async {
+    final fresh = await getFreshReservation(reservation);
+    final cleanId = _resolveReservationNodeKey(
+      fresh.id.isNotEmpty ? fresh.id : fresh.reservationNumber,
+    );
+    if (cleanId.isEmpty) return null;
+
+    final double totalDue = fresh.unpaidBalanceTotal;
+    if (totalDue <= 0.01) return fresh;
+
+    final double payAmt =
+        markFullPaid ? totalDue : amount.clamp(0.0, totalDue);
+    if (payAmt <= 0.01) return null;
+
+    final bool isSettlingAll = markFullPaid || (totalDue - payAmt) <= 0.01;
+    final double currentDirectPaid = fresh.isPaid
+        ? (fresh.paidAmount > fresh.totalAmount ? fresh.paidAmount : fresh.totalAmount)
+        : fresh.paidAmount;
+    final double nextPaidAmount = isSettlingAll
+        ? fresh.totalAmount
+        : (currentDirectPaid + payAmt);
+    final String nextPaymentStatus = isSettlingAll
+        ? 'PAID'
+        : ((nextPaidAmount > 0.01 || fresh.settledExtraChargesTotal > 0.01)
+            ? 'PARTIAL'
+            : 'PENDING');
+
+    final List<Map<String, dynamic>> nextExtras = isSettlingAll
+        ? fresh.extraCharges.map((c) {
+            final copy = Map<String, dynamic>.from(c);
+            copy['settled'] = true;
+            if ((copy['collectedMethod'] ?? '').toString().trim().isEmpty) {
+              copy['collectedMethod'] = paymentMethod;
+            }
+            return copy;
+          }).toList()
+        : fresh.extraCharges;
+
+    final entry = <String, dynamic>{
+      'amount': double.parse(payAmt.toStringAsFixed(2)),
+      'method': paymentMethod,
+      'type': isSettlingAll ? 'FULL' : 'PARTIAL',
+      'date': DateTime.now().toIso8601String(),
+      if (note != null && note.trim().isNotEmpty) 'note': note.trim(),
+      if (receivedBy != null && receivedBy.trim().isNotEmpty)
+        'receivedBy': receivedBy.trim(),
+    };
+    final nextHistory = [...fresh.paymentHistory, entry];
+
+    final payload = <String, dynamic>{
+      'paymentStatus': nextPaymentStatus,
+      'paidAmount': double.parse(nextPaidAmount.toStringAsFixed(2)),
+      'checkoutPaymentMethod': paymentMethod,
+      'paymentHistory': nextHistory,
+      if (isSettlingAll && nextExtras.isNotEmpty) 'extraCharges': nextExtras,
+    };
+
+    final updatedRes = fresh.copyWith(
+      paymentStatus: nextPaymentStatus,
+      paidAmount: double.parse(nextPaidAmount.toStringAsFixed(2)),
+      checkoutPaymentMethod: paymentMethod,
+      paymentHistory: nextHistory,
+      extraCharges: nextExtras,
+    );
+
+    Future<void> applyLocalUpdate() async {
+      final idx = fallbackReservations.indexWhere(
+        (r) =>
+            r.id == fresh.id ||
+            sanitizeCasePreservingKey(r.id) == cleanId ||
+            sanitizeKey(r.id) == sanitizeKey(cleanId) ||
+            r.reservationNumber == fresh.reservationNumber,
+      );
+      if (idx != -1) {
+        fallbackReservations[idx] = updatedRes;
+        await OfflineSyncService().saveCache(
+          'reservations',
+          fallbackReservations.map((r) => r.toJson()).toList(),
+        );
+      }
+    }
+
+    try {
+      final res = await http
+          .patch(
+            rtdbUri('$_dbBase/reservations/$cleanId.json'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode(payload),
+          )
+          .timeout(const Duration(seconds: 4));
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        return null;
+      }
+      await applyLocalUpdate();
+      RealtimeService().triggerSyncPulse();
+      return updatedRes;
+    } catch (_) {
+      await OfflineSyncService().queueMutation(
+        method: 'PATCH',
+        url: '$_dbBase/reservations/$cleanId.json',
+        body: payload,
+        label: isSettlingAll
+            ? 'Mark folio paid (₹${payAmt.toStringAsFixed(0)})'
+            : 'Partial payment (₹${payAmt.toStringAsFixed(0)})',
+      );
+      await applyLocalUpdate();
+      return updatedRes;
     }
   }
 

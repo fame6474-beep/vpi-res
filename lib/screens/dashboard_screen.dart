@@ -1732,17 +1732,27 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
                           decoration: BoxDecoration(
-                            color: (isPaid && !res.hasUnpaidExtras) ? const Color(0xFFDCFCE7) : const Color(0xFFFEF3C7),
+                            color: res.unpaidBalanceTotal <= 0.01
+                                ? const Color(0xFFDCFCE7)
+                                : (res.effectivePaidTotal > 0.01
+                                    ? const Color(0xFFDBEAFE)
+                                    : const Color(0xFFFEF3C7)),
                             borderRadius: BorderRadius.circular(6),
                           ),
                           child: Text(
-                            (isPaid && !res.hasUnpaidExtras)
+                            res.unpaidBalanceTotal <= 0.01
                                 ? 'PAID'
-                                : (isPaid ? 'POS DUE' : 'DUE AT DESK'),
+                                : (res.effectivePaidTotal > 0.01
+                                    ? 'PARTIAL'
+                                    : (isPaid ? 'POS DUE' : 'DUE AT DESK')),
                             style: TextStyle(
                               fontSize: 9,
                               fontWeight: FontWeight.w800,
-                              color: (isPaid && !res.hasUnpaidExtras) ? const Color(0xFF16A34A) : const Color(0xFFD97706),
+                              color: res.unpaidBalanceTotal <= 0.01
+                                  ? const Color(0xFF16A34A)
+                                  : (res.effectivePaidTotal > 0.01
+                                      ? const Color(0xFF1D4ED8)
+                                      : const Color(0xFFD97706)),
                             ),
                           ),
                         ),

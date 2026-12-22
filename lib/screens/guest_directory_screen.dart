@@ -15,6 +15,7 @@ import '../utils/url_launcher_helper.dart';
 import '../widgets/edit_bill_guest_name_dialog.dart';
 import '../widgets/guest_photo_viewer.dart';
 import '../widgets/new_reservation_dialog.dart';
+import '../widgets/record_room_payment_dialog.dart';
 
 class GuestDirectoryScreen extends StatefulWidget {
   const GuestDirectoryScreen({super.key});
@@ -1707,6 +1708,20 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
                                             runSpacing: 6,
                                             crossAxisAlignment: WrapCrossAlignment.center,
                                             children: [
+                                              if (matchedRes.invoiceNumber != null &&
+                                                  matchedRes.invoiceNumber!.trim().isNotEmpty)
+                                                Container(
+                                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                                  decoration: BoxDecoration(
+                                                    color: const Color(0xFFF0F9FF),
+                                                    borderRadius: BorderRadius.circular(6),
+                                                    border: Border.all(color: const Color(0xFFBAE6FD)),
+                                                  ),
+                                                  child: Text(
+                                                    'Bill No: ${matchedRes.invoiceNumber!.trim()}',
+                                                    style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, fontFamily: 'monospace', color: Color(0xFF0369A1)),
+                                                  ),
+                                                ),
                                               if (hasOverride)
                                                 Container(
                                                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -1718,6 +1733,40 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
                                                   child: Text(
                                                     'Bill Holder: ${matchedRes.effectiveInvoiceGuestName}',
                                                     style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: Color(0xFF4F46E5)),
+                                                  ),
+                                                ),
+                                              if (matchedRes.unpaidBalanceTotal > 0.01)
+                                                OutlinedButton.icon(
+                                                  onPressed: () async {
+                                                    final updated = await recordRoomPaymentDialog(
+                                                      ctx,
+                                                      matchedRes,
+                                                      fetchFresh: true,
+                                                      apiService: _api,
+                                                    );
+                                                    if (updated == null) return;
+                                                    if (ctx.mounted) {
+                                                      setModalState(() {
+                                                        guestReservations[matchIdx] = updated;
+                                                      });
+                                                    }
+                                                    if (mounted) {
+                                                      setState(() {
+                                                        final idx = _reservations.indexWhere((r) => r.id == updated.id);
+                                                        if (idx != -1) _reservations[idx] = updated;
+                                                      });
+                                                    }
+                                                  },
+                                                  icon: const Icon(Icons.payments_outlined, size: 13, color: Color(0xFF059669)),
+                                                  label: Text(
+                                                    matchedRes.effectivePaidTotal > 0.01 ? 'Pay Balance / Partial' : 'Mark Paid / Partial',
+                                                    style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: Color(0xFF059669)),
+                                                  ),
+                                                  style: OutlinedButton.styleFrom(
+                                                    backgroundColor: const Color(0xFFECFDF5),
+                                                    side: const BorderSide(color: Color(0xFFA7F3D0)),
+                                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
                                                   ),
                                                 ),
                                               OutlinedButton.icon(
@@ -1752,26 +1801,76 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
                                               ),
                                               OutlinedButton.icon(
                                                 onPressed: () async {
+                                                  final prop = ConfigService().property;
+                                                  final updated = await editAndSaveBillNumber(
+                                                    ctx,
+                                                    matchedRes,
+                                                    fetchFresh: true,
+                                                    apiService: _api,
+                                                    fallbackAutoInvoiceNumber: prop.formatInvoiceNumber(prop.nextInvoiceSequence),
+                                                  );
+                                                  if (updated == null) return;
+                                                  if (ctx.mounted) {
+                                                    setModalState(() {
+                                                      guestReservations[matchIdx] = updated;
+                                                    });
+                                                  }
+                                                  if (mounted) {
+                                                    setState(() {
+                                                      final idx = _reservations.indexWhere((r) => r.id == updated.id);
+                                                      if (idx != -1) _reservations[idx] = updated;
+                                                    });
+                                                  }
+                                                },
+                                                icon: const Icon(Icons.tag, size: 13, color: Color(0xFF0369A1)),
+                                                label: const Text('Edit Bill No.', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: Color(0xFF0369A1))),
+                                                style: OutlinedButton.styleFrom(
+                                                  backgroundColor: const Color(0xFFF0F9FF),
+                                                  side: const BorderSide(color: Color(0xFFBAE6FD)),
+                                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
+                                                ),
+                                              ),
+                                              OutlinedButton.icon(
+                                                onPressed: () async {
                                                   final fresh = await _api.getFreshReservation(matchedRes);
                                                   if (!ctx.mounted) return;
+                                                  Reservation liveRes = fresh;
                                                   await PdfService.generateAndPrintInvoice(
                                                     reservation: fresh,
                                                     property: ConfigService().property,
                                                     context: ctx,
                                                     onInvoiceGuestNameChanged: (updatedName) {
-                                                      final nextRes = fresh.copyWith(
+                                                      liveRes = liveRes.copyWith(
                                                         invoiceGuestName: updatedName,
                                                         clearInvoiceGuestName: updatedName == null || updatedName.trim().isEmpty,
                                                       );
                                                       if (ctx.mounted) {
                                                         setModalState(() {
-                                                          guestReservations[matchIdx] = nextRes;
+                                                          guestReservations[matchIdx] = liveRes;
                                                         });
                                                       }
                                                       if (mounted) {
                                                         setState(() {
                                                           final idx = _reservations.indexWhere((r) => r.id == fresh.id);
-                                                          if (idx != -1) _reservations[idx] = nextRes;
+                                                          if (idx != -1) _reservations[idx] = liveRes;
+                                                        });
+                                                      }
+                                                    },
+                                                    onInvoiceNumberChanged: (updatedNumber) {
+                                                      liveRes = liveRes.copyWith(
+                                                        invoiceNumber: updatedNumber,
+                                                        clearInvoiceNumber: updatedNumber == null || updatedNumber.trim().isEmpty,
+                                                      );
+                                                      if (ctx.mounted) {
+                                                        setModalState(() {
+                                                          guestReservations[matchIdx] = liveRes;
+                                                        });
+                                                      }
+                                                      if (mounted) {
+                                                        setState(() {
+                                                          final idx = _reservations.indexWhere((r) => r.id == fresh.id);
+                                                          if (idx != -1) _reservations[idx] = liveRes;
                                                         });
                                                       }
                                                     },

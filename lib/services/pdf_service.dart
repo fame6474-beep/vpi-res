@@ -82,6 +82,7 @@ class PdfService {
     bool printDirectly = false,
     bool allowEditInvoiceGuestName = false,
     void Function(String? updatedInvoiceGuestName)? onInvoiceGuestNameChanged,
+    void Function(String? updatedInvoiceNumber)? onInvoiceNumberChanged,
   }) async {
     final fonts = await _loadPdfFonts();
 
@@ -99,7 +100,8 @@ class PdfService {
       return doc.save();
     }
 
-    final bytes = await buildBytes(reservation);
+    Reservation currentRes = reservation;
+    final bytes = await buildBytes(currentRes);
     final fileName = 'Invoice_${reservation.reservationNumber}.pdf';
     if (printDirectly) {
       await Printing.layoutPdf(
@@ -109,35 +111,64 @@ class PdfService {
       return;
     }
     final upperStatus = reservation.status.trim().toUpperCase();
-    final canEditGuestName =
+    final canEditBillDetails =
         allowEditInvoiceGuestName || upperStatus != 'CANCELLED';
+    final autoDefaultInvNo =
+        property.formatInvoiceNumber(property.nextInvoiceSequence);
+    final initialInvNo = (reservation.invoiceNumber != null &&
+            reservation.invoiceNumber!.trim().isNotEmpty)
+        ? reservation.invoiceNumber!.trim()
+        : autoDefaultInvNo;
     if (context != null && context.mounted) {
       await PdfPreviewDialog.show(
         context,
         bytes: bytes,
         fileName: fileName,
         title: 'Tax Invoice Preview — #${reservation.reservationNumber}',
-        initialInvoiceGuestName: canEditGuestName ? reservation.effectiveInvoiceGuestName : null,
-        defaultInvoiceGuestName: canEditGuestName ? reservation.guestName : null,
-        onRegenerateWithGuestName: canEditGuestName
+        initialInvoiceGuestName: canEditBillDetails ? currentRes.effectiveInvoiceGuestName : null,
+        defaultInvoiceGuestName: canEditBillDetails ? currentRes.guestName : null,
+        onRegenerateWithGuestName: canEditBillDetails
             ? (editedName) async {
                 final trimmed = editedName.trim();
                 final normalizedOverride =
-                    (trimmed.isEmpty || trimmed == reservation.guestName.trim()) ? null : trimmed;
-                final updatedRes = reservation.copyWith(
+                    (trimmed.isEmpty || trimmed == currentRes.guestName.trim()) ? null : trimmed;
+                currentRes = currentRes.copyWith(
                   invoiceGuestName: normalizedOverride,
                   clearInvoiceGuestName: normalizedOverride == null,
                 );
-                final updatedBytes = await buildBytes(updatedRes);
-                if (reservation.id.isNotEmpty) {
+                final updatedBytes = await buildBytes(currentRes);
+                if (currentRes.id.isNotEmpty) {
                   try {
                     await ApiService().updateReservationInvoiceGuestName(
-                      reservation.id,
+                      currentRes.id,
                       normalizedOverride,
                     );
                   } catch (_) {}
                 }
                 onInvoiceGuestNameChanged?.call(normalizedOverride);
+                return updatedBytes;
+              }
+            : null,
+        initialInvoiceNumber: canEditBillDetails ? initialInvNo : null,
+        defaultInvoiceNumber: canEditBillDetails ? autoDefaultInvNo : null,
+        onRegenerateWithInvoiceNumber: canEditBillDetails
+            ? (editedNumber) async {
+                final trimmed = editedNumber.trim();
+                final normalizedOverride = trimmed.isEmpty ? null : trimmed;
+                currentRes = currentRes.copyWith(
+                  invoiceNumber: normalizedOverride,
+                  clearInvoiceNumber: normalizedOverride == null,
+                );
+                final updatedBytes = await buildBytes(currentRes);
+                if (currentRes.id.isNotEmpty) {
+                  try {
+                    await ApiService().updateReservationInvoiceNumber(
+                      currentRes.id,
+                      normalizedOverride,
+                    );
+                  } catch (_) {}
+                }
+                onInvoiceNumberChanged?.call(normalizedOverride);
                 return updatedBytes;
               }
             : null,
@@ -189,6 +220,7 @@ class PdfService {
     bool printDirectly = false,
     bool allowEditInvoiceGuestName = false,
     void Function(String? updatedInvoiceGuestName)? onInvoiceGuestNameChanged,
+    void Function(String? updatedInvoiceNumber)? onInvoiceNumberChanged,
   }) async {
     if (groupReservations.isEmpty) return;
     if (groupReservations.length == 1) {
@@ -199,6 +231,7 @@ class PdfService {
         printDirectly: printDirectly,
         allowEditInvoiceGuestName: allowEditInvoiceGuestName,
         onInvoiceGuestNameChanged: onInvoiceGuestNameChanged,
+        onInvoiceNumberChanged: onInvoiceNumberChanged,
       );
     }
 
@@ -218,9 +251,10 @@ class PdfService {
       return doc.save();
     }
 
-    final primary = groupReservations.first;
+    List<Reservation> currentGroup = List<Reservation>.of(groupReservations);
+    final primary = currentGroup.first;
     final baseNum = primary.baseGroupNumber;
-    final bytes = await buildBytes(groupReservations);
+    final bytes = await buildBytes(currentGroup);
     final fileName = 'Combined_Master_Invoice_$baseNum.pdf';
     if (printDirectly) {
       await Printing.layoutPdf(
@@ -229,39 +263,74 @@ class PdfService {
       );
       return;
     }
-    final canEditGuestName = allowEditInvoiceGuestName ||
-        groupReservations.any((r) => r.status.trim().toUpperCase() != 'CANCELLED');
+    final canEditBillDetails = allowEditInvoiceGuestName ||
+        currentGroup.any((r) => r.status.trim().toUpperCase() != 'CANCELLED');
+    final autoDefaultInvNo =
+        property.formatInvoiceNumber(property.nextInvoiceSequence);
+    final initialInvNo = (primary.invoiceNumber != null &&
+            primary.invoiceNumber!.trim().isNotEmpty)
+        ? primary.invoiceNumber!.replaceAll(RegExp(r'-[A-Z]$'), '').trim()
+        : autoDefaultInvNo;
     if (context != null && context.mounted) {
       await PdfPreviewDialog.show(
         context,
         bytes: bytes,
         fileName: fileName,
         title: 'Master Group Invoice Preview — #$baseNum',
-        initialInvoiceGuestName: canEditGuestName ? primary.effectiveInvoiceGuestName : null,
-        defaultInvoiceGuestName: canEditGuestName ? primary.guestName : null,
-        onRegenerateWithGuestName: canEditGuestName
+        initialInvoiceGuestName: canEditBillDetails ? currentGroup.first.effectiveInvoiceGuestName : null,
+        defaultInvoiceGuestName: canEditBillDetails ? currentGroup.first.guestName : null,
+        onRegenerateWithGuestName: canEditBillDetails
             ? (editedName) async {
                 final trimmed = editedName.trim();
+                final curPrimary = currentGroup.first;
                 final normalizedOverride =
-                    (trimmed.isEmpty || trimmed == primary.guestName.trim()) ? null : trimmed;
-                final updatedPrimary = primary.copyWith(
+                    (trimmed.isEmpty || trimmed == curPrimary.guestName.trim()) ? null : trimmed;
+                final updatedPrimary = curPrimary.copyWith(
                   invoiceGuestName: normalizedOverride,
                   clearInvoiceGuestName: normalizedOverride == null,
                 );
-                final updatedGroup = [
+                currentGroup = [
                   updatedPrimary,
-                  ...groupReservations.skip(1),
+                  ...currentGroup.skip(1),
                 ];
-                final updatedBytes = await buildBytes(updatedGroup);
-                if (primary.id.isNotEmpty) {
+                final updatedBytes = await buildBytes(currentGroup);
+                if (curPrimary.id.isNotEmpty) {
                   try {
                     await ApiService().updateReservationInvoiceGuestName(
-                      primary.id,
+                      curPrimary.id,
                       normalizedOverride,
                     );
                   } catch (_) {}
                 }
                 onInvoiceGuestNameChanged?.call(normalizedOverride);
+                return updatedBytes;
+              }
+            : null,
+        initialInvoiceNumber: canEditBillDetails ? initialInvNo : null,
+        defaultInvoiceNumber: canEditBillDetails ? autoDefaultInvNo : null,
+        onRegenerateWithInvoiceNumber: canEditBillDetails
+            ? (editedNumber) async {
+                final trimmed = editedNumber.trim();
+                final curPrimary = currentGroup.first;
+                final normalizedOverride = trimmed.isEmpty ? null : trimmed;
+                final updatedPrimary = curPrimary.copyWith(
+                  invoiceNumber: normalizedOverride,
+                  clearInvoiceNumber: normalizedOverride == null,
+                );
+                currentGroup = [
+                  updatedPrimary,
+                  ...currentGroup.skip(1),
+                ];
+                final updatedBytes = await buildBytes(currentGroup);
+                if (curPrimary.id.isNotEmpty) {
+                  try {
+                    await ApiService().updateReservationInvoiceNumber(
+                      curPrimary.id,
+                      normalizedOverride,
+                    );
+                  } catch (_) {}
+                }
+                onInvoiceNumberChanged?.call(normalizedOverride);
                 return updatedBytes;
               }
             : null,
@@ -706,6 +775,22 @@ class PdfService {
                         ),
                       ],
                     ),
+                    if (groupReservations.fold<double>(0.0, (s, r) => s + r.effectivePaidTotal) > 0.01 &&
+                        groupReservations.fold<double>(0.0, (s, r) => s + r.unpaidBalanceTotal) > 0.01) ...[
+                      pw.SizedBox(height: 4),
+                      _calcRow(
+                        'Amount Received:',
+                        '$currency${fmt(groupReservations.fold<double>(0.0, (s, r) => s + r.effectivePaidTotal))}',
+                        fontFallback: fallbackList,
+                      ),
+                      pw.SizedBox(height: 2),
+                      _calcRow(
+                        'Balance Due:',
+                        '$currency${fmt(groupReservations.fold<double>(0.0, (s, r) => s + r.unpaidBalanceTotal))}',
+                        isBold: true,
+                        fontFallback: fallbackList,
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -918,17 +1003,33 @@ class PdfService {
                     pw.Container(
                       padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                       decoration: pw.BoxDecoration(
-                        color: PdfColor.fromHex('#DCFCE7'),
+                        color: PdfColor.fromHex(
+                          reservation.isPaid && !reservation.hasUnpaidExtras
+                              ? '#DCFCE7'
+                              : (reservation.isPartial
+                                  ? '#DBEAFE'
+                                  : '#FEF3C7'),
+                        ),
                         borderRadius: const pw.BorderRadius.all(pw.Radius.circular(12)),
                       ),
                       child: pw.Text(
-                        reservation.paymentStatus.toUpperCase().isNotEmpty
-                            ? reservation.paymentStatus.toUpperCase()
-                            : 'PAID',
+                        reservation.isPaid && !reservation.hasUnpaidExtras
+                            ? 'PAID'
+                            : (reservation.isPartial
+                                ? 'PARTIAL'
+                                : (reservation.paymentStatus.toUpperCase().isNotEmpty
+                                    ? reservation.paymentStatus.toUpperCase()
+                                    : 'PENDING')),
                         style: pw.TextStyle(
                           fontSize: 8.5,
                           fontWeight: pw.FontWeight.bold,
-                          color: PdfColor.fromHex('#15803D'),
+                          color: PdfColor.fromHex(
+                            reservation.isPaid && !reservation.hasUnpaidExtras
+                                ? '#15803D'
+                                : (reservation.isPartial
+                                    ? '#1D4ED8'
+                                    : '#B45309'),
+                          ),
                         ),
                       ),
                     ),
@@ -1228,6 +1329,22 @@ class PdfService {
                         ),
                       ],
                     ),
+                    if (reservation.effectivePaidTotal > 0.01 &&
+                        reservation.unpaidBalanceTotal > 0.01) ...[
+                      pw.SizedBox(height: 4),
+                      _calcRow(
+                        'Amount Paid:',
+                        '$currency${fmt(reservation.effectivePaidTotal)}',
+                        fontFallback: fallbackList,
+                      ),
+                      pw.SizedBox(height: 2),
+                      _calcRow(
+                        'Balance Due:',
+                        '$currency${fmt(reservation.unpaidBalanceTotal)}',
+                        isBold: true,
+                        fontFallback: fallbackList,
+                      ),
+                    ],
                   ],
                 ),
               ),

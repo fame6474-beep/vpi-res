@@ -15,6 +15,10 @@ class PdfPreviewDialog extends StatefulWidget {
   final String? initialInvoiceGuestName;
   final String? defaultInvoiceGuestName;
   final Future<Uint8List> Function(String guestName)? onRegenerateWithGuestName;
+  final String? initialInvoiceNumber;
+  final String? defaultInvoiceNumber;
+  final Future<Uint8List> Function(String invoiceNumber)?
+      onRegenerateWithInvoiceNumber;
 
   const PdfPreviewDialog({
     super.key,
@@ -24,6 +28,9 @@ class PdfPreviewDialog extends StatefulWidget {
     this.initialInvoiceGuestName,
     this.defaultInvoiceGuestName,
     this.onRegenerateWithGuestName,
+    this.initialInvoiceNumber,
+    this.defaultInvoiceNumber,
+    this.onRegenerateWithInvoiceNumber,
   });
 
   static Future<void> show(
@@ -34,6 +41,10 @@ class PdfPreviewDialog extends StatefulWidget {
     String? initialInvoiceGuestName,
     String? defaultInvoiceGuestName,
     Future<Uint8List> Function(String guestName)? onRegenerateWithGuestName,
+    String? initialInvoiceNumber,
+    String? defaultInvoiceNumber,
+    Future<Uint8List> Function(String invoiceNumber)?
+        onRegenerateWithInvoiceNumber,
   }) async {
     await showDialog(
       context: context,
@@ -44,6 +55,9 @@ class PdfPreviewDialog extends StatefulWidget {
         initialInvoiceGuestName: initialInvoiceGuestName,
         defaultInvoiceGuestName: defaultInvoiceGuestName,
         onRegenerateWithGuestName: onRegenerateWithGuestName,
+        initialInvoiceNumber: initialInvoiceNumber,
+        defaultInvoiceNumber: defaultInvoiceNumber,
+        onRegenerateWithInvoiceNumber: onRegenerateWithInvoiceNumber,
       ),
     );
   }
@@ -62,17 +76,26 @@ class _PdfPreviewDialogState extends State<PdfPreviewDialog> {
   bool _savingGuestName = false;
   late final TextEditingController _guestNameController;
 
+  late String _currentInvoiceNumber;
+  bool _editingInvoiceNumber = false;
+  bool _savingInvoiceNumber = false;
+  late final TextEditingController _invoiceNumberController;
+
   @override
   void initState() {
     super.initState();
     _currentBytes = widget.bytes;
     _currentGuestName = widget.initialInvoiceGuestName?.trim() ?? '';
     _guestNameController = TextEditingController(text: _currentGuestName);
+    _currentInvoiceNumber = widget.initialInvoiceNumber?.trim() ?? '';
+    _invoiceNumberController =
+        TextEditingController(text: _currentInvoiceNumber);
   }
 
   @override
   void dispose() {
     _guestNameController.dispose();
+    _invoiceNumberController.dispose();
     super.dispose();
   }
 
@@ -121,6 +144,49 @@ class _PdfPreviewDialogState extends State<PdfPreviewDialog> {
       }
     } finally {
       if (mounted) setState(() => _savingGuestName = false);
+    }
+  }
+
+  Future<void> _applyInvoiceNumberEdit([String? overrideNumber]) async {
+    final regenerator = widget.onRegenerateWithInvoiceNumber;
+    if (regenerator == null || _savingInvoiceNumber) return;
+    final raw = (overrideNumber ?? _invoiceNumberController.text).trim();
+    final fallbackNumber = (widget.defaultInvoiceNumber ?? '').trim();
+    final effectiveNumber = raw.isNotEmpty ? raw : fallbackNumber;
+
+    setState(() => _savingInvoiceNumber = true);
+    try {
+      final updatedBytes = await regenerator(raw);
+      if (!mounted) return;
+      setState(() {
+        _currentBytes = updatedBytes;
+        _pdfVersion++;
+        _currentInvoiceNumber = effectiveNumber;
+        _invoiceNumberController.text = effectiveNumber;
+        _editingInvoiceNumber = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            raw.isNotEmpty
+                ? 'Bill number updated to "$raw"'
+                : 'Bill number reset to auto sequence',
+          ),
+          backgroundColor: AppTheme.cleanGreen,
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Could not update bill number: $e'),
+            backgroundColor: AppTheme.errorRed,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _savingInvoiceNumber = false);
     }
   }
 
@@ -268,8 +334,9 @@ class _PdfPreviewDialogState extends State<PdfPreviewDialog> {
               ),
             ),
 
-            // Optional Checkout Bill Guest Name editor (only for Hotel Room Checkout invoices)
-            if (widget.onRegenerateWithGuestName != null)
+            // Optional Checkout Bill Guest Name & Bill Number editor (only for Hotel Room Checkout invoices)
+            if (widget.onRegenerateWithGuestName != null ||
+                widget.onRegenerateWithInvoiceNumber != null)
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
@@ -277,7 +344,12 @@ class _PdfPreviewDialogState extends State<PdfPreviewDialog> {
                   color: Color(0xFFF8FAFC),
                   border: Border(bottom: BorderSide(color: AppTheme.border)),
                 ),
-                child: _editingGuestName
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (widget.onRegenerateWithGuestName != null)
+                      _editingGuestName
                     ? Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -404,6 +476,132 @@ class _PdfPreviewDialogState extends State<PdfPreviewDialog> {
                           ),
                         ],
                       ),
+                    if (widget.onRegenerateWithGuestName != null &&
+                        widget.onRegenerateWithInvoiceNumber != null)
+                      const SizedBox(height: 8),
+                    if (widget.onRegenerateWithInvoiceNumber != null)
+                      _editingInvoiceNumber
+                          ? Row(
+                              children: [
+                                const Icon(Icons.tag, size: 16, color: AppTheme.primary),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: TextField(
+                                    controller: _invoiceNumberController,
+                                    autofocus: true,
+                                    enabled: !_savingInvoiceNumber,
+                                    textInputAction: TextInputAction.done,
+                                    onSubmitted: (_) => _applyInvoiceNumberEdit(),
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                      fontFamily: 'monospace',
+                                      color: AppTheme.textPrimary,
+                                    ),
+                                    decoration: const InputDecoration(
+                                      hintText: 'e.g. VP-INV-0280',
+                                      isDense: true,
+                                      contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                      filled: true,
+                                      fillColor: Colors.white,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                ElevatedButton.icon(
+                                  onPressed: _savingInvoiceNumber
+                                      ? null
+                                      : () => _applyInvoiceNumberEdit(),
+                                  icon: const Icon(Icons.check, size: 15),
+                                  label: Text(
+                                    _savingInvoiceNumber ? 'Saving...' : 'Update Bill No.',
+                                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                                  ),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: AppTheme.primaryContainer,
+                                    foregroundColor: Colors.white,
+                                    elevation: 0,
+                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                TextButton(
+                                  onPressed: _savingInvoiceNumber
+                                      ? null
+                                      : () => setState(() {
+                                            _invoiceNumberController.text =
+                                                _currentInvoiceNumber;
+                                            _editingInvoiceNumber = false;
+                                          }),
+                                  child: const Text('Cancel', style: TextStyle(fontSize: 11.5, color: AppTheme.textMuted)),
+                                ),
+                              ],
+                            )
+                          : Wrap(
+                              alignment: WrapAlignment.spaceBetween,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: 10,
+                              runSpacing: 6,
+                              children: [
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(Icons.receipt_long_outlined, size: 16, color: AppTheme.primary),
+                                    const SizedBox(width: 6),
+                                    const Text(
+                                      'Bill Number: ',
+                                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.textSecondary),
+                                    ),
+                                    Text(
+                                      _currentInvoiceNumber.isNotEmpty
+                                          ? _currentInvoiceNumber
+                                          : 'Auto',
+                                      style: const TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w800,
+                                        fontFamily: 'monospace',
+                                        color: AppTheme.textPrimary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (widget.defaultInvoiceNumber != null &&
+                                        widget.defaultInvoiceNumber!.trim().isNotEmpty &&
+                                        _currentInvoiceNumber != widget.defaultInvoiceNumber!.trim()) ...[
+                                      TextButton(
+                                        onPressed: _savingInvoiceNumber
+                                            ? null
+                                            : () => _applyInvoiceNumberEdit(''),
+                                        child: const Text('Reset Auto', style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary)),
+                                      ),
+                                      const SizedBox(width: 4),
+                                    ],
+                                    OutlinedButton.icon(
+                                      onPressed: () => setState(() {
+                                        _invoiceNumberController.text =
+                                            _currentInvoiceNumber;
+                                        _editingInvoiceNumber = true;
+                                      }),
+                                      icon: const Icon(Icons.edit_outlined, size: 14),
+                                      label: const Text('Edit Bill No.', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                                      style: OutlinedButton.styleFrom(
+                                        foregroundColor: AppTheme.primary,
+                                        backgroundColor: Colors.white,
+                                        side: const BorderSide(color: Color(0xFFBFDBFE)),
+                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                  ],
+                ),
               ),
 
             // Embedded PDF Preview Body

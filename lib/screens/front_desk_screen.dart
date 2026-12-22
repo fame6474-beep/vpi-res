@@ -13,6 +13,7 @@ import '../utils/camera_helper.dart';
 import '../widgets/edit_bill_guest_name_dialog.dart';
 import '../widgets/guest_photo_viewer.dart';
 import '../widgets/new_reservation_dialog.dart';
+import '../widgets/record_room_payment_dialog.dart';
 import '../widgets/reservation_detail_dialog.dart';
 
 class FrontDeskScreen extends StatefulWidget {
@@ -152,11 +153,54 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
           }
         });
       },
+      onInvoiceNumberChanged: (updatedNumber) {
+        if (!mounted) return;
+        setState(() {
+          final idx = _reservations.indexWhere((r) => r.id == fresh.id);
+          if (idx != -1) {
+            _reservations[idx] = _reservations[idx].copyWith(
+              invoiceNumber: updatedNumber,
+              clearInvoiceNumber:
+                  updatedNumber == null || updatedNumber.trim().isEmpty,
+            );
+          }
+        });
+      },
     );
   }
 
   Future<void> _openEditBillGuestNameDialog(Reservation initialRes) async {
     final updated = await editAndSaveBillGuestName(
+      context,
+      initialRes,
+      fetchFresh: true,
+      apiService: _api,
+    );
+    if (updated == null || !mounted) return;
+    setState(() {
+      final idx = _reservations.indexWhere((r) => r.id == updated.id);
+      if (idx != -1) _reservations[idx] = updated;
+    });
+  }
+
+  Future<void> _openEditBillNumberDialog(Reservation initialRes) async {
+    final prop = ConfigService().property;
+    final updated = await editAndSaveBillNumber(
+      context,
+      initialRes,
+      fetchFresh: true,
+      apiService: _api,
+      fallbackAutoInvoiceNumber: prop.formatInvoiceNumber(prop.nextInvoiceSequence),
+    );
+    if (updated == null || !mounted) return;
+    setState(() {
+      final idx = _reservations.indexWhere((r) => r.id == updated.id);
+      if (idx != -1) _reservations[idx] = updated;
+    });
+  }
+
+  Future<void> _openRecordPaymentDialog(Reservation initialRes) async {
+    final updated = await recordRoomPaymentDialog(
       context,
       initialRes,
       fetchFresh: true,
@@ -776,14 +820,16 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
     final amountController = TextEditingController();
     final billGuestController =
         TextEditingController(text: res.effectiveInvoiceGuestName);
+    final billNumberController = TextEditingController(
+      text: (res.invoiceNumber ?? '').trim(),
+    );
     String collectMethod = (res.checkoutPaymentMethod != null &&
             res.checkoutPaymentMethod!.trim().isNotEmpty)
         ? res.checkoutPaymentMethod!.trim()
-        : ((res.paymentStatus == 'PAID' && res.unpaidExtraChargesTotal <= 0.01)
+        : ((res.isPaid && !res.hasUnpaidExtras)
             ? 'Pre-Paid'
             : 'UPI');
-    bool collectionConfirmed =
-        res.paymentStatus == 'PAID' && res.unpaidExtraChargesTotal <= 0.01;
+    bool collectionConfirmed = res.unpaidBalanceTotal <= 0.01;
 
     String fmtMoney(double v) => v % 1 == 0
         ? NumberFormat.currency(locale: 'en_IN', symbol: '₹', decimalDigits: 0).format(v)
@@ -796,8 +842,7 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
         return StatefulBuilder(
           builder: (context, setDialogState) {
             final total = res.totalAmount + extraCharges;
-            final double unpaidRoom =
-                res.paymentStatus == 'PAID' ? 0.0 : res.totalAmount;
+            final double unpaidRoom = res.unpaidRoomAmount;
             final double unpaidExtras = addedCharges.fold<double>(
               0.0,
               (sum, c) =>
@@ -806,7 +851,11 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
                       ? 0.0
                       : ((c['amount'] as num?)?.toDouble() ?? 0.0)),
             );
-            final double dueNow = unpaidRoom + unpaidExtras;
+            final double partialExtrasCredit = res.paidAmount > res.totalAmount
+                ? (res.paidAmount - res.totalAmount).clamp(0.0, unpaidExtras)
+                : 0.0;
+            final double dueNow =
+                (unpaidRoom + unpaidExtras - partialExtrasCredit).clamp(0.0, total);
 
             return AlertDialog(
               backgroundColor: Colors.white,
@@ -1000,6 +1049,21 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
                         ),
                         onChanged: (_) => setDialogState(() {}),
                       ),
+                      const SizedBox(height: 10),
+                      const Text(
+                        'Hotel Room Bill / Invoice Number (Optional):',
+                        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: AppTheme.textSecondary),
+                      ),
+                      const SizedBox(height: 4),
+                      TextField(
+                        controller: billNumberController,
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, fontFamily: 'monospace'),
+                        decoration: InputDecoration(
+                          hintText: ConfigService().property.formatInvoiceNumber(ConfigService().property.nextInvoiceSequence),
+                          isDense: true,
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                        ),
+                      ),
                       const SizedBox(height: 12),
 
                       Container(
@@ -1027,7 +1091,7 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
                             if (dueNow > 0.01) ...[
                               const SizedBox(height: 4),
                               Text(
-                                'Grand Folio: ${fmtMoney(total)} (Room ${res.paymentStatus == 'PAID' ? 'Paid' : 'Due'} + POS/Extras ${fmtMoney(unpaidExtras)} Due)',
+                                'Grand Folio: ${fmtMoney(total)}${res.effectivePaidTotal > 0.01 ? ' • Paid So Far: ${fmtMoney(res.effectivePaidTotal)}' : ''} (Room ${res.isPaid ? 'Paid' : fmtMoney(unpaidRoom)} • POS/Extras ${fmtMoney(unpaidExtras)})',
                                 style: const TextStyle(color: Colors.white70, fontSize: 11),
                               ),
                             ],
@@ -1091,6 +1155,7 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
                         (rawBillName.isEmpty || rawBillName == res.guestName.trim())
                             ? null
                             : rawBillName;
+                    final rawBillNumber = billNumberController.text.trim();
                     final previewCharges = addedCharges.map((c) {
                       final copy = Map<String, dynamic>.from(c);
                       copy['description'] =
@@ -1103,6 +1168,8 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
                       extraCharges: previewCharges,
                       invoiceGuestName: normalizedBillName,
                       clearInvoiceGuestName: normalizedBillName == null,
+                      invoiceNumber: rawBillNumber.isNotEmpty ? rawBillNumber : res.invoiceNumber,
+                      clearInvoiceNumber: rawBillNumber.isEmpty && (res.invoiceNumber ?? '').isNotEmpty,
                     );
                     await PdfService.generateAndPrintInvoice(
                       reservation: previewRes,
@@ -1125,6 +1192,24 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
                                 invoiceGuestName: updatedName,
                                 clearInvoiceGuestName:
                                     updatedName == null || updatedName.trim().isEmpty,
+                              );
+                            }
+                          });
+                        }
+                      },
+                      onInvoiceNumberChanged: (updatedNumber) {
+                        billNumberController.text = (updatedNumber ?? '').trim();
+                        if (ctx.mounted) {
+                          setDialogState(() {});
+                        }
+                        if (mounted) {
+                          setState(() {
+                            final idx = _reservations.indexWhere((r) => r.id == res.id);
+                            if (idx != -1) {
+                              _reservations[idx] = _reservations[idx].copyWith(
+                                invoiceNumber: updatedNumber,
+                                clearInvoiceNumber:
+                                    updatedNumber == null || updatedNumber.trim().isEmpty,
                               );
                             }
                           });
@@ -1153,6 +1238,7 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
                         (rawBillName.isEmpty || rawBillName == res.guestName.trim())
                             ? ''
                             : rawBillName;
+                    final rawBillNumber = billNumberController.text.trim();
                     Navigator.pop(ctx);
                     final finalChargesList = addedCharges.map((c) {
                       final copy = Map<String, dynamic>.from(c);
@@ -1173,10 +1259,13 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
                         _reservations[index] = _reservations[index].copyWith(
                           status: 'CHECKED_OUT',
                           paymentStatus: 'PAID',
+                          paidAmount: _reservations[index].totalAmount,
                           additionalCharges: extraCharges,
                           extraCharges: finalChargesList,
                           invoiceGuestName: normalizedBillName.isNotEmpty ? normalizedBillName : null,
                           clearInvoiceGuestName: normalizedBillName.isEmpty,
+                          invoiceNumber: rawBillNumber.isNotEmpty ? rawBillNumber : null,
+                          clearInvoiceNumber: rawBillNumber.isEmpty,
                           checkoutPaymentMethod: effectivePayMethod,
                           checkoutNotes: checkoutNotesStr,
                         );
@@ -1189,6 +1278,7 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
                       extraCharges: finalChargesList,
                       checkoutNotes: checkoutNotesStr,
                       invoiceGuestName: normalizedBillName,
+                      invoiceNumber: rawBillNumber,
                       checkoutPaymentMethod: effectivePayMethod,
                     );
                     final actor = _auth.currentUser;
@@ -1233,6 +1323,7 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
       descController.dispose();
       amountController.dispose();
       billGuestController.dispose();
+      billNumberController.dispose();
     }
   }
 
@@ -1844,6 +1935,57 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
     );
   }
 
+  Widget _buildPaymentStatusBadge(Reservation res, NumberFormat currency, {bool compact = false}) {
+    final bool fullyPaid = res.unpaidBalanceTotal <= 0.01;
+    final bool isPartialPaid = !fullyPaid && res.effectivePaidTotal > 0.01;
+    final bool roomPaidExtrasDue = !fullyPaid && res.isPaid && res.hasUnpaidExtras;
+
+    final Color bgColor = fullyPaid
+        ? AppTheme.secondaryContainer.withValues(alpha: 0.65)
+        : (isPartialPaid ? const Color(0xFFDBEAFE) : AppTheme.dirtyAmberLight);
+    final Color fgColor = fullyPaid
+        ? AppTheme.primaryContainer
+        : (isPartialPaid ? const Color(0xFF1D4ED8) : AppTheme.tertiary);
+    final IconData iconData = fullyPaid
+        ? Icons.check_circle
+        : (isPartialPaid ? Icons.pie_chart_outline : Icons.pending);
+
+    final String label = fullyPaid
+        ? 'Paid (${currency.format(res.grandTotal)})'
+        : (roomPaidExtrasDue
+            ? 'Room Paid (${currency.format(res.totalAmount)}) • POS Due (${currency.format(res.unpaidBalanceTotal)})'
+            : (isPartialPaid
+                ? (compact
+                    ? 'Partial: Paid ${currency.format(res.effectivePaidTotal)} • Due ${currency.format(res.unpaidBalanceTotal)}'
+                    : 'Partial: Paid ${currency.format(res.effectivePaidTotal)} • Due ${currency.format(res.unpaidBalanceTotal)}')
+                : (compact
+                    ? 'Due (${currency.format(res.unpaidBalanceTotal)})'
+                    : 'Due at Desk (${currency.format(res.unpaidBalanceTotal)})')));
+
+    return Container(
+      padding: EdgeInsets.symmetric(horizontal: compact ? 7 : 8, vertical: compact ? 2 : 2.5),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(iconData, size: compact ? 11 : 11.5, color: fgColor),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: compact ? 10 : 10.5,
+              fontWeight: FontWeight.w700,
+              color: fgColor,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildStackedReservationCard({
     required Reservation res,
     required bool isPaid,
@@ -1953,38 +2095,7 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
                                 ),
                               )
                             else
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
-                                decoration: BoxDecoration(
-                                  color: (isPaid && !res.hasUnpaidExtras)
-                                      ? AppTheme.secondaryContainer.withValues(alpha: 0.65)
-                                      : AppTheme.dirtyAmberLight,
-                                  borderRadius: BorderRadius.circular(20),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      (isPaid && !res.hasUnpaidExtras) ? Icons.check_circle : Icons.pending,
-                                      size: 11,
-                                      color: (isPaid && !res.hasUnpaidExtras) ? AppTheme.primaryContainer : AppTheme.tertiary,
-                                    ),
-                                    const SizedBox(width: 4),
-                                    Text(
-                                      isPaid
-                                          ? (res.hasUnpaidExtras
-                                              ? 'Room Paid (${currency.format(res.totalAmount)}) • POS Due'
-                                              : 'Paid (${currency.format(res.grandTotal)})')
-                                          : 'Due at Desk (${currency.format(res.unpaidBalanceTotal)})',
-                                      style: TextStyle(
-                                        fontSize: 10.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: (isPaid && !res.hasUnpaidExtras) ? AppTheme.primaryContainer : AppTheme.tertiary,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
+                              _buildPaymentStatusBadge(res, currency),
                             if (!isCancelled && res.extraChargesTotal > 0)
                               Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
@@ -2036,6 +2147,15 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
                           'Room ${res.roomNumber} — ${res.roomTypeName}  •  ${res.checkInDate} → ${res.checkOutDate} ($nights ${nights == 1 ? 'Night' : 'Nights'})  •  ${res.adults} ${res.adults == 1 ? 'Adult' : 'Adults'}${res.children > 0 ? ", ${res.children} Child" : ""}',
                           style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: AppTheme.textPrimary),
                         ),
+                        if (res.invoiceNumber != null &&
+                            res.invoiceNumber!.trim().isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 3),
+                            child: Text(
+                              'Bill No: ${res.invoiceNumber!.trim()}',
+                              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, fontFamily: 'monospace', color: Color(0xFF0369A1)),
+                            ),
+                          ),
                         if (res.invoiceGuestName != null &&
                             res.invoiceGuestName!.trim().isNotEmpty &&
                             res.invoiceGuestName!.trim() != res.guestName.trim())
@@ -2123,6 +2243,19 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                     ),
                   ),
+                  if (!isCancelled && res.unpaidBalanceTotal > 0.01)
+                    OutlinedButton.icon(
+                      onPressed: () => _openRecordPaymentDialog(res),
+                      icon: const Icon(Icons.payments_outlined, size: 13, color: Color(0xFF059669)),
+                      label: const Text('Mark Paid / Partial', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF059669))),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFF059669),
+                        backgroundColor: const Color(0xFFECFDF5),
+                        side: const BorderSide(color: Color(0xFFA7F3D0)),
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      ),
+                    ),
                   if (!isCancelled)
                     OutlinedButton.icon(
                       onPressed: () => _openEditBillGuestNameDialog(res),
@@ -2132,6 +2265,19 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
                         foregroundColor: const Color(0xFF4F46E5),
                         backgroundColor: const Color(0xFFEEF2FF),
                         side: const BorderSide(color: Color(0xFFC7D2FE)),
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      ),
+                    ),
+                  if (!isCancelled)
+                    OutlinedButton.icon(
+                      onPressed: () => _openEditBillNumberDialog(res),
+                      icon: const Icon(Icons.tag, size: 13, color: Color(0xFF0369A1)),
+                      label: const Text('Edit Bill No.', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF0369A1))),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFF0369A1),
+                        backgroundColor: const Color(0xFFF0F9FF),
+                        side: const BorderSide(color: Color(0xFFBAE6FD)),
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                       ),
@@ -2289,26 +2435,7 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
                             ),
                           )
                         else
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-                            decoration: BoxDecoration(
-                              color: isPaid ? AppTheme.secondaryContainer.withValues(alpha: 0.65) : AppTheme.dirtyAmberLight,
-                              borderRadius: BorderRadius.circular(20),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(isPaid ? Icons.check_circle : Icons.pending, size: 12, color: isPaid ? AppTheme.primaryContainer : AppTheme.tertiary),
-                                const SizedBox(width: 4),
-                                Text(
-                                  isPaid
-                                      ? 'Paid (${currency.format(res.grandTotal)})'
-                                      : 'Due at Desk (${currency.format(res.grandTotal)})',
-                                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: isPaid ? AppTheme.primaryContainer : AppTheme.tertiary),
-                                ),
-                              ],
-                            ),
-                          ),
+                          _buildPaymentStatusBadge(res, currency),
                         if (!isCancelled && res.extraChargesTotal > 0)
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -2342,6 +2469,15 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
                       'Room ${res.roomNumber} — ${res.roomTypeName}  •  ${res.checkInDate} → ${res.checkOutDate} ($nights ${nights == 1 ? 'Night' : 'Nights'})  •  ${res.adults} ${res.adults == 1 ? 'Adult' : 'Adults'}${res.children > 0 ? ", ${res.children} Child" : ""}',
                       style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: AppTheme.textPrimary),
                     ),
+                    if (res.invoiceNumber != null &&
+                        res.invoiceNumber!.trim().isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 3),
+                        child: Text(
+                          'Bill No: ${res.invoiceNumber!.trim()}',
+                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, fontFamily: 'monospace', color: Color(0xFF0369A1)),
+                        ),
+                      ),
                     if (res.invoiceGuestName != null &&
                         res.invoiceGuestName!.trim().isNotEmpty &&
                         res.invoiceGuestName!.trim() != res.guestName.trim())
@@ -2476,6 +2612,19 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                           ),
                         ),
+                        if (!isCancelled && res.unpaidBalanceTotal > 0.01)
+                          OutlinedButton.icon(
+                            onPressed: () => _openRecordPaymentDialog(res),
+                            icon: const Icon(Icons.payments_outlined, size: 14, color: Color(0xFF059669)),
+                            label: const Text('Mark Paid / Partial', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF059669))),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: const Color(0xFF059669),
+                              backgroundColor: const Color(0xFFECFDF5),
+                              side: const BorderSide(color: Color(0xFFA7F3D0)),
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                            ),
+                          ),
                         if (!isCancelled)
                           OutlinedButton.icon(
                             onPressed: () => _openEditBillGuestNameDialog(res),
@@ -2485,6 +2634,19 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
                               foregroundColor: const Color(0xFF4F46E5),
                               backgroundColor: const Color(0xFFEEF2FF),
                               side: const BorderSide(color: Color(0xFFC7D2FE)),
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                            ),
+                          ),
+                        if (!isCancelled)
+                          OutlinedButton.icon(
+                            onPressed: () => _openEditBillNumberDialog(res),
+                            icon: const Icon(Icons.tag, size: 14, color: Color(0xFF0369A1)),
+                            label: const Text('Edit Bill No.', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF0369A1))),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: const Color(0xFF0369A1),
+                              backgroundColor: const Color(0xFFF0F9FF),
+                              side: const BorderSide(color: Color(0xFFBAE6FD)),
                               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                             ),
@@ -2630,26 +2792,7 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
                                 ),
                               )
                             else
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                                decoration: BoxDecoration(
-                                  color: isPaid ? AppTheme.secondaryContainer.withValues(alpha: 0.65) : AppTheme.dirtyAmberLight,
-                                  borderRadius: BorderRadius.circular(12),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(isPaid ? Icons.check_circle : Icons.pending, size: 11, color: isPaid ? AppTheme.primaryContainer : AppTheme.tertiary),
-                                    const SizedBox(width: 3),
-                                    Text(
-                                      isPaid
-                                          ? 'Paid (${currency.format(res.grandTotal)})'
-                                          : 'Due (${currency.format(res.grandTotal)})',
-                                      style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: isPaid ? AppTheme.primaryContainer : AppTheme.tertiary),
-                                    ),
-                                  ],
-                                ),
-                              ),
+                              _buildPaymentStatusBadge(res, currency, compact: true),
                             if (!isCancelled && res.extraChargesTotal > 0)
                               Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -2794,6 +2937,19 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                       ),
                     ),
+                    if (!isCancelled && res.unpaidBalanceTotal > 0.01)
+                      OutlinedButton.icon(
+                        onPressed: () => _openRecordPaymentDialog(res),
+                        icon: const Icon(Icons.payments_outlined, size: 13, color: Color(0xFF059669)),
+                        label: const Text('Mark Paid / Partial', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF059669))),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFF059669),
+                          backgroundColor: const Color(0xFFECFDF5),
+                          side: const BorderSide(color: Color(0xFFA7F3D0)),
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                        ),
+                      ),
                     if (!isCancelled)
                       OutlinedButton.icon(
                         onPressed: () => _openEditBillGuestNameDialog(res),
@@ -2803,6 +2959,19 @@ class _FrontDeskScreenState extends State<FrontDeskScreen> {
                           foregroundColor: const Color(0xFF4F46E5),
                           backgroundColor: const Color(0xFFEEF2FF),
                           side: const BorderSide(color: Color(0xFFC7D2FE)),
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                        ),
+                      ),
+                    if (!isCancelled)
+                      OutlinedButton.icon(
+                        onPressed: () => _openEditBillNumberDialog(res),
+                        icon: const Icon(Icons.tag, size: 13, color: Color(0xFF0369A1)),
+                        label: const Text('Edit Bill No.', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF0369A1))),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFF0369A1),
+                          backgroundColor: const Color(0xFFF0F9FF),
+                          side: const BorderSide(color: Color(0xFFBAE6FD)),
                           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                         ),
