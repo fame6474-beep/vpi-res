@@ -296,6 +296,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   void _exportFinancialCsv({List<Reservation>? customReservations, String? sortDescription}) {
+    if (!_auth.canViewRevenue) return;
     final list = customReservations ?? _reservations;
     final buffer = StringBuffer();
     final gstPct = _config.gstPercent;
@@ -369,6 +370,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   void _showDownloadReportsModal() {
+    if (!_auth.canViewRevenue) return;
     final totalRev = _reservations.fold<double>(0.0, (sum, r) => sum + r.grandTotal);
     final effectiveRev = totalRev;
     final occupiedCount = _rooms.where((r) => r.status == 'OCCUPIED').length;
@@ -880,20 +882,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         spacing: 8,
                         runSpacing: 8,
                         children: [
-                          OutlinedButton.icon(
-                            onPressed: _showDownloadReportsModal,
-                            icon: const Icon(Icons.description_outlined, size: 16, color: AppTheme.primary),
-                            label: Text(
-                              isMobile ? 'Reports' : 'Download Detailed Report',
-                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.primary),
+                          if (_auth.canViewRevenue)
+                            OutlinedButton.icon(
+                              onPressed: _showDownloadReportsModal,
+                              icon: const Icon(Icons.description_outlined, size: 16, color: AppTheme.primary),
+                              label: Text(
+                                isMobile ? 'Reports' : 'Download Detailed Report',
+                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.primary),
+                              ),
+                              style: OutlinedButton.styleFrom(
+                                backgroundColor: Colors.white,
+                                side: const BorderSide(color: AppTheme.borderStrong),
+                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                              ),
                             ),
-                            style: OutlinedButton.styleFrom(
-                              backgroundColor: Colors.white,
-                              side: const BorderSide(color: AppTheme.borderStrong),
-                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                            ),
-                          ),
                           ElevatedButton.icon(
                             onPressed: () {
                               showDialog(
@@ -981,13 +984,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         ),
                       );
 
+                      final showRevenue = _auth.canViewRevenue;
                       final canEditTarget = _auth.currentUser.role == UserRole.managerAdmin ||
                           _auth.currentUser.role == UserRole.superAdmin;
                       final double progressPercent = _monthlyRevenueTarget > 0
                           ? ((totalRevenue / _monthlyRevenueTarget) * 100).clamp(0, 100)
                           : 0;
 
-                      final card4 = _stitchKpiCard(
+                      final card4 = showRevenue
+                          ? _stitchKpiCard(
                         label: 'Monthly Revenue',
                         value: currencyFormat.format(totalRevenue),
                         subtitle: 'Incl. ${AppTheme.gstPercent}% GST tax',
@@ -1051,7 +1056,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             ),
                           ],
                         ),
-                      );
+                      )
+                          : null;
 
                       if (isWide) {
                         return IntrinsicHeight(
@@ -1063,14 +1069,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
                               Expanded(child: card2),
                               const SizedBox(width: 12),
                               Expanded(child: card3),
-                              const SizedBox(width: 12),
-                              Expanded(child: card4),
+                              if (card4 != null) ...[
+                                const SizedBox(width: 12),
+                                Expanded(child: card4),
+                              ],
                             ],
                           ),
                         );
                       }
 
-                      // 2 Columns and 2 Rows on Mobile / Tablet
+                      // 2 Columns on Mobile / Tablet
                       return Column(
                         children: [
                           IntrinsicHeight(
@@ -1084,16 +1092,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             ),
                           ),
                           const SizedBox(height: 10),
-                          IntrinsicHeight(
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                Expanded(child: card3),
-                                const SizedBox(width: 10),
-                                Expanded(child: card4),
-                              ],
-                            ),
-                          ),
+                          if (card4 != null)
+                            IntrinsicHeight(
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  Expanded(child: card3),
+                                  const SizedBox(width: 10),
+                                  Expanded(child: card4),
+                                ],
+                              ),
+                            )
+                          else
+                            card3,
                         ],
                       );
                     },
@@ -1170,20 +1181,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                             onSubmitted: (v) => setState(() => _arrivalsSearchQuery = v),
                                           ),
                                           ),
-                                          OutlinedButton.icon(
-                                            onPressed: _showDownloadReportsModal,
-                                            icon: const Icon(Icons.file_download_outlined, size: 14, color: AppTheme.primary),
-                                            label: Text(
-                                              isMobile ? 'Export' : 'Download Arrivals Report',
-                                              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: AppTheme.primary),
+                                          if (_auth.canViewRevenue)
+                                            OutlinedButton.icon(
+                                              onPressed: _showDownloadReportsModal,
+                                              icon: const Icon(Icons.file_download_outlined, size: 14, color: AppTheme.primary),
+                                              label: Text(
+                                                isMobile ? 'Export' : 'Download Arrivals Report',
+                                                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: AppTheme.primary),
+                                              ),
+                                              style: OutlinedButton.styleFrom(
+                                                backgroundColor: Colors.white,
+                                                side: const BorderSide(color: AppTheme.borderStrong),
+                                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                              ),
                                             ),
-                                            style: OutlinedButton.styleFrom(
-                                              backgroundColor: Colors.white,
-                                              side: const BorderSide(color: AppTheme.borderStrong),
-                                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                                            ),
-                                          ),
                                         ],
                                       ),
                                     ],
@@ -1220,7 +1232,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                           const PopupMenuItem(value: 'date_desc', child: Text('Sort by Check-in Date (Latest First)')),
                                           const PopupMenuItem(value: 'name_asc', child: Text('Sort by Guest Name (A-Z)')),
                                           const PopupMenuItem(value: 'room_asc', child: Text('Sort by Room Number (Ascending)')),
-                                          const PopupMenuItem(value: 'folio_desc', child: Text('Sort by Folio Amount (High to Low)')),
+                                          if (_auth.canViewRevenue)
+                                            const PopupMenuItem(value: 'folio_desc', child: Text('Sort by Folio Amount (High to Low)')),
                                         ],
                                         child: Container(
                                           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),

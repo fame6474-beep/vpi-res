@@ -736,6 +736,17 @@ class AuthService extends ChangeNotifier {
     return false;
   }
 
+  bool get canViewRevenue {
+    if (_currentUser.role == UserRole.superAdmin ||
+        _currentUser.role == UserRole.managerAdmin ||
+        _currentUser.role == UserRole.accountant ||
+        _currentUser.role == UserRole.revenueManager) {
+      return true;
+    }
+    if (_currentUser.role == UserRole.manager) return _managerReportsApproved;
+    return false;
+  }
+
   bool get canCreateBooking => const [
         UserRole.superAdmin,
         UserRole.managerAdmin,

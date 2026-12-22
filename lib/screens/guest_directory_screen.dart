@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../models/models.dart';
 import '../services/api_service.dart';
+import '../services/auth_service.dart';
 import '../services/config_service.dart';
 import '../services/pdf_service.dart';
 import '../services/realtime_service.dart';
@@ -26,6 +27,7 @@ class GuestDirectoryScreen extends StatefulWidget {
 
 class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
   final ApiService _api = ApiService();
+  final AuthService _auth = AuthService();
   final RealtimeService _realtime = RealtimeService();
   int _lastSyncPulse = 0;
   List<GuestProfile> _guests = [];
@@ -251,7 +253,7 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
       return true;
     }).toList()
       ..sort((a, b) {
-        if (_sortBy == 'SPEND') return b.lifetimeSpend.compareTo(a.lifetimeSpend);
+        if (_auth.canViewRevenue && _sortBy == 'SPEND') return b.lifetimeSpend.compareTo(a.lifetimeSpend);
         if (_sortBy == 'STAYS') return b.totalStays.compareTo(a.totalStays);
         if (_sortBy == 'NAME') return a.name.compareTo(b.name);
         return 0; // Default recent
@@ -259,14 +261,19 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
   }
 
   void _exportGuestDirectoryCsv() {
+    final showRevenue = _auth.canViewRevenue;
     final buffer = StringBuffer();
     // Headers
     buffer.writeln(
-      'Customer ID,Full Name,Phone,Email,City,Country,ID Proof Type,ID Document Number,VIP Tier,Total Stays,Total Nights,Lifetime Spend (INR),Current Status,Last Stay Dates,Last Room,Preferences',
+      showRevenue
+          ? 'Customer ID,Full Name,Phone,Email,City,Country,ID Proof Type,ID Document Number,VIP Tier,Total Stays,Total Nights,Lifetime Spend (INR),Current Status,Last Stay Dates,Last Room,Preferences'
+          : 'Customer ID,Full Name,Phone,Email,City,Country,ID Proof Type,ID Document Number,VIP Tier,Total Stays,Total Nights,Current Status,Last Stay Dates,Last Room,Preferences',
     );
     for (final g in _filteredGuests) {
       buffer.writeln(
-        '"${g.id}","${g.name.replaceAll('"', '""')}","${g.phone}","${g.email}","${g.city}","${g.country}","${g.idProofType}","${g.idProofNumber}","${g.vipTier}","${g.totalStays}","${g.totalNights}","${g.lifetimeSpend}","${g.currentStatus}","${g.lastStayDates}","${g.lastRoom.replaceAll('"', '""')}","${g.preferences.replaceAll('"', '""')}"',
+        showRevenue
+            ? '"${g.id}","${g.name.replaceAll('"', '""')}","${g.phone}","${g.email}","${g.city}","${g.country}","${g.idProofType}","${g.idProofNumber}","${g.vipTier}","${g.totalStays}","${g.totalNights}","${g.lifetimeSpend}","${g.currentStatus}","${g.lastStayDates}","${g.lastRoom.replaceAll('"', '""')}","${g.preferences.replaceAll('"', '""')}"'
+            : '"${g.id}","${g.name.replaceAll('"', '""')}","${g.phone}","${g.email}","${g.city}","${g.country}","${g.idProofType}","${g.idProofNumber}","${g.vipTier}","${g.totalStays}","${g.totalNights}","${g.currentStatus}","${g.lastStayDates}","${g.lastRoom.replaceAll('"', '""')}","${g.preferences.replaceAll('"', '""')}"',
       );
     }
     final dateStr = DateTime.now().toIso8601String().split('T').first;
@@ -1083,16 +1090,22 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
                         // Lifetime Metrics Ribbon
                         LayoutBuilder(
                           builder: (mCtx, mBox) {
+                            final showRevenue = _auth.canViewRevenue;
                             final m1 = _buildStatMetric('TOTAL STAYS', '${guest.totalStays}', Icons.hotel);
                             final m2 = _buildStatMetric('TOTAL NIGHTS', '${guest.totalNights} ${guest.totalNights == 1 ? 'Night' : 'Nights'}', Icons.nights_stay);
-                            final m3 = _buildStatMetric('LIFETIME SPEND', '₹${guest.lifetimeSpend.toInt()}', Icons.currency_rupee, color: const Color(0xFF004AC6));
+                            final m3 = showRevenue
+                                ? _buildStatMetric('LIFETIME SPEND', '₹${guest.lifetimeSpend.toInt()}', Icons.currency_rupee, color: const Color(0xFF004AC6))
+                                : null;
                             final m4 = _buildStatMetric('PREFERRED CHANNEL', guest.preferredChannel, Icons.hub);
                             if (mBox.maxWidth < 520) {
                               return Column(
                                 children: [
                                   Row(children: [m1, const SizedBox(width: 10), m2]),
                                   const SizedBox(height: 10),
-                                  Row(children: [m3, const SizedBox(width: 10), m4]),
+                                  if (m3 != null)
+                                    Row(children: [m3, const SizedBox(width: 10), m4])
+                                  else
+                                    Row(children: [m4]),
                                 ],
                               );
                             }
@@ -1101,8 +1114,10 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
                                 m1,
                                 const SizedBox(width: 10),
                                 m2,
-                                const SizedBox(width: 10),
-                                m3,
+                                if (m3 != null) ...[
+                                  const SizedBox(width: 10),
+                                  m3,
+                                ],
                                 const SizedBox(width: 10),
                                 m4,
                               ],
@@ -2077,11 +2092,15 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
 
           const SizedBox(height: 20),
 
-          // 2. 5 Top KPI Cards
+          // 2. Top KPI Cards
           LayoutBuilder(
             builder: (context, constraints) {
+              final showRevenue = _auth.canViewRevenue;
               final isWide = constraints.maxWidth > 950;
-              final cardWidth = isWide ? (constraints.maxWidth - 64) / 5 : (constraints.maxWidth - 16) / 2;
+              final desktopCols = showRevenue ? 5 : 4;
+              final cardWidth = isWide
+                  ? (constraints.maxWidth - (16 * (desktopCols - 1))) / desktopCols
+                  : (constraints.maxWidth - 16) / 2;
 
               return Wrap(
                 spacing: 16,
@@ -2091,7 +2110,8 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
                   _buildKpiCard('PAST GUESTS (HISTORY)', '$pastGuestsCount Checked-out', 'Previous visits', const Color(0xFF785F30), cardWidth, isSelected: _filterCategory == 'PAST', onTap: () => setState(() => _filterCategory = _filterCategory == 'PAST' ? 'ALL' : 'PAST')),
                   _buildKpiCard('IN-HOUSE GUESTS', '$inHouseCount Resident', 'Active keys occupied', const Color(0xFF10B981), cardWidth, isSelected: _filterCategory == 'IN_HOUSE', onTap: () => setState(() => _filterCategory = _filterCategory == 'IN_HOUSE' ? 'ALL' : 'IN_HOUSE')),
                   _buildKpiCard('VIP & RETURNEES', '$vipCount Returnees', 'Multi-stay travelers', const Color(0xFF0284C7), cardWidth, isSelected: _filterCategory == 'VIP', onTap: () => setState(() => _filterCategory = _filterCategory == 'VIP' ? 'ALL' : 'VIP')),
-                  _buildKpiCard('LIFETIME REVENUE', '₹${totalPortfolioSpend.toInt()}', 'Total guest spend', const Color(0xFF2563EB), cardWidth),
+                  if (showRevenue)
+                    _buildKpiCard('LIFETIME REVENUE', '₹${totalPortfolioSpend.toInt()}', 'Total guest spend', const Color(0xFF2563EB), cardWidth),
                 ],
               );
             },
@@ -2144,14 +2164,15 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
                       ),
                       child: DropdownButtonHideUnderline(
                         child: DropdownButton<String>(
-                          value: _sortBy,
+                          value: (!_auth.canViewRevenue && _sortBy == 'SPEND') ? 'RECENT' : _sortBy,
                           icon: const Icon(Icons.sort, size: 16),
                           style: const TextStyle(fontSize: 12, color: Color(0xFF1B1C19), fontWeight: FontWeight.w600),
-                          items: const [
-                            DropdownMenuItem(value: 'RECENT', child: Text('Sort: Recent Stay')),
-                            DropdownMenuItem(value: 'SPEND', child: Text('Sort: Highest Spend')),
-                            DropdownMenuItem(value: 'STAYS', child: Text('Sort: Most Stays')),
-                            DropdownMenuItem(value: 'NAME', child: Text('Sort: Name (A-Z)')),
+                          items: [
+                            const DropdownMenuItem(value: 'RECENT', child: Text('Sort: Recent Stay')),
+                            if (_auth.canViewRevenue)
+                              const DropdownMenuItem(value: 'SPEND', child: Text('Sort: Highest Spend')),
+                            const DropdownMenuItem(value: 'STAYS', child: Text('Sort: Most Stays')),
+                            const DropdownMenuItem(value: 'NAME', child: Text('Sort: Name (A-Z)')),
                           ],
                           onChanged: (val) {
                             if (val != null) setState(() => _sortBy = val);
@@ -2359,7 +2380,9 @@ class _GuestDirectoryScreenState extends State<GuestDirectoryScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '${guest.totalStays} ${guest.totalStays == 1 ? 'Stay' : 'Stays'} • ${guest.totalNights} ${guest.totalNights == 1 ? 'Night' : 'Nights'} • Total Spend: ₹${guest.lifetimeSpend.toInt()}',
+                    _auth.canViewRevenue
+                        ? '${guest.totalStays} ${guest.totalStays == 1 ? 'Stay' : 'Stays'} • ${guest.totalNights} ${guest.totalNights == 1 ? 'Night' : 'Nights'} • Total Spend: ₹${guest.lifetimeSpend.toInt()}'
+                        : '${guest.totalStays} ${guest.totalStays == 1 ? 'Stay' : 'Stays'} • ${guest.totalNights} ${guest.totalNights == 1 ? 'Night' : 'Nights'}',
                     style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF2563EB)),
                   ),
                   Text(
